@@ -10,10 +10,19 @@ public static class ConnectionStrings
 {
     public static string Normalize(string value)
     {
-        var trimmed = value.Trim();
+        var trimmed = Clean(value);
         if (!trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) && !trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
         {
-            return trimmed;
+            // Parse here so a bad value fails at startup with a clear message that never echoes the password.
+            try
+            {
+                return new NpgsqlConnectionStringBuilder(trimmed).ConnectionString;
+            }
+            catch (ArgumentException)
+            {
+                throw new InvalidOperationException(
+                    "ConnectionStrings:Default is not a valid connection string. Paste either the postgresql:// URL or Host=...;Database=...;Username=...;Password=... without quotes.");
+            }
         }
 
         var uri = new Uri(trimmed);
@@ -29,6 +38,26 @@ public static class ConnectionStrings
             SslMode = SslModeFrom(uri.Query) ?? SslMode.Require,
         };
         return builder.ConnectionString;
+    }
+
+    /// <summary>
+    /// Copying from a dashboard often brings extra wrapping: surrounding quotes, a "psql" prefix, a trailing
+    /// newline, or the whole C# assignment. Strip what is clearly not part of the value.
+    /// </summary>
+    private static string Clean(string value)
+    {
+        var s = value.Trim();
+        if (s.StartsWith("psql ", StringComparison.OrdinalIgnoreCase))
+        {
+            s = s[5..].Trim();
+        }
+
+        while (s.Length >= 2 && (s[0] is '\'' or '"' or '`') && s[^1] == s[0])
+        {
+            s = s[1..^1].Trim();
+        }
+
+        return s;
     }
 
     private static SslMode? SslModeFrom(string query)

@@ -15,10 +15,30 @@ public sealed class ConnectionStringTests
         Assert.Contains("SSL Mode=Require", result, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("\"Host=ep-x-pooler.neon.tech;Database=neondb;Username=u;Password=p;SSL Mode=VerifyFull;Channel Binding=Require;\"")]
+    [InlineData("'postgresql://u:p@ep-x-pooler.neon.tech/neondb?sslmode=require&channel_binding=require'")]
+    [InlineData("psql 'postgresql://u:p@ep-x-pooler.neon.tech/neondb?sslmode=require'\n")]
+    public void PastedValuesWithQuotesOrPrefixesAreCleaned(string pasted)
+    {
+        var result = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionStrings.Normalize(pasted));
+        Assert.Equal("ep-x-pooler.neon.tech", result.Host);
+        Assert.Equal("neondb", result.Database);
+        Assert.Equal("p", result.Password);
+    }
+
+    [Fact]
+    public void GarbageFailsWithoutEchoingTheValue()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => ConnectionStrings.Normalize("not a connection string with secret123"));
+        Assert.DoesNotContain("secret123", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnNpgsqlStringIsLeftAsIs()
     {
-        const string value = "Host=localhost;Database=x;Username=u;Password=p";
-        Assert.Equal(value, ConnectionStrings.Normalize(value));
+        var result = new Npgsql.NpgsqlConnectionStringBuilder(ConnectionStrings.Normalize("Host=localhost;Database=x;Username=u;Password=p"));
+        Assert.Equal("localhost", result.Host);
+        Assert.Equal("p", result.Password);
     }
 }
