@@ -56,7 +56,7 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
         await db.Memberships.AsNoTracking()
             .Where(m => m.UserId == userId)
             .OrderBy(m => m.Organization!.Name)
-            .Select(m => new MembershipView(m.OrganizationId, m.Organization!.Name, m.Organization.Slug, m.Role))
+            .Select(m => new MembershipView(m.OrganizationId, m.Organization!.Name, m.Organization.Slug, m.Role, m.PlayerRef))
             .ToListAsync(ct);
 
     public Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct) =>

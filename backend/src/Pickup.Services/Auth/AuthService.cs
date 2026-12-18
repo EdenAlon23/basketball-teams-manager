@@ -18,6 +18,9 @@ public interface IAuthService
 
     Task<AuthResult> LoginTeamAsync(TeamLoginRequest request, string? ipAddress, CancellationToken ct);
 
+    /// <summary>Creates a personal player profile from an invite link, joins that team, and signs in.</summary>
+    Task<AuthResult> RegisterWithInviteAsync(InviteRegisterRequest request, string? ipAddress, CancellationToken ct);
+
     Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct);
 
     Task LogoutAsync(string? rawRefreshToken, CancellationToken ct);
@@ -37,6 +40,8 @@ internal sealed class AuthService(
     IValidator<LoginRequest> loginValidator,
     IValidator<TeamRegisterRequest> teamRegisterValidator,
     IValidator<TeamLoginRequest> teamLoginValidator,
+    IValidator<InviteRegisterRequest> inviteRegisterValidator,
+    Organizations.IOrganizationService organizationService,
     IClock clock) : IAuthService
 {
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
@@ -110,6 +115,34 @@ internal sealed class AuthService(
         await teamLoginValidator.EnsureValidAsync(request, ct);
         var user = await users.GetByUsernameAsync(NormalizeUsername(request.Username), ct);
         return await SignInAsync(user, request.Password, ipAddress, ct);
+    }
+
+    public async Task<AuthResult> RegisterWithInviteAsync(InviteRegisterRequest request, string? ipAddress, CancellationToken ct)
+    {
+        await inviteRegisterValidator.EnsureValidAsync(request, ct);
+        // Check the link before creating anything, so a wrong or expired code leaves no account behind.
+        await organizationService.PreviewInvitationAsync(request.Token, ct);
+        var username = NormalizeUsername(request.Username.Trim());
+        if (await users.UsernameExistsAsync(username, ct))
+        {
+            throw new ConflictException("This username is already taken.");
+        }
+
+        var now = clock.UtcNow;
+        var user = new User
+        {
+            Id = Guid.CreateVersion7(),
+            Username = username,
+            FullName = request.DisplayName.Trim(),
+            PasswordHash = passwordHasher.Hash(request.Password),
+            CreatedAt = now,
+            LastLoginAt = now,
+        };
+        users.Add(user);
+        var result = IssueTokens(user, ipAddress, now, out _);
+        await unitOfWork.SaveChangesAsync(ct);
+        await organizationService.AcceptInvitationAsync(user.Id, new AcceptInvitationRequest(request.Token), ct);
+        return result;
     }
 
     public async Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct)

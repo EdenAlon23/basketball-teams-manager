@@ -71,3 +71,19 @@ internal sealed class TeamLoginRequestValidator : AbstractValidator<TeamLoginReq
         RuleFor(r => r.Password).NotEmpty().MaximumLength(128);
     }
 }
+
+internal sealed class InviteRegisterRequestValidator : AbstractValidator<InviteRegisterRequest>
+{
+    public const int MaxNameLength = 40;
+
+    public InviteRegisterRequestValidator()
+    {
+        RuleFor(r => r.Token).NotEmpty().MaximumLength(200);
+        RuleFor(r => r.DisplayName)
+            .NotEmpty()
+            .Must(n => n.Trim().Length is >= 2 and <= MaxNameLength)
+            .WithMessage($"Name must be 2-{MaxNameLength} characters.");
+        // Same rules as a team login: a profile signs in on the same screen with its username and password.
+        RuleFor(r => new TeamRegisterRequest(r.Username, r.Password)).SetValidator(new TeamRegisterRequestValidator()).OverridePropertyName("profile");
+    }
+}

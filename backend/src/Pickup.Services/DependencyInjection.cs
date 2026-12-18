@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<ISeasonService, SeasonService>();
         services.AddScoped<ICompetitionService, CompetitionService>();
         services.AddScoped<IWorkspaceService, WorkspaceService>();
+        services.AddScoped<Profiles.IProfileService, Profiles.ProfileService>();
         return services;
     }
 }

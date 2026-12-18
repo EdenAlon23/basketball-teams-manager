@@ -74,6 +74,11 @@ public sealed class OrganizationsController(IOrganizationService organizations) 
     [HttpGet("invitations/preview")]
     public Task<InvitationPreviewDto> Preview([FromQuery] string token, CancellationToken ct) => organizations.PreviewInvitationAsync(token, ct);
 
+    /// <summary>Says which player in the team's data is the caller ("this is me"), for their profile.</summary>
+    [HttpPut("{organizationId:guid}/me/player")]
+    public Task<MyOrganizationDto> SetMyPlayer(Guid organizationId, SetMyPlayerRequest request, CancellationToken ct) =>
+        organizations.SetMyPlayerAsync(User.GetUserId(), organizationId, request, ct);
+
     /// <summary>Joins the organization of a team link, or of an invite sent to the caller's e-mail.</summary>
     [HttpPost("invitations/accept")]
     public Task<MyOrganizationDto> Accept(AcceptInvitationRequest request, CancellationToken ct) =>

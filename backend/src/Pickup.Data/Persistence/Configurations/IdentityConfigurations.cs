@@ -52,6 +52,7 @@ internal sealed class MembershipConfiguration : IEntityTypeConfiguration<Members
         b.ToTable("memberships");
         b.HasKey(m => new { m.OrganizationId, m.UserId });
         b.HasIndex(m => m.UserId);
+        b.Property(m => m.PlayerRef).HasMaxLength(Membership.MaxPlayerRefLength);
         b.HasOne(m => m.Organization).WithMany(o => o.Memberships).HasForeignKey(m => m.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne(m => m.User).WithMany(u => u.Memberships).HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
     }

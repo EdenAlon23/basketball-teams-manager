@@ -22,7 +22,13 @@ public sealed class Membership
     public Guid UserId { get; set; }
     public User? User { get; set; }
     public OrgRole Role { get; set; }
+
+    /// <summary>The member's own player in the team's data ("this is me"), linking a profile to its stats.</summary>
+    public string? PlayerRef { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
+
+    public const int MaxPlayerRefLength = 64;
 }
 
 /// <summary>

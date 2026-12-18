@@ -52,6 +52,19 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         return Created("/api/v1/auth/me", result.Response);
     }
 
+    /// <summary>Creates a player profile from an invite link's code, joins that team, and signs in.</summary>
+    [HttpPost("invite/register")]
+    [ProducesResponseType<AuthResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<AuthResponse>> RegisterWithInvite(InviteRegisterRequest request, CancellationToken ct)
+    {
+        var result = await authService.RegisterWithInviteAsync(request, ClientIp, ct);
+        RefreshTokenCookie.Write(Response, result.RefreshToken, result.RefreshTokenExpiresAt);
+        return Created("/api/v1/auth/me", result.Response);
+    }
+
     /// <summary>Signs in to a team account with its username.</summary>
     [HttpPost("team/login")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]

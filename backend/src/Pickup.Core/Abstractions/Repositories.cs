@@ -26,7 +26,7 @@ public interface IRefreshTokenRepository
     void Add(RefreshToken token);
 }
 
-public sealed record MembershipView(Guid OrganizationId, string OrganizationName, string Slug, Enums.OrgRole Role);
+public sealed record MembershipView(Guid OrganizationId, string OrganizationName, string Slug, Enums.OrgRole Role, string? PlayerRef);
 
 public sealed record MemberView(Guid UserId, string FullName, string? Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
 

@@ -121,6 +121,63 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     }
 
     [Fact]
+    public async Task AnInviteLinkCreatesAProfileThatLinksToAPlayerAndSharesOnlyThatPlayer()
+    {
+        var (owner, team) = await SignUpTeamAsync();
+        var data = JsonDocument.Parse("""
+            {"players":[{"id":"p1","name":"יוסי"},{"id":"p2","name":"דני"}],
+             "photos":{"p1":"data:a","p2":"data:b"},
+             "nights":[{"id":"n1","attendeeIds":["p1","p2"]}],
+             "games":[
+               {"id":"g1","status":"final","home":{"teamId":"t1","name":"A","playerIds":["p1"]},"away":{"teamId":"t2","name":"B","playerIds":["p2"]},
+                "secondsPlayed":{"p1":60,"p2":60},"onCourt":["p1","p2"],
+                "events":[{"side":"home","playerId":"p1","kind":"made2"},{"side":"away","playerId":"p2","kind":"made3"}]},
+               {"id":"g2","status":"final","home":{"playerIds":["p2"]},"away":{"playerIds":[]},"events":[]}
+             ]}
+            """).RootElement;
+        (await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/workspace", new SaveWorkspaceRequest(0, data), Json)).EnsureSuccessStatusCode();
+        var created = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json);
+        var link = (await created.Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+
+        var username = $"yossi{Guid.NewGuid():N}"[..16];
+        var guest = NewClient();
+        var response = await guest.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "  יוסי  ", username, Password), Json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        Assert.Equal("יוסי", auth.User.FullName);
+        guest.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        Assert.Equal(team.Id, Assert.Single((await guest.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!).Id);
+
+        // Nothing to share until the person says which player is them.
+        Assert.Equal(HttpStatusCode.NotFound, (await NewClient().GetAsync($"/api/v1/profiles/{username}")).StatusCode);
+        var linked = await guest.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json);
+        Assert.Equal("p1", (await linked.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.PlayerRef);
+        Assert.Equal(HttpStatusCode.BadRequest, (await guest.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("bad id!"), Json)).StatusCode);
+
+        // The public profile holds this player and their games, never the other player.
+        var profileJson = await NewClient().GetStringAsync($"/api/v1/profiles/{username.ToUpperInvariant()}");
+        Assert.DoesNotContain("p2", profileJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("דני", profileJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("attendeeIds", profileJson, StringComparison.Ordinal);
+        var profile = JsonSerializer.Deserialize<PublicProfileDto>(profileJson, Json)!;
+        Assert.Equal("יוסי", profile.DisplayName);
+        var shared = Assert.Single(profile.Teams);
+        Assert.Equal(team.Name, shared.TeamName);
+        var games = shared.Data!.Value.GetProperty("games");
+        Assert.Equal(1, games.GetArrayLength());
+        Assert.Equal(2, games[0].GetProperty("events").GetArrayLength()); // team totals stay: the score is still 2-3
+
+        // The profile signs in again with its username and password on any device.
+        var again = await NewClient().PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(username, Password), Json);
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+
+        // Taken username, wrong code and missing name are refused.
+        Assert.Equal(HttpStatusCode.Conflict, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "אחר", username, Password), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest("not-a-real-code", "דני", "danny123", Password), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, " ", "danny124", Password), Json)).StatusCode);
+    }
+
+    [Fact]
     public async Task ASignedInPersonCanCreateMoreTeamsAndSwitchBetweenThem()
     {
         var (client, first) = await SignUpTeamAsync();
