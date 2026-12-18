@@ -29,10 +29,7 @@ export function NightPage() {
   const toast = useToast((s) => s.show)
   const map = usePlayerMap()
 
-  const teams = useMemo(
-    () => (night ? night.teamIds.map((tid) => allTeams.find((t) => t.id === tid)).filter((t): t is Team => !!t) : []),
-    [night, allTeams],
-  )
+  const teams = useMemo(() => (night ? night.teamIds.map((tid) => allTeams.find((t) => t.id === tid)).filter((t): t is Team => !!t) : []), [night, allTeams])
   const games = useMemo(() => allGames.filter((g) => g.nightId === id).sort((a, b) => a.createdAt - b.createdAt), [allGames, id])
 
   const perSide = night ? PLAYERS_PER_SIDE[night.format] : 5
@@ -45,7 +42,14 @@ export function NightPage() {
   const [attendeesOpen, setAttendeesOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
 
-  const suggestion = useMemo(() => suggestNextMatchup(teams.map((t) => t.id), games), [teams, games])
+  const suggestion = useMemo(
+    () =>
+      suggestNextMatchup(
+        teams.map((t) => t.id),
+        games,
+      ),
+    [teams, games],
+  )
   const [home, setHome] = useState<Id | ''>('')
   const [away, setAway] = useState<Id | ''>('')
   const table = useMemo(() => standings(games), [games])
@@ -97,7 +101,13 @@ export function NightPage() {
     if (gid) navigate(`/game/${gid}`)
   }
 
-  const spread = teams.length >= 2 ? skillSpread(teams.map((t) => t.playerIds), (pid) => map.get(pid)?.skill ?? 0) : null
+  const spread =
+    teams.length >= 2
+      ? skillSpread(
+          teams.map((t) => t.playerIds),
+          (pid) => map.get(pid)?.skill ?? 0,
+        )
+      : null
   const suggested = suggestion ? [teams.find((t) => t.id === suggestion[0]), teams.find((t) => t.id === suggestion[1])] : []
 
   return (
@@ -167,7 +177,13 @@ export function NightPage() {
             <legend className="label">שיטה</legend>
             <div className="grid gap-2 sm:grid-cols-3">
               {(Object.keys(SHUFFLE_LABEL) as ShuffleMode[]).map((m) => (
-                <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} className="rounded-xl border border-line p-2 text-start transition aria-pressed:border-ball aria-pressed:bg-ball/15">
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => setMode(m)}
+                  className="rounded-xl border border-line p-2 text-start transition aria-pressed:border-ball aria-pressed:bg-ball/15"
+                >
                   <b className="block">{SHUFFLE_LABEL[m].title}</b>
                   <span className="text-xs text-muted">{SHUFFLE_LABEL[m].hint}</span>
                 </button>
@@ -225,9 +241,7 @@ export function NightPage() {
                     maxLength={40}
                     onChange={(e) => upsertTeam({ ...t, name: e.target.value })}
                   />
-                  <span className="text-xs whitespace-nowrap text-muted">
-                    רמה {t.playerIds.reduce((s, pid) => s + (map.get(pid)?.skill ?? 0), 0)}
-                  </span>
+                  <span className="text-xs whitespace-nowrap text-muted">רמה {t.playerIds.reduce((s, pid) => s + (map.get(pid)?.skill ?? 0), 0)}</span>
                 </div>
                 <ul className="grid gap-2">
                   {t.playerIds.map((pid) => (
@@ -264,7 +278,9 @@ export function NightPage() {
               <TeamName name={suggested[0].name} color={suggested[0].color} />
               <span className="font-black text-ball">VS</span>
               <TeamName name={suggested[1].name} color={suggested[1].color} />
-              <span className="w-full text-sm text-muted">{games.some((g) => g.status === 'final') ? 'המנצחת נשארת · מי שחיכה הכי הרבה עולה' : 'משחק פתיחה'}</span>
+              <span className="w-full text-sm text-muted">
+                {games.some((g) => g.status === 'final') ? 'המנצחת נשארת · מי שחיכה הכי הרבה עולה' : 'משחק פתיחה'}
+              </span>
             </button>
           )}
           <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
@@ -296,7 +312,12 @@ export function NightPage() {
                   ))}
               </select>
             </div>
-            <button type="button" className="btn btn-primary" disabled={!home || !away || home === away || !!liveGame} onClick={() => home && away && startGame(home, away)}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!home || !away || home === away || !!liveGame}
+              onClick={() => home && away && startGame(home, away)}
+            >
               <Icon name="play" size={18} /> למשחק
             </button>
           </div>
@@ -329,7 +350,10 @@ export function NightPage() {
                       <td>{r.played}</td>
                       <td className="font-bold text-good">{r.wins}</td>
                       <td className="text-bad">{r.losses}</td>
-                      <td>{r.pointsFor - r.pointsAgainst > 0 ? '+' : ''}{r.pointsFor - r.pointsAgainst}</td>
+                      <td>
+                        {r.pointsFor - r.pointsAgainst > 0 ? '+' : ''}
+                        {r.pointsFor - r.pointsAgainst}
+                      </td>
                     </tr>
                   )
                 })}
@@ -400,7 +424,11 @@ export function NightPage() {
       <Modal open={savedOpen} title="הוספת קבוצה קבועה למפגש" onClose={() => setSavedOpen(false)}>
         {allTeams.filter((t) => t.saved).length === 0 ? (
           <p className="text-muted">
-            אין קבוצות קבועות. יוצרים אותן ב<Link className="text-ball underline" to="/teams">עמוד הקבוצות</Link>.
+            אין קבוצות קבועות. יוצרים אותן ב
+            <Link className="text-ball underline" to="/teams">
+              עמוד הקבוצות
+            </Link>
+            .
           </p>
         ) : (
           <ul className="grid gap-2">
@@ -435,7 +463,17 @@ export function NightPage() {
   )
 }
 
-function PlayerRow({ pid, teams, currentTeamId, onMove }: { pid: Id; teams: Team[]; currentTeamId: Id | 'bench'; onMove: (pid: Id, to: Id | 'bench') => void }) {
+function PlayerRow({
+  pid,
+  teams,
+  currentTeamId,
+  onMove,
+}: {
+  pid: Id
+  teams: Team[]
+  currentTeamId: Id | 'bench'
+  onMove: (pid: Id, to: Id | 'bench') => void
+}) {
   const map = usePlayerMap()
   const p = map.get(pid)
   return (

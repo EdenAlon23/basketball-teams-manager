@@ -150,6 +150,38 @@ export interface Night {
   createdAt: number
 }
 
+export type FixtureStage = 'regular' | 'semi' | 'final'
+
+/** One scheduled league game. It becomes a real Game (with the live scoreboard) when someone starts it. */
+export interface LeagueFixture {
+  id: Id
+  stage: FixtureStage
+  /** Round number within the stage, from 1. */
+  round: number
+  homeTeamId: Id
+  awayTeamId: Id
+  gameId: Id | null
+}
+
+export const PLAYOFF_SIZES = [0, 2, 4] as const
+export type PlayoffSize = (typeof PLAYOFF_SIZES)[number]
+
+/** A league between saved teams: a round robin (once or home-and-away), then an optional playoff. */
+export interface League {
+  id: Id
+  name: string
+  teamIds: Id[]
+  format: GameFormat
+  scoring: ScoringSystem
+  gameMinutes: number
+  targetScore: number | null
+  legs: 1 | 2
+  /** 0 = table only, 2 = final between the top two, 4 = semi-finals (1v4, 2v3) and a final. */
+  playoffSize: PlayoffSize
+  fixtures: LeagueFixture[]
+  createdAt: number
+}
+
 export interface Settings {
   defaultFormat: GameFormat
   defaultScoring: ScoringSystem
@@ -169,6 +201,8 @@ export interface AppData {
   teams: Team[]
   nights: Night[]
   games: Game[]
+  /** Optional so data saved before leagues existed still loads. */
+  leagues?: League[]
   settings: Settings
   /** Player photos (small JPEG data URLs), kept apart so the hot game state stays small to save. */
   photos: Record<Id, string>

@@ -18,7 +18,16 @@ let unlockedThisSession = false
 export function AdminPage() {
   const pinHash = useData((s) => s.settings.adminPinHash)
   const [unlocked, setUnlocked] = useState(unlockedThisSession || pinHash === null)
-  if (!unlocked && pinHash) return <PinGate hash={pinHash} onOk={() => { unlockedThisSession = true; setUnlocked(true) }} />
+  if (!unlocked && pinHash)
+    return (
+      <PinGate
+        hash={pinHash}
+        onOk={() => {
+          unlockedThisSession = true
+          setUnlocked(true)
+        }}
+      />
+    )
   return <AdminPanel />
 }
 
@@ -40,7 +49,16 @@ function PinGate({ hash, onOk }: { hash: string; onOk: () => void }) {
       <label htmlFor="pin" className="text-muted">
         הקוד של המנהל
       </label>
-      <input id="pin" className="input text-center text-2xl tracking-[0.5em]" type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+      <input
+        id="pin"
+        className="input text-center text-2xl tracking-[0.5em]"
+        type="password"
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={8}
+        value={pin}
+        onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+      />
       {error && (
         <p role="alert" className="text-bad">
           קוד שגוי
@@ -118,7 +136,14 @@ function AdminPanel() {
           </fieldset>
           <div className="grid grid-cols-2 gap-3">
             <NumberField id="s-min" label="דקות למשחק" value={settings.defaultGameMinutes} min={0} max={60} onChange={(v) => set('defaultGameMinutes', v)} />
-            <NumberField id="s-target" label="משחקים עד" value={settings.defaultTargetScore ?? 0} min={0} max={200} onChange={(v) => set('defaultTargetScore', v === 0 ? null : v)} />
+            <NumberField
+              id="s-target"
+              label="משחקים עד"
+              value={settings.defaultTargetScore ?? 0}
+              min={0}
+              max={200}
+              onChange={(v) => set('defaultTargetScore', v === 0 ? null : v)}
+            />
             <NumberField id="s-fouls" label="עבירות עד הרחקה" value={settings.foulLimit} min={1} max={20} onChange={(v) => set('foulLimit', v)} />
             <NumberField id="s-shot" label="שעון זריקה (0 = כבוי)" value={settings.shotClockSec} min={0} max={60} onChange={(v) => set('shotClockSec', v)} />
           </div>
@@ -144,7 +169,9 @@ function AdminPanel() {
 
         <section className="card grid content-start gap-4 p-5">
           <h2 className="text-xl font-bold">גיבוי והעברה בין מכשירים</h2>
-          <p className="text-sm text-muted">כל הנתונים נשמרים בדפדפן של המכשיר הזה. כדי להעביר לטלפון אחר או לשמור עותק: מורידים גיבוי וטוענים אותו במכשיר השני.</p>
+          <p className="text-sm text-muted">
+            כל הנתונים נשמרים בדפדפן של המכשיר הזה. כדי להעביר לטלפון אחר או לשמור עותק: מורידים גיבוי וטוענים אותו במכשיר השני.
+          </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-primary" onClick={download}>
               הורדת גיבוי
@@ -226,7 +253,17 @@ function AdminPanel() {
               })
             }}
           >
-            <input className="input max-w-40" type="password" inputMode="numeric" autoComplete="new-password" placeholder="4-8 ספרות" aria-label="קוד חדש" maxLength={8} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
+            <input
+              className="input max-w-40"
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              placeholder="4-8 ספרות"
+              aria-label="קוד חדש"
+              maxLength={8}
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+            />
             <button type="submit" className="btn">
               {settings.adminPinHash ? 'החלפת קוד' : 'הגדרת קוד'}
             </button>
@@ -259,7 +296,21 @@ function AdminPanel() {
   )
 }
 
-function NumberField({ id, label, value, min, max, onChange }: { id: string; label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+function NumberField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (v: number) => void
+}) {
   return (
     <div>
       <label className="label" htmlFor={id}>

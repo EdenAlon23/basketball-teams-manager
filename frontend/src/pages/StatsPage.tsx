@@ -105,19 +105,27 @@ export function StatsPage() {
         <ol className="stagger grid gap-2">
           {rows.slice(0, 15).map(({ t, v }, i) => (
             <li key={t.playerId}>
-              <Link to={`/players/${t.playerId}`} className="grid grid-cols-[1.5rem_auto_minmax(0,8rem)_1fr_3.5rem] items-center gap-3 rounded-xl p-1 hover:bg-panel-2">
+              <Link
+                to={`/players/${t.playerId}`}
+                className="grid grid-cols-[1.5rem_auto_minmax(0,8rem)_1fr_3.5rem] items-center gap-3 rounded-xl p-1 hover:bg-panel-2"
+              >
                 <span className={`text-center font-black ${i < 3 ? 'text-ball' : 'text-muted'}`}>{i + 1}</span>
                 <Avatar playerId={t.playerId} name={map.get(t.playerId)?.name ?? '?'} size="sm" />
                 <span className="truncate font-medium">{map.get(t.playerId)?.name ?? 'לשעבר'}</span>
                 <span className="h-2.5 overflow-hidden rounded-full bg-panel-2">
-                  <span className="block h-full rounded-full bg-gradient-to-l from-ball to-led transition-[width] duration-700" style={{ width: `${((v ?? 0) / maxV) * 100}%` }} />
+                  <span
+                    className="block h-full rounded-full bg-gradient-to-l from-ball to-led transition-[width] duration-700"
+                    style={{ width: `${((v ?? 0) / maxV) * 100}%` }}
+                  />
                 </span>
                 <b className="text-end tabular-nums">{isPct ? pctText(v) : mode === 'total' && metric !== 'impact' ? v : oneDecimal(v)}</b>
               </Link>
             </li>
           ))}
         </ol>
-        {mode === 'per10' && !isPct && <p className="mt-3 text-sm text-muted">מנורמל לכל 10 דקות על המגרש (מינימום דקה), כדי להשוות בין מי ששיחק הרבה למי ששיחק מעט.</p>}
+        {mode === 'per10' && !isPct && (
+          <p className="mt-3 text-sm text-muted">מנורמל לכל 10 דקות על המגרש (מינימום דקה), כדי להשוות בין מי ששיחק הרבה למי ששיחק מעט.</p>
+        )}
       </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -191,9 +199,7 @@ export function StatsPage() {
               </tbody>
             </table>
           </div>
-          <p className="mt-3 text-sm text-muted">
-            דקות משחק כוללות: {minutes(totals.reduce((s, t) => s + t.line.seconds, 0))}
-          </p>
+          <p className="mt-3 text-sm text-muted">דקות משחק כוללות: {minutes(totals.reduce((s, t) => s + t.line.seconds, 0))}</p>
         </section>
       </div>
     </>

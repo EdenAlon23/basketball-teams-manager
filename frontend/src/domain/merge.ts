@@ -1,4 +1,4 @@
-import type { AppData, Id, Night } from '../models'
+import type { AppData, Id, League, Night } from '../models'
 
 /** True when the device holds nothing a team would miss (a fresh install, or data already cleared). */
 export function isEmptyData(d: Pick<AppData, 'players' | 'teams' | 'nights' | 'games'>): boolean {
@@ -35,6 +35,11 @@ export function mergeData(local: AppData, remote: AppData): AppData {
     teams: byId(remote.teams, local.teams),
     nights: byId(remote.nights, local.nights, night),
     games: byId(remote.games, local.games),
+    // A fixture that one phone already started keeps its game, whichever phone it was.
+    leagues: byId(remote.leagues ?? [], local.leagues ?? [], (r: League, l: League) => ({
+      ...l,
+      fixtures: byId(r.fixtures, l.fixtures, (rf, lf) => ({ ...lf, gameId: lf.gameId ?? rf.gameId })),
+    })),
     settings: local.settings,
     photos: { ...remote.photos, ...local.photos },
   }

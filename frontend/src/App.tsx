@@ -9,6 +9,8 @@ import { AdminPage } from './pages/AdminPage'
 import { GamePage } from './pages/GamePage'
 import { HomePage } from './pages/HomePage'
 import { JoinPage } from './pages/JoinPage'
+import { LeaguePage } from './pages/LeaguePage'
+import { LeaguesPage } from './pages/LeaguesPage'
 import { NewNightPage } from './pages/NewNightPage'
 import { NightPage } from './pages/NightPage'
 import { NightsPage } from './pages/NightsPage'
@@ -102,6 +104,8 @@ function AppRoutes() {
         <Route path="nights/new" element={<NewNightPage />} />
         <Route path="nights/:id" element={<NightPage />} />
         <Route path="nights/:id/summary" element={<SummaryPage />} />
+        <Route path="leagues" element={<LeaguesPage />} />
+        <Route path="leagues/:id" element={<LeaguePage />} />
         <Route path="game/:id" element={<GamePage />} />
         <Route path="stats" element={<StatsPage />} />
         <Route path="timer" element={<TimerPage />} />

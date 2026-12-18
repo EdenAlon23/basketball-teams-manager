@@ -192,12 +192,7 @@ export function standings(games: Game[]): TeamRecord[] {
       h.losses += 1
     }
   }
-  return [...map.values()].sort(
-    (x, y) =>
-      y.wins - x.wins ||
-      y.pointsFor - y.pointsAgainst - (x.pointsFor - x.pointsAgainst) ||
-      y.pointsFor - x.pointsFor,
-  )
+  return [...map.values()].sort((x, y) => y.wins - x.wins || y.pointsFor - y.pointsAgainst - (x.pointsFor - x.pointsAgainst) || y.pointsFor - x.pointsFor)
 }
 
 /**

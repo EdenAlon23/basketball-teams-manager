@@ -10,6 +10,13 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/nights', label: 'מפגשים', icon: 'night' },
   { to: '/players', label: 'שחקנים', icon: 'players' },
   { to: '/stats', label: 'סטטיסטיקות', icon: 'stats' },
+  { to: '/leagues', label: 'ליגות', icon: 'trophy' },
+]
+
+// Desktop has room for everything; on a phone the timer and admin sit in the header instead.
+const DESKTOP_EXTRA: { to: string; label: string; icon: IconName }[] = [
+  { to: '/teams', label: 'קבוצות', icon: 'teams' },
+  { to: '/timer', label: 'שעון', icon: 'timer' },
   { to: '/admin', label: 'ניהול', icon: 'admin' },
 ]
 
@@ -31,7 +38,7 @@ export function Layout() {
               פיקאפ <span className="text-ball">כדורסל</span>
             </NavLink>
             <nav className="hidden gap-1 md:flex" aria-label="ניווט ראשי">
-              {[...NAV, { to: '/timer', label: 'שעון', icon: 'timer' as IconName }, { to: '/teams', label: 'קבוצות', icon: 'teams' as IconName }].map((n) => (
+              {[...NAV, ...DESKTOP_EXTRA].map((n) => (
                 <NavLink
                   key={n.to}
                   to={n.to}
@@ -56,6 +63,9 @@ export function Layout() {
               </NavLink>
               <NavLink to="/timer" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="שעון ושעון עצר">
                 <Icon name="timer" />
+              </NavLink>
+              <NavLink to="/admin" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="ניהול והגדרות">
+                <Icon name="admin" />
               </NavLink>
             </div>
           </div>

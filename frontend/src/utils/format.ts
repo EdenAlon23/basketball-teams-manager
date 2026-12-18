@@ -34,5 +34,8 @@ export function dateLabel(isoDate: string): string {
 
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
-  return parts.slice(0, 2).map((p) => p[0] ?? '').join('')
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0] ?? '')
+    .join('')
 }

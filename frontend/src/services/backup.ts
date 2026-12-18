@@ -111,6 +111,35 @@ const schema = z.object({
       }),
     )
     .max(10000),
+  leagues: z
+    .array(
+      z.object({
+        id,
+        name: z.string().min(1).max(60),
+        teamIds: z.array(id).max(40),
+        format: z.enum(GAME_FORMATS),
+        scoring: z.enum(['classic', 'street']),
+        gameMinutes: z.number().min(0).max(60),
+        targetScore: z.number().int().min(1).max(200).nullable(),
+        legs: z.union([z.literal(1), z.literal(2)]),
+        playoffSize: z.union([z.literal(0), z.literal(2), z.literal(4)]),
+        fixtures: z
+          .array(
+            z.object({
+              id,
+              stage: z.enum(['regular', 'semi', 'final']),
+              round: z.number().int().min(1).max(200),
+              homeTeamId: id,
+              awayTeamId: id,
+              gameId: id.nullable(),
+            }),
+          )
+          .max(2000),
+        createdAt: z.number(),
+      }),
+    )
+    .max(200)
+    .optional(),
   settings: z.object({
     defaultFormat: z.enum(GAME_FORMATS),
     defaultScoring: z.enum(['classic', 'street']),

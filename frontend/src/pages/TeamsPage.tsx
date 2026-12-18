@@ -60,7 +60,14 @@ export function TeamsPage() {
                   <button type="button" className="btn" onClick={() => setEditing(t)}>
                     עריכה
                   </button>
-                  <ConfirmButton label="מחיקה" title="למחוק את הקבוצה?" body="הקבוצה תימחק. משחקים קודמים נשמרים." confirmLabel="מחיקה" className="btn btn-ghost text-bad" onConfirm={() => removeTeam(t.id)} />
+                  <ConfirmButton
+                    label="מחיקה"
+                    title="למחוק את הקבוצה?"
+                    body="הקבוצה תימחק. משחקים קודמים נשמרים."
+                    confirmLabel="מחיקה"
+                    className="btn btn-ghost text-bad"
+                    onConfirm={() => removeTeam(t.id)}
+                  />
                 </div>
               </li>
             )
@@ -81,7 +88,15 @@ export function TeamsPage() {
   )
 }
 
-function TeamEditor({ team, onClose, onSave }: { team: Team | null; onClose: () => void; onSave: (name: string, color: TeamColor, ids: string[]) => void }) {
+export function TeamEditor({
+  team,
+  onClose,
+  onSave,
+}: {
+  team: Team | null
+  onClose: () => void
+  onSave: (name: string, color: TeamColor, ids: string[]) => void
+}) {
   const players = useData((s) => s.players)
   const [name, setName] = useState(team?.name ?? '')
   const [color, setColor] = useState<TeamColor>(team?.color ?? 'orange')
@@ -122,7 +137,14 @@ function TeamEditor({ team, onClose, onSave }: { team: Team | null; onClose: () 
           <legend className="label">צבע</legend>
           <div className="flex flex-wrap gap-2">
             {TEAM_COLORS.map((c) => (
-              <button key={c} type="button" aria-pressed={color === c} aria-label={COLOR_LABEL[c]} onClick={() => setColor(c)} className={`size-11 rounded-full border-4 ${TEAM_BG[c]} ${color === c ? 'border-ink' : 'border-transparent'}`} />
+              <button
+                key={c}
+                type="button"
+                aria-pressed={color === c}
+                aria-label={COLOR_LABEL[c]}
+                onClick={() => setColor(c)}
+                className={`size-11 rounded-full border-4 ${TEAM_BG[c]} ${color === c ? 'border-ink' : 'border-transparent'}`}
+              />
             ))}
           </div>
         </fieldset>
@@ -133,7 +155,12 @@ function TeamEditor({ team, onClose, onSave }: { team: Team | null; onClose: () 
               const on = ids.includes(p.id)
               return (
                 <li key={p.id}>
-                  <button type="button" aria-pressed={on} onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])} className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 ${on ? 'border-ball bg-ball/15' : 'border-line opacity-60'}`}>
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
+                    className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 ${on ? 'border-ball bg-ball/15' : 'border-line opacity-60'}`}
+                  >
                     <Avatar playerId={p.id} name={p.name} size="sm" />
                     <span className="text-sm">{p.name}</span>
                   </button>

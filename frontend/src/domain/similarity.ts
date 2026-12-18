@@ -27,9 +27,7 @@ export function similarPlayers(totals: PlayerTotals[], targetId: Id, limit = 3):
   const eligible = totals.filter((t) => t.line.seconds >= MIN_MINUTES_FOR_SIMILARITY * 60)
   if (!eligible.some((t) => t.playerId === targetId) || eligible.length < 2) return []
 
-  const rates = eligible.map((t) =>
-    SIMILARITY_DIMENSIONS.map((d) => (t.line[d] * 60) / Math.max(1, t.line.seconds)),
-  )
+  const rates = eligible.map((t) => SIMILARITY_DIMENSIONS.map((d) => (t.line[d] * 60) / Math.max(1, t.line.seconds)))
   const dims = SIMILARITY_DIMENSIONS.length
   const mean = Array.from({ length: dims }, (_, d) => rates.reduce((s, r) => s + (r[d] ?? 0), 0) / rates.length)
   const sd = Array.from({ length: dims }, (_, d) => {

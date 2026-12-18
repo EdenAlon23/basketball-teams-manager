@@ -135,7 +135,9 @@ function LiveGame({ game }: { game: Game }) {
     return best
   }, [box, game, winner])
 
-  const backTo = game.nightId ? `/nights/${game.nightId}` : '/'
+  // A league game returns to its league, the same way a night game returns to its night.
+  const leagueId = useData((s) => s.leagues.find((l) => l.fixtures.some((f) => f.gameId === game.id))?.id)
+  const backTo = game.nightId ? `/nights/${game.nightId}` : leagueId ? `/leagues/${leagueId}` : '/'
 
   return (
     <div className="court-glow min-h-dvh pb-8">
@@ -302,7 +304,7 @@ function LiveGame({ game }: { game: Game }) {
             )}
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <Link to={backTo} className="btn btn-primary">
-                למשחק הבא
+                {leagueId && !game.nightId ? 'לליגה' : 'למשחק הבא'}
               </Link>
               {game.nightId && (
                 <Link to={`/nights/${game.nightId}/summary`} className="btn">
@@ -343,7 +345,12 @@ function LiveGame({ game }: { game: Game }) {
             </p>
             <div className="mb-2 grid grid-cols-3 gap-2">
               {SCORE_KINDS.map((k) => (
-                <button key={k} type="button" className="btn btn-primary min-h-14 text-2xl font-black" onClick={() => record(selected.side, selected.playerId, k)}>
+                <button
+                  key={k}
+                  type="button"
+                  className="btn btn-primary min-h-14 text-2xl font-black"
+                  onClick={() => record(selected.side, selected.playerId, k)}
+                >
                   +{pointsFor(k, game.scoring)}
                   <span className="text-xs font-medium">{k === 'made1' ? 'עונשין' : k === 'made3' ? 'מחוץ לקשת' : ''}</span>
                 </button>
@@ -352,7 +359,12 @@ function LiveGame({ game }: { game: Game }) {
             {selected.playerId && (
               <div className="grid grid-cols-4 gap-2">
                 {OTHER_KINDS.map((k) => (
-                  <button key={k} type="button" className={`btn min-h-12 px-1 text-sm ${k === 'foul' ? 'btn-danger' : ''}`} onClick={() => record(selected.side, selected.playerId, k)}>
+                  <button
+                    key={k}
+                    type="button"
+                    className={`btn min-h-12 px-1 text-sm ${k === 'foul' ? 'btn-danger' : ''}`}
+                    onClick={() => record(selected.side, selected.playerId, k)}
+                  >
                     {STAT_LABEL[k]}
                   </button>
                 ))}
@@ -441,7 +453,13 @@ function BoxScoreTable({ game, onToggleCourt }: { game: Game; onToggleCourt: (pi
                       <td>{l.fouls}</td>
                       {!final && (
                         <td>
-                          <button type="button" aria-pressed={on} className="chip min-h-8 text-xs" onClick={() => onToggleCourt(pid)} aria-label={`${map.get(pid)?.name ?? ''} במגרש`}>
+                          <button
+                            type="button"
+                            aria-pressed={on}
+                            className="chip min-h-8 text-xs"
+                            onClick={() => onToggleCourt(pid)}
+                            aria-label={`${map.get(pid)?.name ?? ''} במגרש`}
+                          >
                             {on ? 'כן' : 'ספסל'}
                           </button>
                         </td>
