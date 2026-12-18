@@ -262,6 +262,14 @@ export async function joinWithLink(token: string): Promise<api.MyTeam> {
   return team
 }
 
+/** After joining a team some other way (a session link): reload the team list and open that team. */
+export async function openJoinedTeam(teamId: string): Promise<void> {
+  set({ teams: await api.listMyTeams() })
+  if (get().activeTeamId === teamId) return
+  if (get().dirty) await pushNow()
+  await openTeam(teamId, false)
+}
+
 /** Saves what is left, signs out, and clears the team's data from this device (it is kept on the server). */
 export async function signOutAndClear(): Promise<boolean> {
   if (get().dirty) await pushNow()

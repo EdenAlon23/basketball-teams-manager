@@ -22,11 +22,14 @@ export function AuthForms({
   initialMode = 'login',
   preferTeamId,
   inviteToken,
+  rsvpToken,
 }: {
   onDone?: (mode: AuthMode) => void
   initialMode?: AuthMode
   preferTeamId?: string
   inviteToken?: string
+  /** A session's "are you coming" link: the new profile joins that team as a player. */
+  rsvpToken?: string
 }) {
   const [mode, setMode] = useState<AuthMode>(initialMode)
   const [displayName, setDisplayName] = useState('')
@@ -37,7 +40,8 @@ export function AuthForms({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
-  const tabs: { id: AuthMode; label: string }[] = inviteToken
+  const joinToken = inviteToken ?? rsvpToken
+  const tabs: { id: AuthMode; label: string }[] = joinToken
     ? [
         { id: 'link', label: 'אני חדש/ה' },
         { id: 'login', label: 'יש לי משתמש' },
@@ -81,7 +85,9 @@ export function AuthForms({
           ? await api.signInTeam(name.trim(), password)
           : mode === 'newTeam'
             ? await api.registerManager(displayName.trim(), teamName.trim(), name.trim(), password)
-            : await api.registerWithInvite(inviteToken ?? '', displayName.trim(), name.trim(), password)
+            : rsvpToken
+              ? await api.registerWithRsvp(rsvpToken, displayName.trim(), name.trim(), password)
+              : await api.registerWithInvite(inviteToken ?? '', displayName.trim(), name.trim(), password)
       setPassword('')
       setConfirm('')
       await signIn(user, preferTeamId ? { preferTeamId } : {})
@@ -150,10 +156,10 @@ export function AuthForms({
           </p>
         )}
         <button type="submit" className="btn btn-primary mt-1 min-h-12 text-lg" disabled={busy}>
-          {busy ? 'רגע...' : mode === 'newTeam' ? 'יצירת הקבוצה' : mode === 'link' ? 'הצטרפות לקבוצה' : 'כניסה'}
+          {busy ? 'רגע...' : mode === 'newTeam' ? 'יצירת הקבוצה' : mode === 'link' ? (rsvpToken ? 'יצירת הפרופיל' : 'הצטרפות לקבוצה') : 'כניסה'}
         </button>
       </form>
-      {!inviteToken && <InviteLinkOpener />}
+      {!joinToken && <InviteLinkOpener />}
     </div>
   )
 }

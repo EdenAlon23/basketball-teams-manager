@@ -150,6 +150,8 @@ export interface Night {
   gameIds: Id[]
   status: 'open' | 'closed'
   createdAt: number
+  /** The session's "are you coming" link code, kept so any member can share it again. The server keeps only its hash. */
+  rsvpToken?: string
 }
 
 /** regular = league round robin, group = a tournament's group stage, ko = a knockout (playoff) round. */

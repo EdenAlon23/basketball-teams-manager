@@ -240,3 +240,75 @@ export const getWorkspace = (teamId: string) => request<Workspace>(`/organizatio
 
 export const saveWorkspace = (teamId: string, baseVersion: number, data: unknown) =>
   request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`, { method: 'PUT', ...json({ baseVersion, data }) })
+
+// ---- session RSVP links ("are you coming?") ----
+
+export const RSVP_STATUSES = ['Going', 'Maybe', 'NotGoing'] as const
+export type RsvpStatus = (typeof RSVP_STATUSES)[number]
+
+export const RSVP_LABEL: Record<RsvpStatus, string> = { Going: 'מגיע/ה', Maybe: 'אולי', NotGoing: 'לא מגיע/ה' }
+
+export interface RsvpLinkCreated {
+  token: string
+  expiresAt: string
+}
+
+export interface RsvpAnswer {
+  userId: string
+  displayName: string
+  /** The person's player in the team's data ("this is me"), when they set it. */
+  playerRef: string | null
+  status: RsvpStatus
+  respondedAt: string
+}
+
+export interface RsvpBoard {
+  link: { expiresAt: string; active: boolean; joinCount: number } | null
+  responses: RsvpAnswer[]
+}
+
+/** What a link is for. Counts only: names are for the team's members on the board. */
+export interface RsvpPreview {
+  teamName: string
+  title: string
+  date: string
+  location: string | null
+  going: number
+  maybe: number
+  member: boolean
+  organizationId: string | null
+  myStatus: RsvpStatus | null
+}
+
+const nightPath = (teamId: string, nightId: string) => `/organizations/${encodeURIComponent(teamId)}/nights/${encodeURIComponent(nightId)}`
+
+/** Team managers and up. A new link for the session replaces its earlier one. */
+export const createRsvpLink = (teamId: string, nightId: string, night: { title: string; date: string; location: string }) =>
+  request<RsvpLinkCreated>(`${nightPath(teamId, nightId)}/rsvp-link`, {
+    method: 'POST',
+    ...json({ title: night.title, date: night.date, location: night.location.trim() || null }),
+  })
+
+export async function revokeRsvpLink(teamId: string, nightId: string): Promise<void> {
+  const res = await send(`${nightPath(teamId, nightId)}/rsvp-link`, { method: 'DELETE' })
+  if (!res.ok) throw await readError(res)
+}
+
+export const getRsvpBoard = (teamId: string, nightId: string) => request<RsvpBoard>(`${nightPath(teamId, nightId)}/rsvps`)
+
+/** Works signed out; signed in it also says whether the caller is in the team and what they answered. */
+export async function previewRsvp(token: string): Promise<RsvpPreview> {
+  const res = await send(`/rsvp?token=${encodeURIComponent(token)}`)
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as RsvpPreview
+}
+
+/** Answers (or changes the answer); joins the team as a player first when the caller is not in it. */
+export const respondRsvp = (token: string, status: RsvpStatus) =>
+  request<RsvpPreview>(`/rsvp?token=${encodeURIComponent(token)}`, { method: 'POST', ...json({ status }) })
+
+/** Creates a player profile from a session link and joins that team (the answer comes next). */
+export const registerWithRsvp = (token: string, displayName: string, username: string, password: string) =>
+  authenticate('/auth/rsvp/register', { token, displayName, username, password })
+
+export const rsvpUrl = (token: string) => `${window.location.origin}${window.location.pathname}#/rsvp/${token}`

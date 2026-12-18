@@ -77,6 +77,10 @@ const schema = z.object({
         gameIds: z.array(id).max(500),
         status: z.enum(['open', 'closed']),
         createdAt: z.number(),
+        rsvpToken: z
+          .string()
+          .regex(/^[\w-]{1,128}$/)
+          .optional(),
       }),
     )
     .max(2000),

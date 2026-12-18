@@ -5,6 +5,7 @@ import { ConfirmButton } from '../components/ConfirmButton'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { Empty } from '../components/PageHeader'
+import { RsvpCard } from '../components/RsvpCard'
 import { TeamDot, TeamName } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
 import { createRng } from '../domain/rng'
@@ -155,6 +156,8 @@ export function NightPage() {
           </span>
         </Link>
       )}
+
+      <RsvpCard night={night} />
 
       {/* Shuffle */}
       <section className="card mb-6 p-5">
