@@ -62,7 +62,13 @@ export function LeaguePage() {
         <h2 id="lg-bracket" className="text-lg font-bold">
           {league.kind === 'league' ? 'פלייאוף' : 'עץ הנוקאאוט'}
         </h2>
-        {!bracketFirst && <p className="text-xs text-muted">{league.kind === 'tournament' ? 'נקבע לפי טבלאות הבתים' : 'נקבע לפי הטבלה בסוף העונה'}</p>}
+        {!bracketFirst && (
+          <p className="text-xs text-muted">
+            {league.kind === 'tournament'
+              ? 'מוצג לפי טבלאות הבתים כרגע ומתעדכן אוטומטית. נקבע סופית בסוף שלב הבתים'
+              : 'מוצג לפי הטבלה כרגע ומתעדכן אוטומטית. נקבע סופית בסוף העונה'}
+          </p>
+        )}
       </div>
       <Bracket league={league} rounds={tree} gameMap={gameMap} teamMap={teamMap} championId={winnerId} />
     </section>

@@ -211,3 +211,40 @@ describe('follow-all summary', () => {
     expect(summarizeCompetition(league, games)).toMatchObject({ phase: 'done', stageLabel: 'הסתיימה', played: 3, championId: 'a' })
   })
 })
+
+describe('projected bracket', () => {
+  const teams4 = ['a', 'b', 'c', 'd']
+
+  it('shows the current table in the bracket mid-season without scheduling playoff games', () => {
+    const l0: League = { ...base, kind: 'league', teamIds: teams4, playoffSize: 4, fixtures: [] }
+    const l: League = { ...l0, fixtures: initialFixtures(l0).map((d) => ({ ...d, id: makeId(), gameId: null })) }
+    // Before any result there is nothing to project.
+    expect(bracket(l, [])![0]![0]!.home.projected).toBeNull()
+    const first = l.fixtures[0]!
+    const g = game('p1', first.homeTeamId, first.awayTeamId, 10, 4)
+    const played: League = { ...l, fixtures: l.fixtures.map((f) => (f.id === first.id ? { ...f, gameId: 'p1' } : f)) }
+    const tree = bracket(played, [g])!
+    // Seed 1 (top of the table) is the winner, still only projected: no team is locked in and nothing is scheduled.
+    expect(tree[0]![0]!.home.projected).toBe(first.homeTeamId)
+    expect(tree[0]![0]!.home.teamId).toBeNull()
+    expect(nextKnockoutFixtures(played, [g])).toEqual([])
+  })
+
+  it('locks the real seeds once the season ends', () => {
+    const l0: League = { ...base, kind: 'league', teamIds: teams4, playoffSize: 4, fixtures: [] }
+    const l: League = { ...l0, fixtures: initialFixtures(l0).map((d) => ({ ...d, id: makeId(), gameId: null })) }
+    const games: Game[] = []
+    const done: League = {
+      ...l,
+      fixtures: l.fixtures.map((f) => {
+        const gid = `s-${f.id}`
+        const homeWins = f.homeTeamId < f.awayTeamId
+        games.push(game(gid, f.homeTeamId, f.awayTeamId, homeWins ? 10 : 8, homeWins ? 8 : 10))
+        return { ...f, gameId: gid }
+      }),
+    }
+    const side = bracket(done, games)![0]![0]!.home
+    expect(side.teamId).toBe('a')
+    expect(side.projected).toBeNull()
+  })
+})

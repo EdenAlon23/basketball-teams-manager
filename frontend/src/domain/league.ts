@@ -215,6 +215,29 @@ export function knockoutSeeds(league: League, games: readonly Game[]): Id[] | nu
   return seeds
 }
 
+/**
+ * Who would take each knockout place if the qualifying stage ended now (the current table order), or null
+ * before any qualifying game is finished, when the order means nothing. Only for display: games are scheduled
+ * from {@link knockoutSeeds}, which waits for the stage to end.
+ */
+export function projectedSeeds(league: League, games: readonly Game[]): Id[] | null {
+  const size = knockoutSize(league)
+  if (size < 2 || league.kind === 'cup') return null
+  if (league.kind === 'league') {
+    const table = leagueTable(league, games)
+    return table.some((r) => r.played > 0) ? table.slice(0, size).map((r) => r.teamId) : null
+  }
+  const tables = groupTables(league, games)
+  if (!tables.some((t) => t.some((r) => r.played > 0))) return null
+  const seeds: Id[] = []
+  for (let place = 0; place < league.advance; place++)
+    for (const t of tables) {
+      const row = t[place]
+      if (row) seeds.push(row.teamId)
+    }
+  return seeds
+}
+
 /** What a seed stands for before the teams are known: "מקום 3" in a league, "א1" in a tournament. */
 export function seedLabel(league: League, seed: number): string {
   if (league.kind === 'tournament') {
@@ -232,6 +255,8 @@ export interface BracketSide {
   teamId: Id | null
   /** The seed feeding this side in round 1 (null in later rounds). */
   seed: number | null
+  /** Before the places are final: the team holding this place in the current table. Display only. */
+  projected?: Id | null
 }
 
 export interface BracketMatch {
@@ -251,6 +276,7 @@ export function bracket(league: League, games: readonly Game[]): BracketMatch[][
   if (size < 2) return null
   const byId = gameById(games)
   const seeds = knockoutSeeds(league, games)
+  const projected = seeds ? null : projectedSeeds(league, games)
   const total = bracketSize(size)
   const order = seedOrder(total)
   const ko = stageFixtures(league, 'ko')
@@ -260,7 +286,11 @@ export function bracket(league: League, games: readonly Game[]): BracketMatch[][
     return here.find((f) => f.gameId !== null) ?? here[0] ?? null
   }
   const rounds: BracketMatch[][] = []
-  let feed: BracketSide[] = order.map((seed) => ({ teamId: seed <= size ? (seeds?.[seed - 1] ?? null) : null, seed }))
+  let feed: BracketSide[] = order.map((seed) => ({
+    teamId: seed <= size ? (seeds?.[seed - 1] ?? null) : null,
+    seed,
+    projected: seed <= size ? (projected?.[seed - 1] ?? null) : null,
+  }))
   // A seed past the field is an empty slot: its opponent has a bye.
   const isEmpty = (side: BracketSide) => side.seed !== null && side.seed > size
   for (let round = 1; feed.length >= 2; round++) {
@@ -274,7 +304,12 @@ export function bracket(league: League, games: readonly Game[]): BracketMatch[][
       matches.push({ round, slot, home, away, fixture, winner, bye })
     }
     rounds.push(matches)
-    feed = matches.map((m) => ({ teamId: m.winner, seed: null }))
+    // A bye sends its (projected) team on, so the next round can show it too.
+    feed = matches.map((m) => ({
+      teamId: m.winner,
+      seed: null,
+      projected: m.bye && !m.winner ? (isEmpty(m.home) ? m.away.projected : m.home.projected) : null,
+    }))
   }
   return rounds
 }

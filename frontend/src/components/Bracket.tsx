@@ -150,13 +150,28 @@ function Line({
   live: boolean
 }) {
   const team = side.teamId ? teams.get(side.teamId) : undefined
+  // Until the places are final, show who holds the place now, faded and marked "לפי הטבלה כרגע".
+  const projected = !side.teamId && side.projected ? teams.get(side.projected) : undefined
   const empty = side.seed !== null && side.seed > knockoutSize(league)
   const placeholder = empty ? 'עולה ישירות' : side.seed !== null ? seedLabel(league, side.seed) : 'מנצחת המשחק הקודם'
   return (
     <span className={`flex min-h-9 items-center gap-2 px-2.5 ${won ? 'font-bold text-ink' : ''}`}>
-      {team ? <TeamDot color={team.color} /> : <span className="size-2.5 shrink-0 rounded-full border border-line" aria-hidden="true" />}
-      <span className={`min-w-0 flex-1 truncate ${team ? '' : 'text-xs text-muted'}`}>{side.teamId ? (team?.name ?? 'קבוצה שנמחקה') : placeholder}</span>
-      {side.seed !== null && team && <span className="shrink-0 text-[10px] text-muted">{seedLabel(league, side.seed)}</span>}
+      {team ? (
+        <TeamDot color={team.color} />
+      ) : projected ? (
+        <TeamDot color={projected.color} className="opacity-50" />
+      ) : (
+        <span className="size-2.5 shrink-0 rounded-full border border-line" aria-hidden="true" />
+      )}
+      {projected ? (
+        <span className="min-w-0 flex-1 truncate text-muted" title="לפי הטבלה כרגע, ייקבע בסוף השלב">
+          {projected.name}
+          <span className="sr-only"> (לפי הטבלה כרגע)</span>
+        </span>
+      ) : (
+        <span className={`min-w-0 flex-1 truncate ${team ? '' : 'text-xs text-muted'}`}>{side.teamId ? (team?.name ?? 'קבוצה שנמחקה') : placeholder}</span>
+      )}
+      {side.seed !== null && (team || projected) && <span className="shrink-0 text-[10px] text-muted">{seedLabel(league, side.seed)}</span>}
       {score !== null && <span className={`shrink-0 font-black tabular-nums ${live ? 'text-led' : ''}`}>{score}</span>}
     </span>
   )
