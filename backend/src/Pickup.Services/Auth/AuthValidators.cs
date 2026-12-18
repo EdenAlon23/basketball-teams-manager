@@ -15,6 +15,8 @@ internal sealed class RegisterRequestValidator : AbstractValidator<RegisterReque
         "qwerty1234", "iloveyou12", "abcdefghij", "0123456789", "1111111111", "aaaaaaaaaa", "basketball",
     };
 
+    internal static bool IsCommon(string password) => CommonPasswords.Contains(password);
+
     public RegisterRequestValidator()
     {
         RuleFor(r => r.FullName).NotEmpty().MaximumLength(100);
@@ -32,6 +34,40 @@ internal sealed class LoginRequestValidator : AbstractValidator<LoginRequest>
     public LoginRequestValidator()
     {
         RuleFor(r => r.Email).NotEmpty().MaximumLength(254);
+        RuleFor(r => r.Password).NotEmpty().MaximumLength(128);
+    }
+}
+
+internal sealed class TeamRegisterRequestValidator : AbstractValidator<TeamRegisterRequest>
+{
+    public const int MinUsernameLength = 3;
+    public const int MaxUsernameLength = 32;
+
+    // Letters (Hebrew included) and digits, with single spaces, dots, dashes or underscores between them.
+    private static readonly System.Text.RegularExpressions.Regex UsernamePattern =
+        new(@"^[\p{L}\p{N}]+([ ._-][\p{L}\p{N}]+)*$", System.Text.RegularExpressions.RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+
+    public TeamRegisterRequestValidator()
+    {
+        RuleFor(r => r.Username)
+            .NotEmpty()
+            .Must(u => u.Trim().Length is >= MinUsernameLength and <= MaxUsernameLength)
+            .WithMessage($"Team name must be {MinUsernameLength}-{MaxUsernameLength} characters.")
+            .Must(u => UsernamePattern.IsMatch(u.Trim()))
+            .WithMessage("Use letters and digits only.");
+        RuleFor(r => r.Password)
+            .NotEmpty()
+            .MinimumLength(RegisterRequestValidator.MinPasswordLength)
+            .MaximumLength(128)
+            .Must(p => !RegisterRequestValidator.IsCommon(p)).WithMessage("Password is too common.");
+    }
+}
+
+internal sealed class TeamLoginRequestValidator : AbstractValidator<TeamLoginRequest>
+{
+    public TeamLoginRequestValidator()
+    {
+        RuleFor(r => r.Username).NotEmpty().MaximumLength(64);
         RuleFor(r => r.Password).NotEmpty().MaximumLength(128);
     }
 }

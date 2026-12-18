@@ -638,6 +638,30 @@ namespace Pickup.Data.Migrations
                     b.ToTable("stage_group_teams", (string)null);
                 });
 
+            modelBuilder.Entity("Pickup.Core.Entities.TeamWorkspace", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Data")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SizeBytes")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("team_workspaces", (string)null);
+                });
+
             modelBuilder.Entity("Pickup.Core.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -648,7 +672,6 @@ namespace Pickup.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(254)
                         .HasColumnType("character varying(254)");
 
@@ -674,12 +697,22 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("Username")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.ToTable("users", (string)null);
+                    b.HasIndex("Username")
+                        .IsUnique();
+
+                    b.ToTable("users", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_users_login", "\"Email\" IS NOT NULL OR \"Username\" IS NOT NULL");
+                        });
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Club", b =>
@@ -933,6 +966,15 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.StageGroup", null)
                         .WithMany("Teams")
                         .HasForeignKey("StageGroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.TeamWorkspace", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("Pickup.Core.Entities.TeamWorkspace", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

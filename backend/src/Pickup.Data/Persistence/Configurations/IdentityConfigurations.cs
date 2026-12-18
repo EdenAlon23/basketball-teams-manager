@@ -10,8 +10,12 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
     public void Configure(EntityTypeBuilder<User> b)
     {
         b.ToTable("users");
-        b.Property(u => u.Email).HasMaxLength(254).IsRequired();
+        b.Property(u => u.Email).HasMaxLength(254);
         b.HasIndex(u => u.Email).IsUnique();
+        b.Property(u => u.Username).HasMaxLength(64);
+        b.HasIndex(u => u.Username).IsUnique();
+        // Every account can sign in somehow: a personal e-mail, a team username, or both.
+        b.ToTable(t => t.HasCheckConstraint("ck_users_login", "\"Email\" IS NOT NULL OR \"Username\" IS NOT NULL"));
         b.Property(u => u.FullName).HasMaxLength(100).IsRequired();
         b.Property(u => u.PasswordHash).HasMaxLength(200).IsRequired();
     }
@@ -64,5 +68,17 @@ internal sealed class InvitationConfiguration : IEntityTypeConfiguration<Invitat
         b.HasIndex(i => new { i.OrganizationId, i.AcceptedAt });
         b.HasOne(i => i.Organization).WithMany().HasForeignKey(i => i.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<User>().WithMany().HasForeignKey(i => i.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class TeamWorkspaceConfiguration : IEntityTypeConfiguration<TeamWorkspace>
+{
+    public void Configure(EntityTypeBuilder<TeamWorkspace> b)
+    {
+        b.ToTable("team_workspaces");
+        b.HasKey(w => w.UserId);
+        b.Property(w => w.Data).HasColumnType("jsonb").IsRequired();
+        b.Property(w => w.Version).IsConcurrencyToken();
+        b.HasOne<User>().WithOne().HasForeignKey<TeamWorkspace>(w => w.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 }

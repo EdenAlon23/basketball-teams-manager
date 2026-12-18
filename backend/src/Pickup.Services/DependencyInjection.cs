@@ -8,6 +8,7 @@ using Pickup.Services.League;
 using Pickup.Services.Organizations;
 using Pickup.Services.Security;
 using Pickup.Services.Time;
+using Pickup.Services.Workspaces;
 
 namespace Pickup.Services;
 
@@ -27,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IPeopleService, PeopleService>();
         services.AddScoped<ISeasonService, SeasonService>();
         services.AddScoped<ICompetitionService, CompetitionService>();
+        services.AddScoped<IWorkspaceService, WorkspaceService>();
         return services;
     }
 }

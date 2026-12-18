@@ -14,6 +14,10 @@ public interface IAuthService
 
     Task<AuthResult> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken ct);
 
+    Task<AuthResult> RegisterTeamAsync(TeamRegisterRequest request, string? ipAddress, CancellationToken ct);
+
+    Task<AuthResult> LoginTeamAsync(TeamLoginRequest request, string? ipAddress, CancellationToken ct);
+
     Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct);
 
     Task LogoutAsync(string? rawRefreshToken, CancellationToken ct);
@@ -30,6 +34,8 @@ internal sealed class AuthService(
     ISecretTokenFactory tokenFactory,
     IValidator<RegisterRequest> registerValidator,
     IValidator<LoginRequest> loginValidator,
+    IValidator<TeamRegisterRequest> teamRegisterValidator,
+    IValidator<TeamLoginRequest> teamLoginValidator,
     IClock clock) : IAuthService
 {
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
@@ -66,30 +72,41 @@ internal sealed class AuthService(
     public async Task<AuthResult> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken ct)
     {
         await loginValidator.EnsureValidAsync(request, ct);
-        var now = clock.UtcNow;
         var user = await users.GetByEmailAsync(NormalizeEmail(request.Email), ct);
-        if (user is null)
+        return await SignInAsync(user, request.Password, ipAddress, ct);
+    }
+
+    public async Task<AuthResult> RegisterTeamAsync(TeamRegisterRequest request, string? ipAddress, CancellationToken ct)
+    {
+        await teamRegisterValidator.EnsureValidAsync(request, ct);
+        var displayName = request.Username.Trim();
+        var username = NormalizeUsername(displayName);
+        if (await users.UsernameExistsAsync(username, ct))
         {
-            passwordHasher.Verify(request.Password, DummyHash.Value);
-            throw new AuthenticationFailedException();
+            throw new ConflictException("This team name is already taken.");
         }
 
-        if (user.IsLockedOut(now))
+        var now = clock.UtcNow;
+        var user = new User
         {
-            throw new AccountLockedException(user.LockoutEndUtc!.Value);
-        }
-
-        if (!passwordHasher.Verify(request.Password, user.PasswordHash) || !user.IsActive)
-        {
-            user.RegisterFailedLogin(now);
-            await unitOfWork.SaveChangesAsync(ct);
-            throw new AuthenticationFailedException();
-        }
-
-        user.RegisterSuccessfulLogin(now);
+            Id = Guid.CreateVersion7(),
+            Username = username,
+            FullName = displayName,
+            PasswordHash = passwordHasher.Hash(request.Password),
+            CreatedAt = now,
+            LastLoginAt = now,
+        };
+        users.Add(user);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;
+    }
+
+    public async Task<AuthResult> LoginTeamAsync(TeamLoginRequest request, string? ipAddress, CancellationToken ct)
+    {
+        await teamLoginValidator.EnsureValidAsync(request, ct);
+        var user = await users.GetByUsernameAsync(NormalizeUsername(request.Username), ct);
+        return await SignInAsync(user, request.Password, ipAddress, ct);
     }
 
     public async Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct)
@@ -137,10 +154,44 @@ internal sealed class AuthService(
     public async Task<UserDto> GetCurrentUserAsync(Guid userId, CancellationToken ct)
     {
         var user = await users.GetByIdAsync(userId, ct) ?? throw new NotFoundException(nameof(User), userId);
-        return new UserDto(user.Id, user.FullName, user.Email);
+        return ToDto(user);
     }
 
     internal static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
+    /// <summary>NFKC so look-alike Unicode forms of the same name collide; lower case so "Team" equals "team".</summary>
+    internal static string NormalizeUsername(string username) =>
+        username.Trim().Normalize(System.Text.NormalizationForm.FormKC).ToLowerInvariant();
+
+    private static UserDto ToDto(User user) => new(user.Id, user.FullName, user.Email, user.Username);
+
+    /// <summary>One sign-in path for e-mail and team logins, so lockout and timing rules cannot drift apart.</summary>
+    private async Task<AuthResult> SignInAsync(User? user, string password, string? ipAddress, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        if (user is null)
+        {
+            passwordHasher.Verify(password, DummyHash.Value);
+            throw new AuthenticationFailedException();
+        }
+
+        if (user.IsLockedOut(now))
+        {
+            throw new AccountLockedException(user.LockoutEndUtc!.Value);
+        }
+
+        if (!passwordHasher.Verify(password, user.PasswordHash) || !user.IsActive)
+        {
+            user.RegisterFailedLogin(now);
+            await unitOfWork.SaveChangesAsync(ct);
+            throw new AuthenticationFailedException();
+        }
+
+        user.RegisterSuccessfulLogin(now);
+        var result = IssueTokens(user, ipAddress, now, out _);
+        await unitOfWork.SaveChangesAsync(ct);
+        return result;
+    }
 
     private AuthResult IssueTokens(User user, string? ipAddress, DateTimeOffset now, out RefreshToken refreshToken)
     {
@@ -156,7 +207,7 @@ internal sealed class AuthService(
             CreatedByIp = ipAddress,
         };
         refreshTokens.Add(refreshToken);
-        var dto = new UserDto(user.Id, user.FullName, user.Email);
+        var dto = ToDto(user);
         return new AuthResult(new AuthResponse(accessToken, accessExpires, dto), raw, refreshToken.ExpiresAt);
     }
 }

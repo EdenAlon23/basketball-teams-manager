@@ -10,7 +10,7 @@ public sealed record OrganizationDto(Guid Id, string Name, string Slug, bool Pub
 
 public sealed record MyOrganizationDto(Guid Id, string Name, string Slug, OrgRole Role);
 
-public sealed record MemberDto(Guid UserId, string FullName, string Email, OrgRole Role, DateTimeOffset JoinedAt);
+public sealed record MemberDto(Guid UserId, string FullName, string? Email, OrgRole Role, DateTimeOffset JoinedAt);
 
 public sealed record CreateInvitationRequest(string Email, OrgRole Role);
 

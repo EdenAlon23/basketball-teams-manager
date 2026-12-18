@@ -17,7 +17,20 @@ internal sealed class UserRepository(PickupDbContext db) : IUserRepository
     public Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct) =>
         db.Users.AnyAsync(u => u.Email == normalizedEmail, ct);
 
+    public Task<User?> GetByUsernameAsync(string normalizedUsername, CancellationToken ct) =>
+        db.Users.FirstOrDefaultAsync(u => u.Username == normalizedUsername, ct);
+
+    public Task<bool> UsernameExistsAsync(string normalizedUsername, CancellationToken ct) =>
+        db.Users.AnyAsync(u => u.Username == normalizedUsername, ct);
+
     public void Add(User user) => db.Users.Add(user);
+}
+
+internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceRepository
+{
+    public Task<TeamWorkspace?> GetAsync(Guid userId, CancellationToken ct) => db.TeamWorkspaces.FirstOrDefaultAsync(w => w.UserId == userId, ct);
+
+    public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 }
 
 internal sealed class RefreshTokenRepository(PickupDbContext db) : IRefreshTokenRepository

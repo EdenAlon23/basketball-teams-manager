@@ -10,6 +10,10 @@ public interface IUserRepository
 
     Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct);
 
+    Task<User?> GetByUsernameAsync(string normalizedUsername, CancellationToken ct);
+
+    Task<bool> UsernameExistsAsync(string normalizedUsername, CancellationToken ct);
+
     void Add(User user);
 }
 
@@ -24,7 +28,7 @@ public interface IRefreshTokenRepository
 
 public sealed record MembershipView(Guid OrganizationId, string OrganizationName, string Slug, Enums.OrgRole Role);
 
-public sealed record MemberView(Guid UserId, string FullName, string Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
+public sealed record MemberView(Guid UserId, string FullName, string? Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
 
 public interface IOrganizationRepository
 {
@@ -51,4 +55,11 @@ public interface IOrganizationRepository
     void Remove(Membership membership);
 
     void Add(Invitation invitation);
+}
+
+public interface IWorkspaceRepository
+{
+    Task<TeamWorkspace?> GetAsync(Guid userId, CancellationToken ct);
+
+    void Add(TeamWorkspace workspace);
 }

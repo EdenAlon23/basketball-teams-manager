@@ -44,7 +44,7 @@ public sealed class AuthEndpointsTests(PickupApiFactory factory) : IClassFixture
     {
         var (_, auth) = await factory.SignUpAsync();
         var client = factory.CreateClient();
-        var wrong = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(auth.User.Email, "not-the-password"), Json);
+        var wrong = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(auth.User.Email!, "not-the-password"), Json);
         var unknown = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("nobody@example.com", "not-the-password"), Json);
         Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, unknown.StatusCode);

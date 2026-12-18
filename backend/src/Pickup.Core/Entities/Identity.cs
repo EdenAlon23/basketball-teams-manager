@@ -6,7 +6,10 @@ public sealed class User
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     public Guid Id { get; set; }
-    public string Email { get; set; } = string.Empty;
+    /// <summary>Personal accounts sign in with an e-mail.</summary>
+    public string? Email { get; set; }
+    /// <summary>Shared team accounts sign in with a username instead (normalized: NFKC, lower case).</summary>
+    public string? Username { get; set; }
     public string FullName { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;

@@ -40,6 +40,30 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         return Ok(result.Response);
     }
 
+    /// <summary>Creates a shared team account (one username and password for the whole team) and signs it in.</summary>
+    [HttpPost("team/register")]
+    [ProducesResponseType<AuthResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AuthResponse>> RegisterTeam(TeamRegisterRequest request, CancellationToken ct)
+    {
+        var result = await authService.RegisterTeamAsync(request, ClientIp, ct);
+        RefreshTokenCookie.Write(Response, result.RefreshToken, result.RefreshTokenExpiresAt);
+        return Created("/api/v1/auth/me", result.Response);
+    }
+
+    /// <summary>Signs in to a team account with its username.</summary>
+    [HttpPost("team/login")]
+    [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status423Locked)]
+    public async Task<ActionResult<AuthResponse>> LoginTeam(TeamLoginRequest request, CancellationToken ct)
+    {
+        var result = await authService.LoginTeamAsync(request, ClientIp, ct);
+        RefreshTokenCookie.Write(Response, result.RefreshToken, result.RefreshTokenExpiresAt);
+        return Ok(result.Response);
+    }
+
     /// <summary>Rotates the refresh cookie and returns a new access token.</summary>
     [HttpPost("refresh")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
