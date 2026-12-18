@@ -40,4 +40,3 @@ export function game(id: string, home: string, away: string, homePts: number, aw
     createdAt: 0,
   }
 }
-
