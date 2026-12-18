@@ -49,7 +49,7 @@ export function HomePage() {
         <div className="relative grid items-center gap-6 md:grid-cols-[1.3fr_1fr]">
           <div>
             <h1 className="text-5xl leading-[1.05] font-black md:text-6xl">
-              כל ערב כדורסל,
+              כל משחק כדורסל,
               <br />
               <span className="text-ball">עם סטטיסטיקות של NBA.</span>
             </h1>
@@ -61,7 +61,7 @@ export function HomePage() {
                 </Link>
               ) : (
                 <Link to="/nights/new" className="btn btn-primary text-lg">
-                  <Icon name="plus" size={18} /> פתיחת ערב חדש
+                  <Icon name="plus" size={18} /> פתיחת מפגש חדש
                 </Link>
               )}
               <Link to="/timer" className="btn bg-bg/60 backdrop-blur">
@@ -81,7 +81,7 @@ export function HomePage() {
       <section className="stagger mb-8 grid grid-cols-3 gap-3">
         {[
           ['שחקנים', players.length, '/players'],
-          ['ערבים', nights.length, '/nights'],
+          ['מפגשים', nights.length, '/nights'],
           ['משחקים', finals, '/stats'],
         ].map(([label, value, to]) => (
           <Link key={String(label)} to={String(to)} className="card p-4 text-center transition hover:border-ball">
@@ -94,7 +94,7 @@ export function HomePage() {
       <div className="grid gap-4 lg:grid-cols-2">
         {last && (
           <Link to={`/nights/${last.id}/summary`} className="card group p-5 transition hover:border-ball">
-            <p className="text-sm text-muted">הערב האחרון · {dateLabel(last.date)}</p>
+            <p className="text-sm text-muted">המפגש האחרון · {dateLabel(last.date)}</p>
             <h2 className="mb-4 text-2xl font-black">{last.title}</h2>
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-panel-2 p-3">

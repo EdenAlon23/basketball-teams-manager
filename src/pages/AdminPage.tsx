@@ -71,7 +71,7 @@ function AdminPanel() {
     const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `basketball-night-backup-${todayLocal()}.json`
+    a.download = `pickup-basketball-backup-${todayLocal()}.json`
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 2000)
   }
@@ -91,7 +91,7 @@ function AdminPanel() {
 
   return (
     <>
-      <PageHeader title="ניהול" subtitle={`${counts.players} שחקנים · ${counts.nights} ערבים · ${counts.games} משחקים · ${sizeKb} KB`} />
+      <PageHeader title="ניהול" subtitle={`${counts.players} שחקנים · ${counts.nights} מפגשים · ${counts.games} משחקים · ${sizeKb} KB`} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card grid gap-4 p-5">
@@ -193,7 +193,7 @@ function AdminPanel() {
 
           <hr className="border-line" />
           <h2 className="text-xl font-bold">נתוני דוגמה</h2>
-          <p className="text-sm text-muted">15 שחקנים ושני ערבים מדומים, כדי לראות את הסטטיסטיקות וה-MVP בפעולה.</p>
+          <p className="text-sm text-muted">15 שחקנים ושני מפגשים מדומים, כדי לראות את הסטטיסטיקות וה-MVP בפעולה.</p>
           <ConfirmButton
             label="טעינת נתוני דוגמה"
             className="btn justify-self-start"
@@ -240,7 +240,7 @@ function AdminPanel() {
 
         <section className="card grid content-start gap-4 border-bad/40 p-5">
           <h2 className="text-xl font-bold text-bad">איפוס</h2>
-          <p className="text-sm text-muted">מוחק את כל השחקנים, התמונות, הערבים והמשחקים במכשיר הזה. כדאי להוריד גיבוי קודם.</p>
+          <p className="text-sm text-muted">מוחק את כל השחקנים, התמונות, המפגשים והמשחקים במכשיר הזה. כדאי להוריד גיבוי קודם.</p>
           <ConfirmButton
             label="מחיקת כל הנתונים"
             className="btn btn-danger justify-self-start"

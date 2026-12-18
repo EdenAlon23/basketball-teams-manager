@@ -25,7 +25,7 @@ export function TeamsPage() {
     <>
       <PageHeader
         title="קבוצות קבועות"
-        subtitle="קבוצה שמגיעה יחד? שומרים אותה ומצרפים לכל ערב"
+        subtitle="קבוצה שמגיעה יחד? שומרים אותה ומצרפים לכל מפגש"
         actions={
           <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
             <Icon name="plus" size={18} /> קבוצה חדשה
@@ -34,7 +34,7 @@ export function TeamsPage() {
       />
       {teams.length === 0 ? (
         <Empty title="אין קבוצות קבועות">
-          <p className="text-muted">קבוצות של ערב נוצרות בשאפל. כאן שומרים קבוצות שמשחקות יחד לאורך זמן.</p>
+          <p className="text-muted">קבוצות של מפגש נוצרות בשאפל. כאן שומרים קבוצות שמשחקות יחד לאורך זמן.</p>
         </Empty>
       ) : (
         <ul className="stagger grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

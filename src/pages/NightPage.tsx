@@ -50,7 +50,7 @@ export function NightPage() {
   const [away, setAway] = useState<Id | ''>('')
   const table = useMemo(() => standings(games), [games])
 
-  if (!night) return <Empty title="הערב לא נמצא" />
+  if (!night) return <Empty title="המפגש לא נמצא" />
 
   const inTeams = new Set(teams.flatMap((t) => t.playerIds))
   const bench = attendees.filter((pid) => !inTeams.has(pid))
@@ -117,11 +117,11 @@ export function NightPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link to={`/nights/${night.id}/summary`} className="btn btn-primary">
-              <Icon name="trophy" size={18} /> סיכום הערב
+              <Icon name="trophy" size={18} /> סיכום המפגש
             </Link>
             {night.status === 'open' ? (
               <button type="button" className="btn" onClick={() => updateNight(night.id, { status: 'closed' })}>
-                <Icon name="flag" size={18} /> סגירת ערב
+                <Icon name="flag" size={18} /> סגירת מפגש
               </button>
             ) : (
               <button type="button" className="btn" onClick={() => updateNight(night.id, { status: 'open' })}>
@@ -365,9 +365,9 @@ export function NightPage() {
       )}
 
       <ConfirmButton
-        label="מחיקת הערב"
-        title="למחוק את הערב?"
-        body="כל המשחקים והקבוצות של הערב יימחקו. אי אפשר לבטל."
+        label="מחיקת המפגש"
+        title="למחוק את המפגש?"
+        body="כל המשחקים והקבוצות של המפגש יימחקו. אי אפשר לבטל."
         confirmLabel="מחיקה"
         className="btn btn-ghost text-bad"
         onConfirm={() => {
@@ -397,7 +397,7 @@ export function NightPage() {
         </ul>
       </Modal>
 
-      <Modal open={savedOpen} title="הוספת קבוצה קבועה לערב" onClose={() => setSavedOpen(false)}>
+      <Modal open={savedOpen} title="הוספת קבוצה קבועה למפגש" onClose={() => setSavedOpen(false)}>
         {allTeams.filter((t) => t.saved).length === 0 ? (
           <p className="text-muted">
             אין קבוצות קבועות. יוצרים אותן ב<Link className="text-ball underline" to="/teams">עמוד הקבוצות</Link>.
@@ -423,7 +423,7 @@ export function NightPage() {
                       }}
                     >
                       <TeamName name={t.name} color={t.color} />
-                      <span className="text-sm text-muted">{added ? 'כבר בערב' : `${t.playerIds.length} שחקנים`}</span>
+                      <span className="text-sm text-muted">{added ? 'כבר במפגש' : `${t.playerIds.length} שחקנים`}</span>
                     </button>
                   </li>
                 )

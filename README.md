@@ -1,6 +1,6 @@
-# ערב כדורסל · Basketball Night
+# פיקאפ כדורסל · Pickup Basketball
 
-A mobile-first, Hebrew (RTL) web app for running amateur basketball nights: player database with photos,
+A mobile-first, Hebrew (RTL) web app for running amateur basketball sessions (pickup games, any time of day): player database with photos,
 fair team shuffles, live game clock and scoring per player, fouls, night standings, winner of the night,
 MVP, shareable summaries, and career stats including "who plays most like whom".
 

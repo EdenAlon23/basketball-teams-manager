@@ -306,7 +306,7 @@ function LiveGame({ game }: { game: Game }) {
               </Link>
               {game.nightId && (
                 <Link to={`/nights/${game.nightId}/summary`} className="btn">
-                  סיכום הערב
+                  סיכום המפגש
                 </Link>
               )}
               <button

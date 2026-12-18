@@ -5,7 +5,7 @@ import { Toaster } from './Toast'
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/', label: 'בית', icon: 'home' },
-  { to: '/nights', label: 'ערבים', icon: 'night' },
+  { to: '/nights', label: 'מפגשים', icon: 'night' },
   { to: '/players', label: 'שחקנים', icon: 'players' },
   { to: '/stats', label: 'סטטיסטיקות', icon: 'stats' },
   { to: '/admin', label: 'ניהול', icon: 'admin' },
@@ -23,7 +23,7 @@ export function Layout() {
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
             <NavLink to="/" className="flex items-center gap-2 text-xl font-black">
               <Ball size={30} className="animate-spin-slow" />
-              ערב <span className="text-ball">כדורסל</span>
+              פיקאפ <span className="text-ball">כדורסל</span>
             </NavLink>
             <nav className="hidden gap-1 md:flex" aria-label="ניווט ראשי">
               {[...NAV, { to: '/timer', label: 'שעון', icon: 'timer' as IconName }, { to: '/teams', label: 'קבוצות', icon: 'teams' as IconName }].map((n) => (

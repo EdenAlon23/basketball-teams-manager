@@ -77,7 +77,7 @@ export async function summaryImage(s: SummaryData): Promise<Blob> {
   ctx.textAlign = 'center'
   ctx.fillStyle = ball
   ctx.font = font(800, 40)
-  ctx.fillText('ערב כדורסל', W / 2, 90)
+  ctx.fillText('פיקאפ כדורסל', W / 2, 90)
   ctx.fillStyle = ink
   ctx.font = font(900, 72)
   ctx.fillText(s.title, W / 2, 180, W - 120)
@@ -107,7 +107,7 @@ export async function summaryImage(s: SummaryData): Promise<Blob> {
     card(170)
     ctx.fillStyle = led
     ctx.font = font(700, 32)
-    ctx.fillText('MVP של הערב', W / 2, y + 55)
+    ctx.fillText('MVP של המפגש', W / 2, y + 55)
     ctx.fillStyle = ball
     ctx.font = font(900, 60)
     ctx.fillText(s.mvp.name, W / 2, y + 115, W - 180)
@@ -153,7 +153,7 @@ export async function summaryImage(s: SummaryData): Promise<Blob> {
   ctx.textAlign = 'center'
   ctx.fillStyle = muted
   ctx.font = font(400, 26)
-  ctx.fillText('נוצר עם ערב כדורסל', W / 2, H - 40)
+  ctx.fillText('נוצר עם פיקאפ כדורסל', W / 2, H - 40)
 
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('blob'))), 'image/png'))
 }

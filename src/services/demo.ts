@@ -107,7 +107,7 @@ export function buildDemoData(): AppData {
     teams.push(...nightTeams)
     const night: Night = {
       id: newId(),
-      title: week === 2 ? 'ערב חמישי באולם' : 'ערב שלישי באולם',
+      title: week === 2 ? 'מפגש חמישי באולם' : 'מפגש שלישי באולם',
       date,
       location: 'אולם השכונה',
       format: '5v5',

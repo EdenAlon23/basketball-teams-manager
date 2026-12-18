@@ -57,7 +57,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
 
       <div className="intro-title absolute bottom-[14vh] text-center">
         <p className="text-5xl font-black tracking-tight md:text-7xl">
-          ערב <span className="text-ball">כדורסל</span>
+          פיקאפ <span className="text-ball">כדורסל</span>
         </p>
         <p className="mt-2 text-muted">משחקים · סטטיסטיקות · MVP</p>
       </div>

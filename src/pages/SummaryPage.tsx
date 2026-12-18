@@ -36,12 +36,12 @@ export function SummaryPage() {
   const totals = useMemo(() => [...playerTotals(games).values()], [games])
   const best = useMemo(() => mvp(games), [games])
 
-  if (!night) return <Empty title="הערב לא נמצא" />
+  if (!night) return <Empty title="המפגש לא נמצא" />
   if (games.length === 0)
     return (
       <Empty title="עוד אין משחקים שהסתיימו">
         <Link to={`/nights/${id}`} className="btn btn-primary">
-          חזרה לערב
+          חזרה למפגש
         </Link>
       </Empty>
     )
@@ -74,7 +74,7 @@ export function SummaryPage() {
     setBusy(true)
     try {
       const blob = await summaryImage(data)
-      const r = await shareImage(blob, `basketball-night-${night.date}.png`, summaryText(data))
+      const r = await shareImage(blob, `pickup-basketball-${night.date}.png`, summaryText(data))
       toast(r === 'shared' ? 'שותף' : 'התמונה ירדה למכשיר')
     } catch {
       toast('לא הצלחתי ליצור תמונה')
@@ -105,7 +105,7 @@ export function SummaryPage() {
               שיתוף כטקסט
             </button>
             <Link to={`/nights/${night.id}`} className="btn btn-ghost">
-              לערב
+              למפגש
             </Link>
           </div>
         </div>
@@ -114,7 +114,7 @@ export function SummaryPage() {
       <div className="stagger mb-6 grid gap-4 md:grid-cols-2">
         <section className="card flex flex-col items-center gap-2 p-6 text-center">
           <Icon name="trophy" size={44} className="animate-pop text-led" />
-          <p className="font-bold text-led">הקבוצה המנצחת של הערב</p>
+          <p className="font-bold text-led">הקבוצה המנצחת של המפגש</p>
           {winTeam && top ? (
             <>
               <p className="text-3xl font-black">
@@ -142,7 +142,7 @@ export function SummaryPage() {
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,var(--color-ball),transparent_65%)] opacity-20" />
           {best ? (
             <>
-              <p className="relative font-bold text-led">MVP של הערב</p>
+              <p className="relative font-bold text-led">MVP של המפגש</p>
               <Avatar playerId={best.playerId} name={name(best.playerId)} size="xl" className="relative animate-pop border-4! border-ball!" />
               <p className="relative text-3xl font-black">{name(best.playerId)}</p>
               <p className="relative text-muted">{mvpLine}</p>
@@ -155,7 +155,7 @@ export function SummaryPage() {
       </div>
 
       <section className="mb-6">
-        <h2 className="mb-3 text-xl font-bold">מובילי הערב</h2>
+        <h2 className="mb-3 text-xl font-bold">מובילי המפגש</h2>
         <ul className="stagger grid grid-cols-2 gap-3 md:grid-cols-5">
           {LEADERS.map(({ key, label }) => {
             const l = leader(key)

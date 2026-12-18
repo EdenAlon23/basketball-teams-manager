@@ -15,18 +15,18 @@ export function NightsPage() {
   return (
     <>
       <PageHeader
-        title="ערבי משחקים"
-        subtitle="כל ערב: מי הגיע, הקבוצות, המשחקים והמנצחת"
+        title="מפגשי משחקים"
+        subtitle="כל מפגש: מי הגיע, הקבוצות, המשחקים והמנצחת"
         actions={
           <Link to="/nights/new" className="btn btn-primary">
-            <Icon name="plus" size={18} /> ערב חדש
+            <Icon name="plus" size={18} /> מפגש חדש
           </Link>
         }
       />
       {nights.length === 0 ? (
-        <Empty title="עוד לא נפתח ערב">
+        <Empty title="עוד לא נפתח מפגש">
           <Link to="/nights/new" className="btn btn-primary">
-            פתיחת ערב ראשון
+            פתיחת מפגש ראשון
           </Link>
         </Empty>
       ) : (

@@ -15,7 +15,7 @@ export function NewNightPage() {
   const settings = useData((s) => s.settings)
   const createNight = useData((s) => s.createNight)
 
-  const [title, setTitle] = useState('ערב כדורסל')
+  const [title, setTitle] = useState('מפגש כדורסל')
   const [date, setDate] = useState(todayLocal())
   const [location, setLocation] = useState('')
   const [format, setFormat] = useState<GameFormat>(settings.defaultFormat)
@@ -46,7 +46,7 @@ export function NewNightPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const t = target.trim() === '' ? null : Number(target)
-    if (!title.trim()) return setError('צריך שם לערב')
+    if (!title.trim()) return setError('צריך שם למפגש')
     if (!Number.isFinite(minutes) || minutes < 0 || minutes > 60) return setError('זמן משחק בין 0 ל-60 דקות')
     if (t !== null && (!Number.isInteger(t) || t < 1 || t > 200)) return setError('ניקוד יעד בין 1 ל-200, או ריק')
     if (attending.size < 2) return setError('בחרו לפחות 2 שחקנים שהגיעו')
@@ -66,7 +66,7 @@ export function NewNightPage() {
 
   return (
     <form onSubmit={submit} noValidate>
-      <PageHeader title="ערב חדש" subtitle="סוג משחק, מי הגיע, ויאללה לחלק קבוצות" />
+      <PageHeader title="מפגש חדש" subtitle="סוג משחק, מי הגיע, ויאללה לחלק קבוצות" />
 
       <section className="card mb-4 p-5">
         <h2 className="mb-3 text-lg font-bold">סוג משחק</h2>
@@ -114,7 +114,7 @@ export function NewNightPage() {
       <section className="card mb-4 grid gap-4 p-5 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="nn-title">
-            שם הערב
+            שם המפגש
           </label>
           <input id="nn-title" className="input" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
         </div>
@@ -180,7 +180,7 @@ export function NewNightPage() {
         </p>
       )}
       <button type="submit" className="btn btn-primary w-full text-lg sm:w-auto">
-        יצירת ערב וחלוקת קבוצות
+        יצירת מפגש וחלוקת קבוצות
       </button>
       <PlayerEditor open={adding} player={null} onClose={() => setAdding(false)} />
     </form>
