@@ -286,7 +286,7 @@ export interface PlayerAccess {
 
 /**
  * Who may edit a player: the person whose approved profile it is, only them; a player nobody owns yet, coaches
- * and up. Without an account (this device only) everything is allowed. The server enforces the same rule.
+ * and up who have no approved player of their own. Without an account (this device only) everything is allowed. The server enforces the same rule.
  */
 export function playerAccess(s: AccountState, playerId: string): PlayerAccess {
   const team = activeTeam(s)
@@ -294,7 +294,9 @@ export function playerAccess(s: AccountState, playerId: string): PlayerAccess {
   const link = s.links.find((l) => l.playerRef === playerId)
   const mine = !!s.user && link?.userId === s.user.id
   if (link?.approved) return { canEdit: mine, owner: mine ? null : link.displayName, pendingBy: null }
-  return { canEdit: api.roleAtLeast(team.role, 'Coach'), owner: null, pendingBy: link && !mine ? link.displayName : null }
+  // Once your own player is approved, that is the only one you edit (Eden's rule), whatever your role.
+  const ownOnly = !!team.playerRef && !!team.playerApproved
+  return { canEdit: !ownOnly && api.roleAtLeast(team.role, 'Coach'), owner: null, pendingBy: link && !mine ? link.displayName : null }
 }
 
 export const usePlayerAccess = (playerId: string): PlayerAccess => {

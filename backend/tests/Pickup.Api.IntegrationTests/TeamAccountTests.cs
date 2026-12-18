@@ -221,6 +221,16 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var withoutA = """{"players":[{"id":"p2","name":"B"}],"photos":{},"games":[]}""";
         Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withoutA).RootElement), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withoutA).RootElement), Json)).StatusCode);
+        v++;
+
+        // Once your own player is approved you edit only that one: adding a player is fine, changing someone else's is not.
+        var withNew = withoutA.Replace("[{\"id\":\"p2\",\"name\":\"B\"}]", "[{\"id\":\"p2\",\"name\":\"B\"},{\"id\":\"p3\",\"name\":\"C\"}]", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withNew).RootElement), Json)).StatusCode);
+        v++;
+        var renamedNew = withNew.Replace("\"name\":\"C\"", "\"name\":\"CC\"", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamedNew).RootElement), Json)).StatusCode);
+        var renamedOwn = withNew.Replace("\"name\":\"B\"", "\"name\":\"BB\"", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamedOwn).RootElement), Json)).StatusCode);
 
         // A manager can unlink a member, who can then pick again.
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}")).StatusCode);

@@ -92,7 +92,9 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
         var owned = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
             .Where(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId)
             .ToDictionary(m => m.PlayerRef!, m => m.FullName, StringComparer.Ordinal);
-        if (owned.Count == 0)
+        // Someone whose own player is approved edits that player only: never anyone else's, claimed or not.
+        var ownOnly = caller.PlayerApproved && caller.PlayerRef is not null;
+        if (owned.Count == 0 && !ownOnly)
         {
             return;
         }
@@ -100,18 +102,20 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
         using var old = JsonDocument.Parse(oldJson);
         var before = PlayersById(old.RootElement);
         var after = PlayersById(next);
-        foreach (var (playerRef, owner) in owned)
+        foreach (var (playerRef, was) in before)
         {
-            if (!before.TryGetValue(playerRef, out var was))
+            var ownerName = owned.GetValueOrDefault(playerRef);
+            var guarded = ownerName is not null || (ownOnly && playerRef != caller.PlayerRef);
+            if (!guarded)
             {
                 continue;
             }
 
             if (!after.TryGetValue(playerRef, out var now))
             {
-                if (caller.Role < RemoveLinkedPlayerRole)
+                if (ownerName is not null && caller.Role < RemoveLinkedPlayerRole)
                 {
-                    throw new ForbiddenException($"Only a team manager can remove {owner}'s player.");
+                    throw new ForbiddenException($"Only a team manager can remove {ownerName}'s player.");
                 }
 
                 continue;
@@ -119,7 +123,7 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
 
             if (!JsonElement.DeepEquals(was, now) || !string.Equals(Photo(old.RootElement, playerRef), Photo(next, playerRef), StringComparison.Ordinal))
             {
-                throw new ForbiddenException($"Only {owner} can edit their own player.");
+                throw new ForbiddenException(ownerName is not null ? $"Only {ownerName} can edit their own player." : "You can edit only your own player.");
             }
         }
     }
