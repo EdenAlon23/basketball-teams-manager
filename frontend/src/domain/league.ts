@@ -132,6 +132,9 @@ export const groupTables = (league: League, games: readonly Game[]): TableRow[][
 /** Whether any game was started; after that the team list is fixed. */
 export const leagueStarted = (league: League): boolean => league.fixtures.some((f) => f.gameId !== null)
 
+/** Whether a knockout game was started; after that the playoff shape is fixed. */
+export const knockoutStarted = (league: League): boolean => league.fixtures.some((f) => f.stage === 'ko' && f.gameId !== null)
+
 /** Splits teams into groups like a snake draft by seed (1→A, 2→B, …, then back), so each group gets a fair mix. */
 export function splitGroups(teamIds: readonly Id[], groupCount: number): Id[][] {
   const groups: Id[][] = Array.from({ length: Math.max(1, groupCount) }, () => [])

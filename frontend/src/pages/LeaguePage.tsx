@@ -14,16 +14,17 @@ import {
   competitionPhase,
   GROUP_LETTERS,
   groupTables,
+  knockoutStarted,
   leagueStarted,
   leagueTable,
   knockoutSize,
   type TableRow,
 } from '../domain/league'
 import { boxScore } from '../domain/stats'
-import type { Game, Id, League, LeagueFixture, Team } from '../models'
+import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, type PlayoffSize, type Team } from '../models'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
-import { describeCompetition, KIND_LABEL } from '../utils/competitionLabels'
+import { ADVANCE_LABEL, describeCompetition, KIND_LABEL, PLAYOFF_LABEL } from '../utils/competitionLabels'
 import { TeamPicker } from './LeaguesPage'
 
 export function LeaguePage() {
@@ -50,7 +51,6 @@ export function LeaguePage() {
   const winnerId = champion(league, games)
   const tree = bracket(league, games)
   const phase = competitionPhase(league, games)
-  const started = leagueStarted(league)
   const qualifying = league.fixtures.filter((f) => f.stage !== 'ko')
   const rounds = [...new Set(qualifying.map((f) => f.round))].sort((a, b) => a - b)
   // While the table or groups are still being played the bracket is a preview, so it goes below them.
@@ -76,11 +76,9 @@ export function LeaguePage() {
         actions={
           perms.manageLeagues && (
             <>
-              {!started && (
-                <button type="button" className="btn" onClick={() => setEditing(true)}>
-                  עריכת קבוצות
-                </button>
-              )}
+              <button type="button" className="btn" onClick={() => setEditing(true)}>
+                הגדרות
+              </button>
               <ConfirmButton
                 label="מחיקה"
                 title={`למחוק את ה${KIND_LABEL[league.kind]}?`}
@@ -150,6 +148,17 @@ export function LeaguePage() {
         )}
 
         {!bracketFirst && bracketSection}
+
+        {league.kind === 'league' && league.playoffSize === 0 && (
+          <section className="card flex flex-wrap items-center justify-between gap-3 border-dashed p-4">
+            <p className="text-muted">בליגה הזאת אין פלייאוף, אז אין עץ. אפשר להוסיף פלייאוף בכל שלב של העונה.</p>
+            {perms.manageLeagues && (
+              <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>
+                <Icon name="trophy" size={18} /> הוספת פלייאוף
+              </button>
+            )}
+          </section>
+        )}
       </div>
 
       {editing && <EditTeams league={league} onClose={() => setEditing(false)} />}
@@ -281,42 +290,81 @@ function TeamLine({ team, score, won, live }: { team: Team | undefined; score: n
 
 function EditTeams({ league, onClose }: { league: League; onClose: () => void }) {
   const setLeagueTeams = useData((s) => s.setLeagueTeams)
+  const updateLeagueSettings = useData((s) => s.updateLeagueSettings)
+  const teamsLocked = leagueStarted(league)
+  const shapeLocked = knockoutStarted(league)
+  const [name, setName] = useState(league.name)
   const [ids, setIds] = useState<Id[]>(league.teamIds)
+  const [playoff, setPlayoff] = useState<PlayoffSize>(league.playoffSize)
+  const [advance, setAdvance] = useState<1 | 2>(league.advance)
   const [error, setError] = useState<string | null>(null)
+  const save = () => {
+    const cleanName = name.trim().slice(0, 60)
+    if (!cleanName) return setError('צריך שם')
+    const problem = competitionError({ kind: league.kind, teamCount: ids.length, playoffSize: playoff, groupCount: league.groups.length, advance })
+    if (problem) return setError(problem)
+    if (!teamsLocked && ids.join() !== league.teamIds.join()) setLeagueTeams(league.id, ids)
+    updateLeagueSettings(league.id, { name: cleanName, playoffSize: playoff, advance })
+    onClose()
+  }
   return (
     <Modal
       open
-      title="קבוצות משתתפות"
+      title="הגדרות"
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
             ביטול
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              const problem = competitionError({
-                kind: league.kind,
-                teamCount: ids.length,
-                playoffSize: league.playoffSize,
-                groupCount: league.groups.length,
-                advance: league.advance,
-              })
-              if (problem) return setError(problem)
-              setLeagueTeams(league.id, ids)
-              onClose()
-            }}
-          >
+          <button type="button" className="btn btn-primary" onClick={save}>
             שמירה
           </button>
         </>
       }
     >
-      <div className="grid gap-3">
-        <p className="text-sm text-muted">אפשר לשנות קבוצות עד שהמשחק הראשון מתחיל. לוח המשחקים (והבתים) נבנים מחדש. בגביע, סדר הבחירה הוא הדירוג.</p>
-        <TeamPicker selected={ids} onChange={setIds} />
+      <div className="grid gap-5">
+        <div>
+          <label className="label" htmlFor="ls-name">
+            שם
+          </label>
+          <input id="ls-name" className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+        </div>
+        {league.kind === 'league' && (
+          <fieldset disabled={shapeLocked}>
+            <legend className="label">פלייאוף בסוף העונה</legend>
+            <div className="flex flex-wrap gap-2">
+              {PLAYOFF_SIZES.map((p) => (
+                <button key={p} type="button" className="chip min-h-11" aria-pressed={playoff === p} onClick={() => setPlayoff(p)}>
+                  {PLAYOFF_LABEL[p]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              {shapeLocked ? 'הפלייאוף כבר התחיל, אי אפשר לשנות אותו.' : 'אפשר להוסיף או לשנות פלייאוף גם באמצע העונה, עד שמשחק הפלייאוף הראשון מתחיל.'}
+            </p>
+          </fieldset>
+        )}
+        {league.kind === 'tournament' && (
+          <fieldset disabled={shapeLocked}>
+            <legend className="label">עולות לנוקאאוט</legend>
+            <div className="flex flex-wrap gap-2">
+              {([1, 2] as const).map((n) => (
+                <button key={n} type="button" className="chip min-h-11" aria-pressed={advance === n} onClick={() => setAdvance(n)}>
+                  {ADVANCE_LABEL[n]}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        {teamsLocked ? (
+          <p className="text-sm text-muted">המשחק הראשון כבר התחיל, אז הקבוצות קבועות.</p>
+        ) : (
+          <div className="grid gap-2">
+            <p className="text-sm text-muted">אפשר לשנות קבוצות עד שהמשחק הראשון מתחיל. לוח המשחקים (והבתים) נבנים מחדש. בגביע, סדר הבחירה הוא הדירוג.</p>
+            <TeamPicker selected={ids} onChange={setIds} ranked={league.kind === 'cup'} />
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-bad">
             {error}

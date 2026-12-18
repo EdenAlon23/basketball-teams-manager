@@ -20,7 +20,16 @@ import type {
   Team,
   TeamColor,
 } from '../models'
-import { initialFixtures, normalizeLeague, type LegacyLeague, leagueStarted, splitGroups, syncKnockout, type FixtureDraft } from '../domain/league'
+import {
+  initialFixtures,
+  knockoutStarted,
+  normalizeLeague,
+  type LegacyLeague,
+  leagueStarted,
+  splitGroups,
+  syncKnockout,
+  type FixtureDraft,
+} from '../domain/league'
 import { newId } from '../utils/id'
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -108,6 +117,8 @@ interface Actions {
   createGame: (input: { nightId: Id | null; homeTeamId: Id; awayTeamId: Id }) => Id | null
   createLeague: (input: NewLeagueInput) => Id
   setLeagueTeams: (leagueId: Id, teamIds: Id[]) => void
+  /** Name any time; playoff size (league) or teams per group (tournament) until a knockout game starts. */
+  updateLeagueSettings: (leagueId: Id, patch: { name?: string; playoffSize?: PlayoffSize; advance?: 1 | 2 }) => void
   startFixture: (leagueId: Id, fixtureId: Id) => Id | null
   removeLeague: (id: Id) => void
   tick: (gameId: Id, seconds: number) => void
@@ -249,6 +260,22 @@ export const useData = create<Data & Actions>()(
             const groups = l.kind === 'tournament' ? splitGroups(teamIds, l.groups.length) : []
             const next: League = { ...l, teamIds, groups, fixtures: [] }
             return syncKnockout({ ...next, fixtures: toFixtures(initialFixtures(next)) }, s.games, newId)
+          }),
+        })),
+      updateLeagueSettings: (leagueId, { name, playoffSize, advance }) =>
+        set((s) => ({
+          leagues: s.leagues.map((l) => {
+            if (l.id !== leagueId) return l
+            const named = name ? { ...l, name } : l
+            const reshape = (playoffSize !== undefined && playoffSize !== l.playoffSize) || (advance !== undefined && advance !== l.advance)
+            if (!reshape || knockoutStarted(l)) return named
+            const next: League = {
+              ...named,
+              playoffSize: playoffSize ?? l.playoffSize,
+              advance: advance ?? l.advance,
+              fixtures: l.fixtures.filter((f) => f.stage !== 'ko'),
+            }
+            return syncKnockout(next, s.games, newId)
           }),
         })),
       startFixture: (leagueId, fixtureId) => {
