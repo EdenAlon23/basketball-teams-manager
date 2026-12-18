@@ -19,6 +19,7 @@ import type {
   StatKind,
   Team,
   TeamColor,
+  PeriodCount,
 } from '../models'
 import {
   initialFixtures,
@@ -30,6 +31,7 @@ import {
   syncKnockout,
   type FixtureDraft,
 } from '../domain/league'
+import { durationFor } from '../domain/clock'
 import { newId } from '../utils/id'
 import { substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
 
@@ -78,6 +80,8 @@ export interface NewNightInput {
   format: GameFormat
   scoring: ScoringSystem
   gameMinutes: number
+  periods: PeriodCount
+  shotClockSec: number
   targetScore: number | null
   shuffleMode: ShuffleMode
   attendeeIds: Id[]
@@ -97,6 +101,8 @@ export interface NewLeagueInput {
   format: GameFormat
   scoring: ScoringSystem
   gameMinutes: number
+  periods: PeriodCount
+  shotClockSec: number
   targetScore: number | null
   legs: 1 | 2
   playoffSize: PlayoffSize
@@ -119,7 +125,10 @@ interface Actions {
   createLeague: (input: NewLeagueInput) => Id
   setLeagueTeams: (leagueId: Id, teamIds: Id[]) => void
   /** Name any time; playoff size (league) or teams per group (tournament) until a knockout game starts. */
-  updateLeagueSettings: (leagueId: Id, patch: { name?: string; playoffSize?: PlayoffSize; advance?: 1 | 2 }) => void
+  updateLeagueSettings: (
+    leagueId: Id,
+    patch: { name?: string; playoffSize?: PlayoffSize; advance?: 1 | 2; gameMinutes?: number; periods?: PeriodCount; shotClockSec?: number },
+  ) => void
   startFixture: (leagueId: Id, fixtureId: Id) => Id | null
   removeLeague: (id: Id) => void
   tick: (gameId: Id, seconds: number) => void
@@ -234,7 +243,10 @@ export const useData = create<Data & Actions>()(
           scoring: night?.scoring ?? s.settings.defaultScoring,
           home: { teamId: home.id, name: home.name, color: home.color, playerIds: [...home.playerIds] },
           away: { teamId: away.id, name: away.name, color: away.color, playerIds: [...away.playerIds] },
-          durationSec: Math.round((night?.gameMinutes ?? s.settings.defaultGameMinutes) * 60),
+          // With halves or quarters the minutes are per period; the game keeps its own copy of the rules.
+          durationSec: durationFor(night?.periods ?? 1, night?.gameMinutes ?? s.settings.defaultGameMinutes),
+          periods: night?.periods ?? 1,
+          shotClockSec: night?.shotClockSec ?? s.settings.shotClockSec,
           targetScore: night ? night.targetScore : s.settings.defaultTargetScore,
           elapsedSec: 0,
           secondsPlayed: {},
@@ -269,11 +281,18 @@ export const useData = create<Data & Actions>()(
             return syncKnockout({ ...next, fixtures: toFixtures(initialFixtures(next)) }, s.games, newId)
           }),
         })),
-      updateLeagueSettings: (leagueId, { name, playoffSize, advance }) =>
+      updateLeagueSettings: (leagueId, { name, playoffSize, advance, gameMinutes, periods, shotClockSec }) =>
         set((s) => ({
           leagues: s.leagues.map((l) => {
             if (l.id !== leagueId) return l
-            const named = name ? { ...l, name } : l
+            // Clock rules only shape games started from now on; each game keeps a copy of its own.
+            const named: League = {
+              ...l,
+              name: name || l.name,
+              gameMinutes: gameMinutes ?? l.gameMinutes,
+              periods: periods ?? l.periods,
+              shotClockSec: shotClockSec ?? l.shotClockSec,
+            }
             const reshape = (playoffSize !== undefined && playoffSize !== l.playoffSize) || (advance !== undefined && advance !== l.advance)
             if (!reshape || knockoutStarted(l)) return named
             const next: League = {
@@ -302,7 +321,9 @@ export const useData = create<Data & Actions>()(
           scoring: league.scoring,
           home: { teamId: home.id, name: home.name, color: home.color, playerIds: [...home.playerIds] },
           away: { teamId: away.id, name: away.name, color: away.color, playerIds: [...away.playerIds] },
-          durationSec: Math.round(league.gameMinutes * 60),
+          durationSec: durationFor(league.periods ?? 1, league.gameMinutes),
+          periods: league.periods ?? 1,
+          shotClockSec: league.shotClockSec ?? s.settings.shotClockSec,
           targetScore: league.targetScore,
           elapsedSec: 0,
           secondsPlayed: {},

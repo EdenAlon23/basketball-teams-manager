@@ -1,3 +1,4 @@
+import { ClockRulesFields, minutesLabel } from '../components/ClockRulesFields'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Bracket } from '../components/Bracket'
@@ -21,7 +22,7 @@ import {
   type TableRow,
 } from '../domain/league'
 import { boxScore } from '../domain/stats'
-import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, type PlayoffSize, type Team } from '../models'
+import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, type PeriodCount, type PlayoffSize, type Team } from '../models'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { ADVANCE_LABEL, describeCompetition, KIND_LABEL, PLAYOFF_LABEL } from '../utils/competitionLabels'
@@ -303,6 +304,10 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
   const [ids, setIds] = useState<Id[]>(league.teamIds)
   const [playoff, setPlayoff] = useState<PlayoffSize>(league.playoffSize)
   const [advance, setAdvance] = useState<1 | 2>(league.advance)
+  const shotDefault = useData((s) => s.settings.shotClockSec)
+  const [minutes, setMinutes] = useState(league.gameMinutes)
+  const [periods, setPeriods] = useState<PeriodCount>(league.periods ?? 1)
+  const [shotClock, setShotClock] = useState(league.shotClockSec ?? shotDefault)
   const [error, setError] = useState<string | null>(null)
   const save = () => {
     const cleanName = name.trim().slice(0, 60)
@@ -310,7 +315,14 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
     const problem = competitionError({ kind: league.kind, teamCount: ids.length, playoffSize: playoff, groupCount: league.groups.length, advance })
     if (problem) return setError(problem)
     if (!teamsLocked && ids.join() !== league.teamIds.join()) setLeagueTeams(league.id, ids)
-    updateLeagueSettings(league.id, { name: cleanName, playoffSize: playoff, advance })
+    updateLeagueSettings(league.id, {
+      name: cleanName,
+      playoffSize: playoff,
+      advance,
+      gameMinutes: Math.min(60, Math.max(0, Math.round(minutes) || 0)),
+      periods,
+      shotClockSec: shotClock,
+    })
     onClose()
   }
   return (
@@ -336,6 +348,14 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
           </label>
           <input id="ls-name" className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
         </div>
+        <div>
+          <label className="label" htmlFor="ls-min">
+            {minutesLabel(periods)}
+          </label>
+          <input id="ls-min" className="input" type="number" min={0} max={60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
+        </div>
+        <ClockRulesFields idPrefix="ls" periods={periods} onPeriods={setPeriods} shotClock={shotClock} onShotClock={setShotClock} />
+        <p className="-mt-3 text-xs text-muted">חל על המשחקים הבאים. משחק שכבר התחיל ממשיך עם ההגדרות שלו.</p>
         {league.kind === 'league' && (
           <fieldset disabled={shapeLocked}>
             <legend className="label">פלייאוף בסוף העונה</legend>

@@ -1,3 +1,4 @@
+import { ClockRulesFields, minutesLabel } from '../components/ClockRulesFields'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Icon } from '../components/Icon'
@@ -20,6 +21,7 @@ import {
   type PlayoffSize,
   type ScoringSystem,
   type Team,
+  type PeriodCount,
 } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
@@ -364,6 +366,7 @@ export function TeamPicker({ selected, onChange, ranked = false }: { selected: I
 function LeagueForm({ onClose }: { onClose: () => void }) {
   const createLeague = useData((s) => s.createLeague)
   const defaultFormat = useData((s) => s.settings.defaultFormat)
+  const shotClockDefault = useData((s) => s.settings.shotClockSec)
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [teamIds, setTeamIds] = useState<Id[]>([])
@@ -372,6 +375,8 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
   const [target, setTarget] = useState(String(FORMAT_DEFAULTS[defaultFormat].target ?? ''))
   const [scoring, setScoring] = useState<ScoringSystem>(FORMAT_DEFAULTS[defaultFormat].scoring)
   const [legs, setLegs] = useState<1 | 2>(1)
+  const [periods, setPeriods] = useState<PeriodCount>(1)
+  const [shotClock, setShotClock] = useState(shotClockDefault)
   const [playoff, setPlayoff] = useState<PlayoffSize>(0)
   const [kind, setKind] = useState<CompetitionKind>('league')
   const [groupCount, setGroupCount] = useState(2)
@@ -396,6 +401,8 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
       format,
       scoring,
       gameMinutes: Math.min(60, Math.max(0, minutes || 0)),
+      periods,
+      shotClockSec: shotClock,
       targetScore: target ? Number(target) : null,
       legs,
       playoffSize: kind === 'league' ? playoff : 0,
@@ -495,7 +502,7 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="lg-min">
-              דקות למשחק (0 = בלי שעון)
+              {minutesLabel(periods)}
             </label>
             <input id="lg-min" className="input" type="number" min={0} max={60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
           </div>
@@ -523,6 +530,7 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </fieldset>
+        <ClockRulesFields idPrefix="lg" periods={periods} onPeriods={setPeriods} shotClock={shotClock} onShotClock={setShotClock} />
         {kind !== 'cup' && (
           <fieldset>
             <legend className="label">{kind === 'tournament' ? 'בכל בית' : 'מחזורים'}</legend>

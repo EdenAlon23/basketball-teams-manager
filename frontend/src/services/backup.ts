@@ -20,6 +20,8 @@ import { normalizeLeague } from '../domain/league'
 // can't blow up storage; React escapes all text on render, so no HTML from a file is ever executed.
 
 const id = z.string().min(1).max(64)
+const periods = z.union([z.literal(1), z.literal(2), z.literal(4)])
+const shotClock = z.number().int().min(0).max(60)
 const name = z.string().max(60)
 const side = z.object({
   teamId: id,
@@ -77,6 +79,8 @@ const schema = z.object({
         gameIds: z.array(id).max(500),
         status: z.enum(['open', 'closed']),
         createdAt: z.number(),
+        periods: periods.optional(),
+        shotClockSec: shotClock.optional(),
         rsvpToken: z
           .string()
           .regex(/^[\w-]{1,128}$/)
@@ -93,12 +97,17 @@ const schema = z.object({
         scoring: z.enum(['classic', 'street']),
         home: side,
         away: side,
-        durationSec: z.number().min(0).max(3600),
+        durationSec: z
+          .number()
+          .min(0)
+          .max(4 * 3600),
         targetScore: z.number().int().min(1).max(200).nullable(),
         elapsedSec: z.number().min(0).max(36000),
         secondsPlayed: z.record(id, z.number().min(0)),
         onCourt: z.array(id).max(30),
         lineupSet: z.boolean().optional(),
+        periods: periods.optional(),
+        shotClockSec: shotClock.optional(),
         events: z
           .array(
             z.object({
@@ -150,6 +159,8 @@ const schema = z.object({
             )
             .max(4000),
           createdAt: z.number(),
+          periods: periods.optional(),
+          shotClockSec: shotClock.optional(),
         })
         .transform(normalizeLeague),
     )

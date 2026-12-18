@@ -122,7 +122,9 @@ export function NightPage() {
             </p>
             <h1 className="text-3xl font-black md:text-4xl">{night.title}</h1>
             <p className="mt-1 text-muted">
-              {FORMAT_LABEL[night.format]} · {night.gameMinutes ? `${night.gameMinutes} דק'` : 'בלי שעון'}
+              {FORMAT_LABEL[night.format]} ·{' '}
+              {night.gameMinutes ? `${(night.periods ?? 1) > 1 ? `${night.periods} × ` : ''}${night.gameMinutes} דק'` : 'בלי שעון'}
+              {night.shotClockSec !== undefined && ` · ${night.shotClockSec ? `שעון זריקה ${night.shotClockSec}` : 'בלי שעון זריקה'}`}
               {night.targetScore ? ` · עד ${night.targetScore}` : ''} · {SCORING_LABEL[night.scoring]}
             </p>
           </div>

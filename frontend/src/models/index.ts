@@ -108,6 +108,10 @@ export interface GameSide {
 
 export type GameStatus = 'ready' | 'live' | 'final'
 
+/** A game in one piece, two halves or four quarters. */
+export const PERIOD_COUNTS = [1, 2, 4] as const
+export type PeriodCount = (typeof PERIOD_COUNTS)[number]
+
 export interface Game {
   id: Id
   nightId: Id | null
@@ -125,6 +129,10 @@ export interface Game {
   onCourt: Id[]
   /** True once the rosters and starting lineups were confirmed before tip-off. Older games have none. */
   lineupSet?: boolean
+  /** Halves (2) or quarters (4); durationSec is the whole game. Older games have none (one piece). */
+  periods?: PeriodCount
+  /** Shot clock length for this game, 0 = off. Older games have none (the device setting applies). */
+  shotClockSec?: number
   events: GameEvent[]
   status: GameStatus
   startedAt: number | null
@@ -150,6 +158,10 @@ export interface Night {
   gameIds: Id[]
   status: 'open' | 'closed'
   createdAt: number
+  /** Halves or quarters for the session's games; gameMinutes is then the length of each one. */
+  periods?: PeriodCount
+  /** Shot clock for the session's games, 0 = off (absent: the device setting). */
+  shotClockSec?: number
   /** The session's "are you coming" link code, kept so any member can share it again. The server keeps only its hash. */
   rsvpToken?: string
 }
@@ -204,6 +216,10 @@ export interface League {
   advance: 1 | 2
   fixtures: LeagueFixture[]
   createdAt: number
+  /** Halves or quarters for every game; gameMinutes is then the length of each one. */
+  periods?: PeriodCount
+  /** Shot clock for every game, 0 = off (absent: the device setting). */
+  shotClockSec?: number
 }
 
 export interface Settings {

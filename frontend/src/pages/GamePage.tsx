@@ -11,6 +11,7 @@ import { Stopwatch } from '../components/Stopwatch'
 import { TeamDot } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
 import { useTicker, useWakeLock } from '../hooks/useTicker'
+import { atPeriodBreak, currentPeriod, nextStop, periodName, periodsOf } from '../domain/clock'
 import { needsLineup, playersPerSide } from '../domain/lineup'
 import { pointsFor } from '../domain/rules'
 import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stats'
@@ -49,7 +50,12 @@ function LiveGame({ game }: { game: Game }) {
 
   const [running, setRunning] = useState(false)
   const [fraction, setFraction] = useState(0)
-  const [shot, setShot] = useState(settings.shotClockSec)
+  // The game's own rules (copied from its session or league when it started); older games fall back to the device.
+  const shotLen = game.shotClockSec ?? settings.shotClockSec
+  const periods = periodsOf(game)
+  const [shot, setShot] = useState(shotLen)
+  const [shotOut, setShotOut] = useState(false)
+  const [breakAt, setBreakAt] = useState<number | null>(null)
   const [selected, setSelected] = useState<{ side: Side; playerId: Id | null } | null>(null)
   const [tab, setTab] = useState<Tab>('record')
   const [endPrompt, setEndPrompt] = useState<string | null>(null)
@@ -62,22 +68,18 @@ function LiveGame({ game }: { game: Game }) {
   const hasClock = game.durationSec > 0
   const elapsed = game.elapsedSec + fraction
   const remaining = Math.max(0, game.durationSec - elapsed)
+  // With halves or quarters the board shows the time left in the current period, as on a real scoreboard.
+  const periodLeft = Math.max(0, Math.min(remaining, nextStop(game, elapsed) - elapsed))
 
   useWakeLock(running)
 
   // Whole seconds go to the store (minutes played per player); the fraction stays local for a smooth display.
   useTicker(running && !final, (d) => {
-    setShot((s) => {
-      const next = s - d
-      if (s > 0 && next <= 0 && settings.shotClockSec > 0) {
-        if (settings.sound) sounds.tick()
-        toast('שעון זריקה!')
-      }
-      return Math.max(0, next)
-    })
+    if (shotLen > 0) setShot((s) => Math.max(0, s - d))
     setFraction((f) => {
       let acc = f + d
-      if (hasClock) acc = Math.min(acc, game.durationSec - game.elapsedSec)
+      // The clock never runs past the end of the period (or of the game).
+      if (hasClock) acc = Math.min(acc, nextStop(game, game.elapsedSec) - game.elapsedSec)
       const whole = Math.floor(acc)
       if (whole >= 1) {
         tick(game.id, whole)
@@ -86,6 +88,28 @@ function LiveGame({ game }: { game: Game }) {
       return acc
     })
   })
+
+  // Shot clock expired: the game clock stops with it until someone resets the shot clock.
+  useEffect(() => {
+    if (shotLen <= 0 || shot > 0 || !running) return
+    setRunning(false)
+    setShotOut(true)
+    if (settings.sound) sounds.buzzer()
+  }, [shot, running, shotLen, settings.sound])
+
+  // End of a half or quarter: stop, announce the break, and the next tap starts the next period.
+  useEffect(() => {
+    if (!hasClock || final || !running || !atPeriodBreak(game, elapsed) || breakAt === elapsed) return
+    setRunning(false)
+    setBreakAt(elapsed)
+    if (shotLen > 0) setShot(shotLen)
+    if (settings.sound) sounds.buzzer()
+  }, [elapsed, running, hasClock, final, breakAt, game, shotLen, settings.sound])
+
+  const resetShot = () => {
+    setShot(shotLen)
+    setShotOut(false)
+  }
 
   useEffect(() => {
     if (!hasClock || final || buzzed.current) return
@@ -105,7 +129,7 @@ function LiveGame({ game }: { game: Game }) {
       if (settings.sound) sounds.score()
       setBump(side)
       window.setTimeout(() => setBump(null), 400)
-      if (settings.shotClockSec) setShot(settings.shotClockSec)
+      if (shotLen > 0) resetShot()
       const newScore = box.score[side] + pts
       if (game.targetScore && newScore >= game.targetScore) {
         setRunning(false)
@@ -117,7 +141,7 @@ function LiveGame({ game }: { game: Game }) {
       if (settings.sound) sounds.whistle()
       if (fouls >= settings.foulLimit) toast(`${map.get(playerId)?.name ?? 'השחקן'} הגיע ל-${fouls} עבירות`)
     }
-    if (kind === 'stl' || kind === 'reb' || kind === 'tov') setShot(settings.shotClockSec)
+    if (shotLen > 0 && (kind === 'stl' || kind === 'reb' || kind === 'tov')) resetShot()
     setSelected(null)
   }
 
@@ -186,15 +210,20 @@ function LiveGame({ game }: { game: Game }) {
               </div>
             ))}
             <div className="order-2 flex flex-col items-center gap-1 px-1">
-              <span className={`led text-3xl md:text-5xl ${hasClock && remaining < 60 && !final ? 'text-bad' : ''}`}>
-                {hasClock ? clock(remaining, true) : clock(elapsed)}
+              <span className={`led text-3xl md:text-5xl ${hasClock && periodLeft < 60 && !final ? 'text-bad' : ''}`}>
+                {hasClock ? clock(periodLeft, true) : clock(elapsed)}
               </span>
-              {settings.shotClockSec > 0 && !final && (
+              {periods > 1 && hasClock && (
+                <span className="text-xs font-bold text-muted" aria-live="polite">
+                  {periodName(periods, currentPeriod(game, elapsed))}
+                </span>
+              )}
+              {shotLen > 0 && !final && (
                 <button
                   type="button"
-                  onClick={() => setShot(settings.shotClockSec)}
+                  onClick={resetShot}
                   className={`rounded-md border border-line px-2 text-xl font-bold tabular-nums ${shot <= 5 ? 'text-bad' : 'text-led'}`}
-                  aria-label="איפוס שעון זריקה"
+                  aria-label={`שעון זריקה ${Math.ceil(shot)}, לחיצה לאיפוס`}
                 >
                   {Math.ceil(shot)}
                 </button>
@@ -202,15 +231,35 @@ function LiveGame({ game }: { game: Game }) {
             </div>
           </div>
 
+          {shotOut && !final && (
+            <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-brand border-2 border-bad bg-bad/15 px-4 py-3">
+              <span className="text-lg font-black">נגמר זמן הזריקה!</span>
+              <button type="button" className="btn btn-primary" onClick={resetShot}>
+                איפוס שעון הזריקה
+              </button>
+            </div>
+          )}
+          {!final && !running && hasClock && atPeriodBreak(game, elapsed) && (
+            <p role="status" className="mt-3 rounded-brand border border-led bg-led/10 px-4 py-3 text-center font-black">
+              סוף {periodName(periods, currentPeriod(game, elapsed) - 1)} · הפסקה
+            </p>
+          )}
           {!final && (
             <div className="mt-3 flex justify-center gap-2">
               <button
                 type="button"
                 className={`btn min-w-36 text-lg ${running ? '' : 'btn-primary'}`}
                 onClick={() => setRunning((r) => !r)}
-                disabled={hasClock && remaining <= 0}
+                disabled={(hasClock && remaining <= 0) || shotOut}
               >
-                <Icon name={running ? 'pause' : 'play'} /> {running ? 'עצירה' : game.elapsedSec > 0 ? 'המשך' : 'שריקת פתיחה'}
+                <Icon name={running ? 'pause' : 'play'} />{' '}
+                {running
+                  ? 'עצירה'
+                  : hasClock && atPeriodBreak(game, elapsed)
+                    ? `פתיחת ${periodName(periods, currentPeriod(game, elapsed))}`
+                    : game.elapsedSec > 0
+                      ? 'המשך'
+                      : 'שריקת פתיחה'}
               </button>
               <button type="button" className="btn" onClick={doUndo} disabled={!lastEvent} aria-label="ביטול פעולה אחרונה">
                 <Icon name="undo" />

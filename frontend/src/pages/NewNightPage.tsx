@@ -4,7 +4,8 @@ import { Avatar } from '../components/Avatar'
 import { PageHeader } from '../components/PageHeader'
 import { PlayerEditor } from '../components/PlayerEditor'
 import { FORMAT_DEFAULTS, PLAYERS_PER_SIDE } from '../domain/rules'
-import { GAME_FORMATS, type GameFormat, type ScoringSystem } from '../models'
+import { ClockRulesFields, minutesLabel } from '../components/ClockRulesFields'
+import { GAME_FORMATS, type GameFormat, type PeriodCount, type ScoringSystem } from '../models'
 import { useData } from '../store/useData'
 import { todayLocal } from '../utils/format'
 import { FORMAT_LABEL, SCORING_LABEL } from '../utils/labels'
@@ -22,6 +23,8 @@ export function NewNightPage() {
   const [minutes, setMinutes] = useState(FORMAT_DEFAULTS[settings.defaultFormat].minutes)
   const [target, setTarget] = useState<string>(String(FORMAT_DEFAULTS[settings.defaultFormat].target ?? ''))
   const [scoring, setScoring] = useState<ScoringSystem>(FORMAT_DEFAULTS[settings.defaultFormat].scoring)
+  const [periods, setPeriods] = useState<PeriodCount>(1)
+  const [shotClock, setShotClock] = useState(settings.shotClockSec)
   const [attending, setAttending] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -57,6 +60,8 @@ export function NewNightPage() {
       format,
       scoring,
       gameMinutes: minutes,
+      periods,
+      shotClockSec: shotClock,
       targetScore: t,
       shuffleMode: 'balanced',
       attendeeIds: [...attending],
@@ -89,7 +94,7 @@ export function NewNightPage() {
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <div>
               <label className="label" htmlFor="nn-min">
-                דקות למשחק (0 = בלי שעון)
+                {minutesLabel(periods)}
               </label>
               <input id="nn-min" className="input" type="number" min={0} max={60} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
             </div>
@@ -116,6 +121,9 @@ export function NewNightPage() {
                 ))}
               </div>
             </fieldset>
+          </div>
+          <div className="mt-4">
+            <ClockRulesFields idPrefix="nn" periods={periods} onPeriods={setPeriods} shotClock={shotClock} onShotClock={setShotClock} />
           </div>
         </section>
 
