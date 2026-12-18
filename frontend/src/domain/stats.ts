@@ -221,3 +221,40 @@ export function pct(made: number, att: number): number | null {
 export function per10(value: number, seconds: number): number | null {
   return seconds >= 60 ? (value * 600) / seconds : null
 }
+
+export interface GameLogEntry {
+  game: Game
+  side: Side
+  /** Points for and against, from the player's side. */
+  scored: number
+  allowed: number
+  won: boolean | null
+  line: StatLine
+  /** When the game ended (or started), for sorting and the date column. */
+  at: number
+}
+
+/** Every finished game the player was in, newest first, with their own line. */
+export function playerGameLog(games: readonly Game[], playerId: Id): GameLogEntry[] {
+  return games
+    .flatMap((game): GameLogEntry[] => {
+      const side = game.status === 'final' ? sideOf(game, playerId) : null
+      if (!side) return []
+      const box = boxScore(game)
+      const other: Side = side === 'home' ? 'away' : 'home'
+      const scored = box.score[side]
+      const allowed = box.score[other]
+      return [
+        {
+          game,
+          side,
+          scored,
+          allowed,
+          won: scored === allowed ? null : scored > allowed,
+          line: box.players.get(playerId) ?? emptyLine(),
+          at: game.endedAt ?? game.startedAt ?? game.createdAt,
+        },
+      ]
+    })
+    .sort((a, b) => b.at - a.at)
+}

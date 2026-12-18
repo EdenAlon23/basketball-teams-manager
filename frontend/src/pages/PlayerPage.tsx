@@ -3,15 +3,15 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { SkillMeter } from '../components/SkillMeter'
 import { ConfirmButton } from '../components/ConfirmButton'
+import { GameLog } from '../components/GameLog'
 import { Empty } from '../components/PageHeader'
 import { PlayerEditor } from '../components/PlayerEditor'
-import { TeamName } from '../components/TeamBadge'
 import { MIN_MINUTES_FOR_SIMILARITY, similarPlayers } from '../domain/similarity'
-import { boxScore, impactScore, pct, per10, playerTotals, sideOf } from '../domain/stats'
+import { impactScore, pct, per10, playerGameLog, playerTotals } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
 import { usePermissions } from '../store/useAccount'
 import { usePhotos, useData } from '../store/useData'
-import { dateLabel, minutes, oneDecimal, pctText } from '../utils/format'
+import { minutes, oneDecimal, pctText } from '../utils/format'
 import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
 
 export function PlayerPage() {
@@ -20,7 +20,6 @@ export function PlayerPage() {
   const perms = usePermissions()
   const player = useData((s) => s.players.find((p) => p.id === id))
   const games = useData((s) => s.games)
-  const nights = useData((s) => s.nights)
   const removePlayer = useData((s) => s.removePlayer)
   const setPhoto = usePhotos((s) => s.setPhoto)
   const map = usePlayerMap()
@@ -30,14 +29,7 @@ export function PlayerPage() {
   const t = totalsMap.get(id)
   const similar = useMemo(() => similarPlayers([...totalsMap.values()], id), [totalsMap, id])
 
-  const log = useMemo(
-    () =>
-      games
-        .filter((g) => g.status === 'final' && sideOf(g, id))
-        .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
-        .slice(0, 12),
-    [games, id],
-  )
+  const log = useMemo(() => playerGameLog(games, id), [games, id])
 
   if (!player) return <Empty title="השחקן לא נמצא" />
 
@@ -186,31 +178,8 @@ export function PlayerPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 text-xl font-bold">משחקים אחרונים</h2>
-            <ul className="grid gap-2">
-              {log.map((game) => {
-                const box = boxScore(game)
-                const side = sideOf(game, id) ?? 'home'
-                const opp = side === 'home' ? 'away' : 'home'
-                const won = box.score[side] > box.score[opp]
-                const line = box.players.get(id)
-                const night = nights.find((n) => n.id === game.nightId)
-                return (
-                  <li key={game.id}>
-                    <Link to={`/game/${game.id}`} className="card flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 hover:border-ball">
-                      <span className={`w-6 font-black ${won ? 'text-good' : 'text-bad'}`}>{won ? 'נ' : 'ה'}</span>
-                      <span className="text-sm text-muted">{night ? dateLabel(night.date) : ''}</span>
-                      <span className="flex-1">
-                        נגד <TeamName name={game[opp].name} color={game[opp].color} /> · {box.score[side]}-{box.score[opp]}
-                      </span>
-                      <span className="text-sm tabular-nums">
-                        <b>{line?.pts ?? 0}</b> נק' · {line?.reb ?? 0} ריב' · {line?.ast ?? 0} אס'
-                      </span>
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
+            <h2 className="mb-3 text-xl font-bold">משחקים</h2>
+            <GameLog entries={log} linkToGame />
           </section>
         </>
       )}

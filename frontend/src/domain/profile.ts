@@ -1,5 +1,5 @@
 import type { Game, Player } from '../models'
-import { addLines, emptyLine, playerTotals, type PlayerTotals } from './stats'
+import { addLines, emptyLine, playerGameLog, playerTotals, type GameLogEntry, type PlayerTotals } from './stats'
 
 /** One team's part of a public profile, after the server removed everyone else. */
 export interface ProfileTeamInput {
@@ -14,6 +14,8 @@ export interface ProfileSummary {
   photo: string | null
   total: PlayerTotals
   perTeam: { teamName: string; totals: PlayerTotals }[]
+  /** Every game in every team, newest first. */
+  log: (GameLogEntry & { teamName: string })[]
 }
 
 interface ProfileData {
@@ -30,8 +32,10 @@ export function summarizeProfile(teams: readonly ProfileTeamInput[]): ProfileSum
   let photo: string | null = null
   const total: PlayerTotals = { playerId: '', games: 0, wins: 0, losses: 0, line: emptyLine() }
   const perTeam: ProfileSummary['perTeam'] = []
+  const log: ProfileSummary['log'] = []
   for (const t of teams) {
     const d = asData(t.data)
+    log.push(...playerGameLog(Array.isArray(d.games) ? d.games : [], t.playerRef).map((e) => ({ ...e, teamName: t.teamName })))
     player ??= d.players?.find((p) => p.id === t.playerRef) ?? null
     photo ??= d.photos?.[t.playerRef] ?? null
     const totals = playerTotals(Array.isArray(d.games) ? d.games : []).get(t.playerRef) ?? {
@@ -47,5 +51,6 @@ export function summarizeProfile(teams: readonly ProfileTeamInput[]): ProfileSum
     total.losses += totals.losses
     total.line = addLines(total.line, totals.line)
   }
-  return { player, photo, total, perTeam }
+  log.sort((a, b) => b.at - a.at)
+  return { player, photo, total, perTeam, log }
 }

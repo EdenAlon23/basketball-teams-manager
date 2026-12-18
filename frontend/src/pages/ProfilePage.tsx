@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { Ball } from '../components/Ball'
+import { GameLog } from '../components/GameLog'
 import { Icon } from '../components/Icon'
 import { Empty } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
@@ -9,8 +10,8 @@ import { pct } from '../domain/stats'
 import * as api from '../services/api'
 import { shareText } from '../services/share'
 import { useAccount } from '../store/useAccount'
-import { POSITION_LABEL } from '../utils/labels'
-import { oneDecimal, pctText } from '../utils/format'
+import { HAND_LABEL, POSITION_LABEL, STRENGTH_LABEL } from '../utils/labels'
+import { initials, oneDecimal, pctText } from '../utils/format'
 
 /** Public player profile (#/p/<username>): career numbers across every team the player linked. Works signed out. */
 export function ProfilePage() {
@@ -43,38 +44,70 @@ export function ProfilePage() {
     )
   if (!profile || !summary) return <p className="text-muted">טוען פרופיל...</p>
 
-  const { total, perTeam, player, photo } = summary
+  const { total, perTeam, player, photo, log } = summary
+  // The player's own card (name, nickname, line) wins over the login's name, which can be a shared team login.
+  const name = player?.name || profile.displayName
   const g = total.games
   const avg = (v: number) => (g ? oneDecimal(v / g) : '—')
   const mine = me?.username !== null && me?.username?.toLowerCase() === profile.username.toLowerCase()
   const share = async () => {
     const url = `${window.location.origin}${window.location.pathname}#/p/${encodeURIComponent(profile.username)}`
-    const r = await shareText(`הפרופיל שלי בפיקאפ כדורסל:\n${url}`)
+    const r = await shareText(`${mine ? 'הפרופיל שלי' : `הפרופיל של ${name}`} בפיקאפ כדורסל:\n${url}`)
     toast(r === 'copied' ? 'הקישור הועתק' : r === 'failed' ? url : 'נשלח')
   }
 
   return (
     <div className="mx-auto max-w-3xl">
       <section className="card court-glow relative mb-5 overflow-hidden">
-        <div className="flex flex-col items-center gap-3 px-5 pt-8 pb-6 text-center sm:flex-row sm:text-start">
+        <div className="hardwood absolute inset-x-0 top-0 h-24 opacity-60" aria-hidden="true" />
+        <div className="relative flex flex-col items-center gap-3 px-5 pt-10 pb-6 text-center sm:flex-row sm:items-end sm:text-start">
           {photo ? (
-            <img src={photo} alt="" className="size-28 shrink-0 rounded-full border-4 border-ball object-cover" />
+            <img src={photo} alt="" className="size-28 shrink-0 rounded-full border-4 border-ball object-cover shadow-2xl" />
           ) : (
-            <span className="grid size-28 shrink-0 place-items-center rounded-full border-4 border-ball bg-panel-2 text-4xl font-black" aria-hidden="true">
-              {profile.displayName.slice(0, 1)}
+            <span
+              className="grid size-28 shrink-0 place-items-center rounded-full border-4 border-ball bg-panel-2 text-4xl font-black shadow-2xl"
+              aria-hidden="true"
+            >
+              {initials(name)}
             </span>
           )}
           <div className="min-w-0 flex-1">
             {player && (
               <p className="text-sm font-semibold text-wood">
-                {POSITION_LABEL[player.position] ?? ''} {player.jerseyNumber != null && `· #${player.jerseyNumber}`}
+                {[
+                  POSITION_LABEL[player.position],
+                  player.jerseyNumber != null ? `#${player.jerseyNumber}` : null,
+                  player.heightCm ? `${player.heightCm} ס"מ` : null,
+                  player.hand ? HAND_LABEL[player.hand] : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             )}
-            <h1 className="text-4xl leading-tight font-black">{profile.displayName}</h1>
-            <p className="text-muted" dir="ltr">
+            <h1 className="text-4xl leading-tight font-black">{name}</h1>
+            {player?.nickname && <p className="text-lg text-muted">"{player.nickname}"</p>}
+            <p className="text-sm text-muted" dir="ltr">
               @{profile.username}
             </p>
-            {player?.bio && <p className="mt-2 max-w-prose italic">{player.bio}</p>}
+            {player?.bio && <p className="mt-2 max-w-prose text-lg font-semibold text-ink/90 italic">“{player.bio}”</p>}
+            {player?.strengths && player.strengths.length > 0 && (
+              <ul className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start" aria-label="תכונות חזקות">
+                {player.strengths.map((st) => (
+                  <li key={st} className="rounded-full bg-panel-2 px-3 py-1 text-sm font-semibold text-ink">
+                    {STRENGTH_LABEL[st]}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {player?.traits && player.traits.length > 0 && (
+              <ul className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start" aria-label="איך לשמור עליו">
+                {player.traits.map((t) => (
+                  <li key={t} className="rounded-full border border-ball/50 bg-ball/10 px-3 py-1 text-sm font-semibold text-ball">
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <button type="button" className="btn btn-primary" onClick={() => void share()}>
             <Icon name="share" size={18} /> {mine ? 'שיתוף הפרופיל' : 'שיתוף'}
@@ -121,6 +154,11 @@ export function ProfilePage() {
           </li>
         ))}
       </ul>
+
+      <h2 className="mb-3 text-xl font-bold">משחקים</h2>
+      <div className="mb-6">
+        <GameLog entries={log} />
+      </div>
 
       {!me && (
         <p className="text-center text-sm text-muted">

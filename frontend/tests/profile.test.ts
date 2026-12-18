@@ -54,6 +54,19 @@ describe('public profile summary', () => {
     ])
   })
 
+  it('lists every game newest first, with the team and the player line', () => {
+    const later = { ...game('g3', 'home', 'made2', 0), endedAt: 50 }
+    const s = summarizeProfile([
+      { teamName: 'שלישיסל', playerRef: 'me', data: { games: [game('g1', 'home', 'made3', 1), { ...game('g2', 'away', 'made2', 2), endedAt: 20 }] } },
+      { teamName: 'ליגת שישי', playerRef: 'me', data: { games: [later] } },
+    ])
+    expect(s.log.map((e) => [e.game.id, e.teamName, e.won, e.scored, e.allowed, e.line.pts])).toEqual([
+      ['g3', 'ליגת שישי', true, 2, 0, 2],
+      ['g2', 'שלישיסל', false, 2, 4, 2],
+      ['g1', 'שלישיסל', true, 3, 2, 3],
+    ])
+  })
+
   it('copes with a team that has no data yet', () => {
     const s = summarizeProfile([{ teamName: 'חדשה', playerRef: 'me', data: null }])
     expect(s.total.games).toBe(0)
