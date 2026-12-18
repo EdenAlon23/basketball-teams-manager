@@ -25,6 +25,24 @@ const NAMES: [string, string, Position, number][] = [
   ['אביב', 'ביבי', 'C', 5],
 ]
 
+/** A few demo players get a line and scouting traits, so the feature is visible right away. */
+const PROFILES: Record<string, Pick<Player, 'bio' | 'traits' | 'hand' | 'strengths'>> = {
+  עידן: {
+    bio: 'רואה את המגרש שתי מסירות קדימה',
+    traits: ['אסור לכדרר נגדו', 'אל תעזרו עליו, הוא מוסר'],
+    hand: 'left',
+    strengths: ['passing', 'handles', 'courtVision', 'pickAndRoll'],
+  },
+  אור: {
+    bio: 'אם הוא פנוי בפינה, זה כבר בפנים',
+    traits: ['אל תתנו לו לזרוק', 'זורק מהר מהפינה'],
+    hand: 'right',
+    strengths: ['three', 'catchShoot', 'freeThrows'],
+  },
+  עומר: { bio: 'שום דבר לא עובר בצבע', traits: ['בוקס אאוט חובה'], hand: 'right', strengths: ['blocks', 'rebound', 'post', 'defense'] },
+  רועי: { traits: ['רץ ראשון למתפרצת'], hand: 'both', strengths: ['speed', 'transition', 'drive'] },
+}
+
 const COLORS: TeamColor[] = ['orange', 'blue', 'red', 'green']
 const TEAM_NAMES = ['הכתומים', 'הכחולים', 'האדומים', 'הירוקים']
 
@@ -44,7 +62,14 @@ function simulate(game: Game, skillOf: (id: string) => number, positionOf: (id: 
     const weighted = team.flatMap((id) => Array<string>(skillOf(id)).fill(id))
     const shooter = pick(weighted, rng)
     const add = (playerId: string, kind: StatKind, s = side): void => {
-      events.push({ id: newId(), side: s, playerId, kind, atSec: at, createdAt: 0 })
+      events.push({
+        id: newId(),
+        side: s,
+        playerId,
+        kind,
+        atSec: at,
+        createdAt: 0,
+      })
     }
     if (rng() < 0.12) {
       add(shooter, 'tov')
@@ -82,6 +107,7 @@ export function buildDemoData(): AppData {
     skill,
     jerseyNumber: [0, 3, 7, 8, 11, 13, 23, 24, 30, 33, 34, 1, 9, 14, 21][i] ?? null,
     heightCm: position === 'C' ? 195 : position === 'PF' ? 190 : 180,
+    ...PROFILES[name],
     createdAt: now - 30 * 86400000,
   }))
   const skillOf = (id: string): number => players.find((p) => p.id === id)?.skill ?? 5
@@ -137,8 +163,18 @@ export function buildDemoData(): AppData {
         nightId: night.id,
         format: '5v5',
         scoring: 'classic',
-        home: { teamId: ht.id, name: ht.name, color: ht.color, playerIds: ht.playerIds },
-        away: { teamId: at.id, name: at.name, color: at.color, playerIds: at.playerIds },
+        home: {
+          teamId: ht.id,
+          name: ht.name,
+          color: ht.color,
+          playerIds: ht.playerIds,
+        },
+        away: {
+          teamId: at.id,
+          name: at.name,
+          color: at.color,
+          playerIds: at.playerIds,
+        },
         durationSec: 600,
         targetScore: null,
         elapsedSec: 0,

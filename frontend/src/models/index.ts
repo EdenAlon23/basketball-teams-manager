@@ -24,8 +24,51 @@ export interface Player {
   /** 1..10 self/admin rating, used only for balanced shuffles. */
   skill: number
   heightCm: number | null
+  /** One line about the player, e.g. "גומר כל מתפרצת". Optional: older saves have none. */
+  bio?: string
+  /** Scouting traits shown as chips, e.g. "אל תתנו לו לזרוק". */
+  traits?: string[]
+  /** Shooting hand. */
+  hand?: Hand
+  /** What the player is strong at, from a fixed list so it can be filtered and compared. */
+  strengths?: Strength[]
   createdAt: number
 }
+
+export const HANDS = ['right', 'left', 'both'] as const
+export type Hand = (typeof HANDS)[number]
+
+export const STRENGTHS = [
+  'three',
+  'drive',
+  'midrange',
+  'catchShoot',
+  'finishing',
+  'post',
+  'freeThrows',
+  'handles',
+  'passing',
+  'pickAndRoll',
+  'courtVision',
+  'transition',
+  'defense',
+  'perimeterD',
+  'steals',
+  'blocks',
+  'rebound',
+  'offRebound',
+  'athleticism',
+  'speed',
+  'stamina',
+  'leadership',
+  'clutch',
+] as const
+export type Strength = (typeof STRENGTHS)[number]
+export const MAX_STRENGTHS = 10
+
+export const MAX_TRAITS = 10
+export const MAX_TRAIT_LENGTH = 28
+export const MAX_BIO_LENGTH = 120
 
 export const TEAM_COLORS = ['orange', 'blue', 'red', 'green', 'purple', 'yellow', 'white', 'black'] as const
 export type TeamColor = (typeof TEAM_COLORS)[number]
@@ -40,19 +83,7 @@ export interface Team {
   createdAt: number
 }
 
-export const STAT_KINDS = [
-  'made1',
-  'made2',
-  'made3',
-  'miss2',
-  'miss3',
-  'reb',
-  'ast',
-  'stl',
-  'blk',
-  'tov',
-  'foul',
-] as const
+export const STAT_KINDS = ['made1', 'made2', 'made3', 'miss2', 'miss3', 'reb', 'ast', 'stl', 'blk', 'tov', 'foul'] as const
 export type StatKind = (typeof STAT_KINDS)[number]
 
 export type Side = 'home' | 'away'

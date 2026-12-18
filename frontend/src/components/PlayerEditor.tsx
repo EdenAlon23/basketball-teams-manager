@@ -1,8 +1,20 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { POSITIONS, type Player, type Position } from '../models'
+import {
+  HANDS,
+  MAX_BIO_LENGTH,
+  MAX_STRENGTHS,
+  MAX_TRAIT_LENGTH,
+  MAX_TRAITS,
+  POSITIONS,
+  STRENGTHS,
+  type Hand,
+  type Player,
+  type Position,
+  type Strength,
+} from '../models'
 import { usePhotos, useData } from '../store/useData'
 import { photoToDataUrl } from '../utils/image'
-import { POSITION_LABEL } from '../utils/labels'
+import { HAND_LABEL, POSITION_LABEL, STRENGTH_LABEL, TRAIT_PRESETS } from '../utils/labels'
 import { Avatar } from './Avatar'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
@@ -21,9 +33,27 @@ interface Form {
   position: Position
   skill: number
   heightCm: string
+  bio: string
+  traits: string[]
+  hand: Hand | null
+  strengths: Strength[]
 }
 
-const blank: Form = { name: '', nickname: '', jerseyNumber: '', position: 'SF', skill: 5, heightCm: '' }
+const blank: Form = {
+  name: '',
+  nickname: '',
+  jerseyNumber: '',
+  position: 'SF',
+  skill: 5,
+  heightCm: '',
+  bio: '',
+  traits: [],
+  hand: null,
+  strengths: [],
+}
+
+/** Collapses spaces and caps the length, so a trait chip never breaks the layout. */
+const cleanTrait = (t: string): string => t.replace(/\s+/g, ' ').trim().slice(0, MAX_TRAIT_LENGTH)
 
 /** Client-side validation mirrors the backup schema limits; the store never receives an invalid player. */
 function validate(f: Form): string | null {
@@ -33,6 +63,8 @@ function validate(f: Form): string | null {
   if (n !== null && (!Number.isInteger(n) || n < 0 || n > 99)) return 'מספר חולצה בין 0 ל-99'
   const h = f.heightCm === '' ? null : Number(f.heightCm)
   if (h !== null && (!Number.isFinite(h) || h < 100 || h > 250)) return 'גובה בס"מ בין 100 ל-250'
+  if (f.bio.trim().length > MAX_BIO_LENGTH) return `משפט עד ${MAX_BIO_LENGTH} תווים`
+  if (f.traits.length > MAX_TRAITS) return `עד ${MAX_TRAITS} מאפיינים`
   return null
 }
 
@@ -45,10 +77,42 @@ export function PlayerEditor({ open, player, onClose }: Props) {
   const [form, setForm] = useState<Form>(blank)
   const [photo, setPhotoDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [customTrait, setCustomTrait] = useState('')
+
+  const toggleTrait = (raw: string) => {
+    const trait = cleanTrait(raw)
+    if (!trait) return
+    if (form.traits.includes(trait)) {
+      setForm({ ...form, traits: form.traits.filter((t) => t !== trait) })
+    } else if (form.traits.length >= MAX_TRAITS) {
+      setError(`עד ${MAX_TRAITS} מאפיינים`)
+    } else {
+      setError(null)
+      setForm({ ...form, traits: [...form.traits, trait] })
+    }
+  }
+
+  const toggleStrength = (s: Strength) => {
+    if (form.strengths.includes(s)) {
+      setForm({ ...form, strengths: form.strengths.filter((x) => x !== s) })
+    } else if (form.strengths.length >= MAX_STRENGTHS) {
+      setError(`עד ${MAX_STRENGTHS} תכונות חזקות`)
+    } else {
+      setError(null)
+      setForm({ ...form, strengths: [...form.strengths, s] })
+    }
+  }
+
+  const addCustomTrait = () => {
+    if (!cleanTrait(customTrait)) return
+    toggleTrait(customTrait)
+    setCustomTrait('')
+  }
 
   useEffect(() => {
     if (!open) return
     setError(null)
+    setCustomTrait('')
     setPhotoDraft(existingPhoto ?? null)
     setForm(
       player
@@ -59,6 +123,10 @@ export function PlayerEditor({ open, player, onClose }: Props) {
             position: player.position,
             skill: player.skill,
             heightCm: player.heightCm?.toString() ?? '',
+            bio: player.bio ?? '',
+            traits: player.traits ?? [],
+            hand: player.hand ?? null,
+            strengths: player.strengths ?? [],
           }
         : blank,
     )
@@ -88,6 +156,10 @@ export function PlayerEditor({ open, player, onClose }: Props) {
       position: form.position,
       skill: form.skill,
       heightCm: form.heightCm === '' ? null : Number(form.heightCm),
+      bio: form.bio.replace(/\s+/g, ' ').trim(),
+      traits: form.traits,
+      hand: form.hand ?? undefined,
+      strengths: form.strengths,
     })
     setPhoto(id, photo)
     toast(player ? 'השחקן עודכן' : 'שחקן נוסף למאגר')
@@ -148,13 +220,35 @@ export function PlayerEditor({ open, player, onClose }: Props) {
             <label className="label" htmlFor="pl-num">
               מספר חולצה
             </label>
-            <input id="pl-num" className="input" inputMode="numeric" value={form.jerseyNumber} onChange={(e) => setForm({ ...form, jerseyNumber: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+            <input
+              id="pl-num"
+              className="input"
+              inputMode="numeric"
+              value={form.jerseyNumber}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  jerseyNumber: e.target.value.replace(/\D/g, '').slice(0, 2),
+                })
+              }
+            />
           </div>
           <div>
             <label className="label" htmlFor="pl-height">
               גובה (ס"מ)
             </label>
-            <input id="pl-height" className="input" inputMode="numeric" value={form.heightCm} onChange={(e) => setForm({ ...form, heightCm: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+            <input
+              id="pl-height"
+              className="input"
+              inputMode="numeric"
+              value={form.heightCm}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  heightCm: e.target.value.replace(/\D/g, '').slice(0, 3),
+                })
+              }
+            />
           </div>
         </div>
 
@@ -169,12 +263,103 @@ export function PlayerEditor({ open, player, onClose }: Props) {
           </div>
         </fieldset>
 
+        <fieldset>
+          <legend className="label">יד</legend>
+          <div className="flex flex-wrap gap-2">
+            {HANDS.map((h) => (
+              <button
+                key={h}
+                type="button"
+                className="chip"
+                aria-pressed={form.hand === h}
+                onClick={() => setForm({ ...form, hand: form.hand === h ? null : h })}
+              >
+                {HAND_LABEL[h]}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend className="label">
+            תכונות חזקות{' '}
+            <span className="text-xs">
+              (אפשר כמה · {form.strengths.length}/{MAX_STRENGTHS})
+            </span>
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {STRENGTHS.map((st) => (
+              <button key={st} type="button" className="chip" aria-pressed={form.strengths.includes(st)} onClick={() => toggleStrength(st)}>
+                {STRENGTH_LABEL[st]}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
         <div>
           <label className="label" htmlFor="pl-skill">
             רמה: <span className="font-bold text-ball">{form.skill}</span>/10 <span className="text-xs">(משמש רק לחלוקה מאוזנת)</span>
           </label>
-          <input id="pl-skill" type="range" min={1} max={10} value={form.skill} onChange={(e) => setForm({ ...form, skill: Number(e.target.value) })} className="w-full accent-ball" />
+          <input
+            id="pl-skill"
+            type="range"
+            min={1}
+            max={10}
+            value={form.skill}
+            onChange={(e) => setForm({ ...form, skill: Number(e.target.value) })}
+            className="w-full accent-ball"
+          />
         </div>
+
+        <div>
+          <label className="label" htmlFor="pl-bio">
+            משפט על השחקן
+          </label>
+          <input
+            id="pl-bio"
+            className="input"
+            value={form.bio}
+            maxLength={MAX_BIO_LENGTH}
+            placeholder='למשל: "לא מפספס מהפינה"'
+            onChange={(e) => setForm({ ...form, bio: e.target.value })}
+          />
+        </div>
+
+        <fieldset>
+          <legend className="label">
+            איך לשמור עליו{' '}
+            <span className="text-xs">
+              (אפשר כמה · {form.traits.length}/{MAX_TRAITS})
+            </span>
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {[...TRAIT_PRESETS, ...form.traits.filter((t) => !(TRAIT_PRESETS as readonly string[]).includes(t))].map((t) => (
+              <button key={t} type="button" className="chip" aria-pressed={form.traits.includes(t)} onClick={() => toggleTrait(t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <input
+              className="input flex-1"
+              value={customTrait}
+              maxLength={MAX_TRAIT_LENGTH}
+              placeholder="מאפיין משלכם"
+              aria-label="מאפיין משלכם"
+              onChange={(e) => setCustomTrait(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter adds the trait instead of submitting the whole form.
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addCustomTrait()
+                }
+              }}
+            />
+            <button type="button" className="btn" onClick={addCustomTrait} disabled={!cleanTrait(customTrait)}>
+              הוספה
+            </button>
+          </div>
+        </fieldset>
 
         {error && (
           <p role="alert" className="font-medium text-bad">

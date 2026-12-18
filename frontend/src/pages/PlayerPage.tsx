@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
+import { SkillMeter } from '../components/SkillMeter'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { Empty } from '../components/PageHeader'
 import { PlayerEditor } from '../components/PlayerEditor'
@@ -10,7 +11,7 @@ import { boxScore, impactScore, pct, per10, playerTotals, sideOf } from '../doma
 import { usePlayerMap } from '../store/selectors'
 import { usePhotos, useData } from '../store/useData'
 import { dateLabel, minutes, oneDecimal, pctText } from '../utils/format'
-import { POSITION_LABEL, SIM_DIM_LABEL } from '../utils/labels'
+import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
 
 export function PlayerPage() {
   const { id = '' } = useParams()
@@ -60,10 +61,31 @@ export function PlayerPage() {
           <Avatar playerId={player.id} name={player.name} size="xl" className="animate-pop shadow-2xl" />
           <div className="flex-1">
             <p className="text-sm font-semibold text-wood">
-              {POSITION_LABEL[player.position]} {player.jerseyNumber !== null && `· #${player.jerseyNumber}`} {player.heightCm && `· ${player.heightCm} ס"מ`}
+              {POSITION_LABEL[player.position]} {player.jerseyNumber !== null && `· #${player.jerseyNumber}`} {player.heightCm && `· ${player.heightCm} ס"מ`}{' '}
+              {player.hand && `· ${HAND_LABEL[player.hand]}`}
             </p>
             <h1 className="text-4xl leading-tight font-black">{player.name}</h1>
             {player.nickname && <p className="text-lg text-muted">"{player.nickname}"</p>}
+            <SkillMeter skill={player.skill} className="mt-1" />
+            {player.bio && <p className="mt-2 max-w-prose text-ink/90 italic">{player.bio}</p>}
+            {player.strengths && player.strengths.length > 0 && (
+              <ul className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start" aria-label="תכונות חזקות">
+                {player.strengths.map((st) => (
+                  <li key={st} className="rounded-full bg-panel-2 px-3 py-1 text-sm font-semibold text-ink">
+                    {STRENGTH_LABEL[st]}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {player.traits && player.traits.length > 0 && (
+              <ul className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start" aria-label="איך לשמור עליו">
+                {player.traits.map((t) => (
+                  <li key={t} className="rounded-full border border-ball/50 bg-ball/10 px-3 py-1 text-sm font-semibold text-ball">
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <div className="flex gap-2">
             <button type="button" className="btn" onClick={() => setEditing(true)}>

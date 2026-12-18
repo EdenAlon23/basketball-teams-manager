@@ -1,4 +1,4 @@
-import type { GameFormat, Position, ScoringSystem, ShuffleMode, StatKind, TeamColor } from '../models'
+import type { Hand, Strength, GameFormat, Position, ScoringSystem, ShuffleMode, StatKind, TeamColor } from '../models'
 
 export const POSITION_LABEL: Record<Position, string> = {
   PG: 'רכז',
@@ -23,7 +23,10 @@ export const SCORING_LABEL: Record<ScoringSystem, string> = {
 
 export const SHUFFLE_LABEL: Record<ShuffleMode, { title: string; hint: string }> = {
   balanced: { title: 'מאוזן', hint: 'לפי רמת שחקנים, הכי הוגן' },
-  positions: { title: 'לפי עמדות', hint: 'גארדים, פורוורדים וסנטרים מתחלקים שווה' },
+  positions: {
+    title: 'לפי עמדות',
+    hint: 'גארדים, פורוורדים וסנטרים מתחלקים שווה',
+  },
   random: { title: 'אקראי', hint: 'הגרלה נקייה' },
 }
 
@@ -116,4 +119,54 @@ export const TEAM_NAME_BY_COLOR: Record<TeamColor, string> = {
   yellow: 'הצהובים',
   white: 'הלבנים',
   black: 'השחורים',
+}
+
+/** Ready-made scouting traits; the editor also accepts free text. */
+export const TRAIT_PRESETS = [
+  'אל תתנו לו לזרוק',
+  'אסור לכדרר נגדו',
+  'תכריחו אותו לשמאל',
+  'תכריחו אותו לימין',
+  'לא זורק מבחוץ, תנו לו מרחק',
+  'נכנס לסל בכל הזדמנות',
+  'תמיד מחפש מסירה',
+  'אל תעזרו עליו, הוא מוסר',
+  'מגן לוחץ, תשמרו על הכדור',
+  'רץ ראשון למתפרצת',
+  'זורק מהר מהפינה',
+  'בוקס אאוט חובה',
+  'מתעייף אחרי 10 דקות',
+  'מתלונן על כל עבירה',
+] as const
+
+export const HAND_LABEL: Record<Hand, string> = {
+  right: 'ימני',
+  left: 'שמאלי',
+  both: 'דו-ידי',
+}
+
+export const STRENGTH_LABEL: Record<Strength, string> = {
+  three: 'זריקה לשלוש',
+  drive: 'חדירה לסל',
+  midrange: 'חצי מרחק',
+  catchShoot: 'קליעה מתפיסה',
+  finishing: 'סיום ליד הסל',
+  post: 'משחק בצבע',
+  freeThrows: 'זריקות עונשין',
+  handles: 'כדרור',
+  passing: 'מסירה',
+  pickAndRoll: 'פיק אנד רול',
+  courtVision: 'קריאת משחק',
+  transition: 'מתפרצות',
+  defense: 'הגנה',
+  perimeterD: 'הגנה על הקלע',
+  steals: 'חטיפות',
+  blocks: 'חסימות',
+  rebound: 'ריבאונד',
+  offRebound: 'ריבאונד התקפה',
+  athleticism: 'ניתור ואתלטיות',
+  speed: 'מהירות',
+  stamina: 'סיבולת',
+  leadership: 'מנהיגות',
+  clutch: "קלאץ'",
 }

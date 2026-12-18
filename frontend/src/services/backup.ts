@@ -1,5 +1,17 @@
 import { z } from 'zod'
-import { GAME_FORMATS, POSITIONS, STAT_KINDS, TEAM_COLORS, type AppData } from '../models'
+import {
+  GAME_FORMATS,
+  MAX_BIO_LENGTH,
+  MAX_TRAIT_LENGTH,
+  MAX_TRAITS,
+  MAX_STRENGTHS,
+  HANDS,
+  STRENGTHS,
+  POSITIONS,
+  STAT_KINDS,
+  TEAM_COLORS,
+  type AppData,
+} from '../models'
 
 // A backup file comes from outside the app (another phone, an edited file), so it is untrusted input:
 // validate its full shape before it can replace local data. Strings are length-capped so a crafted file
@@ -26,6 +38,10 @@ const schema = z.object({
         position: z.enum(POSITIONS),
         skill: z.number().min(1).max(10),
         heightCm: z.number().min(100).max(250).nullable(),
+        bio: z.string().max(MAX_BIO_LENGTH).optional(),
+        traits: z.array(z.string().min(1).max(MAX_TRAIT_LENGTH)).max(MAX_TRAITS).optional(),
+        hand: z.enum(HANDS).optional(),
+        strengths: z.array(z.enum(STRENGTHS)).max(MAX_STRENGTHS).optional(),
         createdAt: z.number(),
       }),
     )
@@ -103,7 +119,10 @@ const schema = z.object({
     foulLimit: z.number().int().min(1).max(20),
     shotClockSec: z.number().int().min(0).max(60),
     sound: z.boolean(),
-    adminPinHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    adminPinHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     introSeen: z.boolean(),
   }),
   photos: z.record(id, z.string().startsWith('data:image/jpeg;base64,').max(200_000)),
@@ -119,7 +138,11 @@ export function parseBackup(text: string): ParseResult {
     return { ok: false, error: 'הקובץ אינו JSON תקין' }
   }
   const r = schema.safeParse(raw)
-  if (!r.success) return { ok: false, error: `הקובץ לא במבנה הנכון (${r.error.issues[0]?.path.join('.') ?? ''})` }
+  if (!r.success)
+    return {
+      ok: false,
+      error: `הקובץ לא במבנה הנכון (${r.error.issues[0]?.path.join('.') ?? ''})`,
+    }
   return { ok: true, data: r.data }
 }
 
