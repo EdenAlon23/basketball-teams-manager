@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { POSITIONS, type Player, type Position } from '../models'
 import { usePhotos, useData } from '../store/useData'
 import { photoToDataUrl } from '../utils/image'
@@ -41,6 +41,7 @@ export function PlayerEditor({ open, player, onClose }: Props) {
   const setPhoto = usePhotos((s) => s.setPhoto)
   const existingPhoto = usePhotos((s) => (player ? s.photos[player.id] : undefined))
   const toast = useToast((s) => s.show)
+  const formId = useId()
   const [form, setForm] = useState<Form>(blank)
   const [photo, setPhotoDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -103,13 +104,13 @@ export function PlayerEditor({ open, player, onClose }: Props) {
           <button type="button" className="btn" onClick={onClose}>
             ביטול
           </button>
-          <button type="submit" form="player-form" className="btn btn-primary">
+          <button type="submit" form={formId} className="btn btn-primary">
             שמירה
           </button>
         </>
       }
     >
-      <form id="player-form" onSubmit={submit} className="grid gap-4" noValidate>
+      <form id={formId} onSubmit={submit} className="grid gap-4" noValidate>
         <div className="flex items-center gap-4">
           {photo ? (
             <img src={photo} alt="" className="size-20 rounded-full border-2 border-ball object-cover" />
