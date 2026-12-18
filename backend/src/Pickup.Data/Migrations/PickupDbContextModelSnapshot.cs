@@ -250,7 +250,6 @@ namespace Pickup.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(254)
                         .HasColumnType("character varying(254)");
 
@@ -269,6 +268,9 @@ namespace Pickup.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<int>("UseCount")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -640,7 +642,7 @@ namespace Pickup.Data.Migrations
 
             modelBuilder.Entity("Pickup.Core.Entities.TeamWorkspace", b =>
                 {
-                    b.Property<Guid>("UserId")
+                    b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Data")
@@ -657,7 +659,7 @@ namespace Pickup.Data.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
 
-                    b.HasKey("UserId");
+                    b.HasKey("OrganizationId");
 
                     b.ToTable("team_workspaces", (string)null);
                 });
@@ -972,9 +974,9 @@ namespace Pickup.Data.Migrations
 
             modelBuilder.Entity("Pickup.Core.Entities.TeamWorkspace", b =>
                 {
-                    b.HasOne("Pickup.Core.Entities.User", null)
+                    b.HasOne("Pickup.Core.Entities.Organization", null)
                         .WithOne()
-                        .HasForeignKey("Pickup.Core.Entities.TeamWorkspace", "UserId")
+                        .HasForeignKey("Pickup.Core.Entities.TeamWorkspace", "OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

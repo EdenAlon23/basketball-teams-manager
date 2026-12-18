@@ -28,7 +28,8 @@ internal sealed class UserRepository(PickupDbContext db) : IUserRepository
 
 internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceRepository
 {
-    public Task<TeamWorkspace?> GetAsync(Guid userId, CancellationToken ct) => db.TeamWorkspaces.FirstOrDefaultAsync(w => w.UserId == userId, ct);
+    public Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct) =>
+        db.TeamWorkspaces.FirstOrDefaultAsync(w => w.OrganizationId == organizationId, ct);
 
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 }

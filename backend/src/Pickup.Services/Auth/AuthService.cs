@@ -27,6 +27,7 @@ public interface IAuthService
 
 internal sealed class AuthService(
     IUserRepository users,
+    IOrganizationRepository organizations,
     IRefreshTokenRepository refreshTokens,
     IUnitOfWork unitOfWork,
     IPasswordHasher passwordHasher,
@@ -97,6 +98,8 @@ internal sealed class AuthService(
             LastLoginAt = now,
         };
         users.Add(user);
+        // A team account comes with its team, owned by the shared login, so it can invite people right away.
+        Organizations.OrganizationService.AddWithOwner(organizations, user.Id, displayName, tokenFactory.CreateSlug(), now);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;

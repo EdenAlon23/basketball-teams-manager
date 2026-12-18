@@ -31,6 +31,8 @@ public interface IOrganizationService
     Task<IReadOnlyList<InvitationDto>> ListInvitationsAsync(Guid userId, Guid organizationId, CancellationToken ct);
 
     Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct);
+
+    Task<InvitationPreviewDto> PreviewInvitationAsync(string token, CancellationToken ct);
 }
 
 internal sealed class OrganizationService(
@@ -49,19 +51,32 @@ internal sealed class OrganizationService(
     public async Task<OrganizationDto> CreateAsync(Guid userId, CreateOrganizationRequest request, CancellationToken ct)
     {
         await createValidator.EnsureValidAsync(request, ct);
-        var slug = request.Slug.Trim().ToLowerInvariant();
-        if (await organizations.SlugExistsAsync(slug, ct))
+        string slug;
+        if (string.IsNullOrWhiteSpace(request.Slug))
         {
-            throw new ConflictException("This address is taken.");
+            slug = tokenFactory.CreateSlug();
+        }
+        else
+        {
+            slug = request.Slug.Trim().ToLowerInvariant();
+            if (await organizations.SlugExistsAsync(slug, ct))
+            {
+                throw new ConflictException("This address is taken.");
+            }
         }
 
-        var now = clock.UtcNow;
-        var org = new Organization { Id = Guid.CreateVersion7(), Name = request.Name.Trim(), Slug = slug, CreatedAt = now };
-        organizations.Add(org);
-        // Whoever creates the organization owns it; there is no global super-user.
-        organizations.Add(new Membership { OrganizationId = org.Id, UserId = userId, Role = OrgRole.Owner, CreatedAt = now });
+        var org = AddWithOwner(organizations, userId, request.Name.Trim(), slug, clock.UtcNow);
         await unitOfWork.SaveChangesAsync(ct);
         return ToDto(org, OrgRole.Owner);
+    }
+
+    /// <summary>Whoever creates the organization owns it; there is no global super-user.</summary>
+    internal static Organization AddWithOwner(IOrganizationRepository organizations, Guid userId, string name, string slug, DateTimeOffset now)
+    {
+        var org = new Organization { Id = Guid.CreateVersion7(), Name = name, Slug = slug, CreatedAt = now };
+        organizations.Add(org);
+        organizations.Add(new Membership { OrganizationId = org.Id, UserId = userId, Role = OrgRole.Owner, CreatedAt = now });
+        return org;
     }
 
     public async Task<IReadOnlyList<MyOrganizationDto>> ListMineAsync(Guid userId, CancellationToken ct) =>
@@ -148,7 +163,7 @@ internal sealed class OrganizationService(
         {
             Id = Guid.CreateVersion7(),
             OrganizationId = organizationId,
-            Email = AuthService.NormalizeEmail(request.Email),
+            Email = request.Email is null ? null : AuthService.NormalizeEmail(request.Email),
             Role = request.Role,
             TokenHash = hash,
             ExpiresAt = now.Add(InvitationLifetime),
@@ -163,21 +178,18 @@ internal sealed class OrganizationService(
     public async Task<IReadOnlyList<InvitationDto>> ListInvitationsAsync(Guid userId, Guid organizationId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
-        return [.. (await organizations.ListPendingInvitationsAsync(organizationId, clock.UtcNow, ct)).Select(i => new InvitationDto(i.Id, i.Email, i.Role, i.ExpiresAt))];
+        return [.. (await organizations.ListPendingInvitationsAsync(organizationId, clock.UtcNow, ct)).Select(i => new InvitationDto(i.Id, i.Email, i.Role, i.ExpiresAt, i.UseCount))];
     }
 
     public async Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct)
     {
         var now = clock.UtcNow;
-        var invitation = string.IsNullOrWhiteSpace(request.Token) ? null : await organizations.GetInvitationByHashAsync(tokenFactory.Hash(request.Token), ct);
-        if (invitation is null || invitation.AcceptedAt is not null || invitation.ExpiresAt <= now)
-        {
-            throw new InvalidStateException("This invitation is invalid or has expired.");
-        }
+        var invitation = await GetUsableInvitationAsync(request.Token, now, ct);
 
-        // The link is bound to the invited e-mail, so a forwarded link cannot be used by someone else.
+        // A personal invitation is bound to the invited e-mail, so a forwarded link cannot be used by someone else.
+        // A team link is meant to be shared, so it is bounded by expiry and a use limit instead.
         var user = await users.GetByIdAsync(userId, ct) ?? throw new NotFoundException(nameof(User), userId);
-        if (!string.Equals(user.Email, invitation.Email, StringComparison.Ordinal))
+        if (!invitation.IsOpenLink && !string.Equals(user.Email, invitation.Email, StringComparison.Ordinal))
         {
             throw new ForbiddenException("This invitation was sent to a different e-mail address.");
         }
@@ -193,9 +205,29 @@ internal sealed class OrganizationService(
             existing.Role = invitation.Role;
         }
 
-        invitation.AcceptedAt = now;
+        invitation.UseCount++;
+        if (!invitation.IsOpenLink || invitation.UseCount >= Invitation.MaxLinkUses)
+        {
+            invitation.AcceptedAt = now;
+        }
+
         await unitOfWork.SaveChangesAsync(ct);
         return new MyOrganizationDto(org.Id, org.Name, org.Slug, existing is null ? invitation.Role : existing.Role);
+    }
+
+    public async Task<InvitationPreviewDto> PreviewInvitationAsync(string token, CancellationToken ct)
+    {
+        var invitation = await GetUsableInvitationAsync(token, clock.UtcNow, ct);
+        var org = await organizations.GetByIdAsync(invitation.OrganizationId, ct) ?? throw new NotFoundException(nameof(Organization), invitation.OrganizationId);
+        return new InvitationPreviewDto(org.Name, invitation.Role, invitation.ExpiresAt);
+    }
+
+    private async Task<Invitation> GetUsableInvitationAsync(string? token, DateTimeOffset now, CancellationToken ct)
+    {
+        var invitation = string.IsNullOrWhiteSpace(token) || token.Length > 128 ? null : await organizations.GetInvitationByHashAsync(tokenFactory.Hash(token), ct);
+        return invitation is null || invitation.AcceptedAt is not null || invitation.ExpiresAt <= now
+            ? throw new InvalidStateException("This invitation is invalid or has expired.")
+            : invitation;
     }
 
     /// <summary>You may grant at most your own role, and only an owner can create another owner.</summary>
@@ -234,10 +266,11 @@ internal sealed partial class CreateOrganizationRequestValidator : AbstractValid
     public CreateOrganizationRequestValidator()
     {
         RuleFor(r => r.Name).NotEmpty().MaximumLength(80);
-        RuleFor(r => r.Slug)
-            .NotEmpty()
+        RuleFor(r => r.Slug!)
             .Length(3, 40)
-            .Matches(SlugPattern()).WithMessage("Use lowercase letters, digits and dashes.");
+            .When(r => !string.IsNullOrWhiteSpace(r.Slug))
+            .Matches(SlugPattern()).WithMessage("Use lowercase letters, digits and dashes.")
+            .When(r => !string.IsNullOrWhiteSpace(r.Slug));
     }
 
     [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
@@ -253,7 +286,9 @@ internal sealed class CreateInvitationRequestValidator : AbstractValidator<Creat
 {
     public CreateInvitationRequestValidator()
     {
-        RuleFor(r => r.Email).NotEmpty().EmailAddress().MaximumLength(254);
+        RuleFor(r => r.Email!).EmailAddress().MaximumLength(254).When(r => r.Email is not null);
         RuleFor(r => r.Role).IsInEnum();
+        // A link can be forwarded anywhere, so it never hands out ownership.
+        RuleFor(r => r.Role).Must(role => role != OrgRole.Owner).When(r => r.Email is null).WithMessage("A team link cannot grant ownership.");
     }
 }

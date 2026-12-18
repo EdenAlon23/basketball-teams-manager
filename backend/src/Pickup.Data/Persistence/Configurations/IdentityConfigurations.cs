@@ -62,7 +62,7 @@ internal sealed class InvitationConfiguration : IEntityTypeConfiguration<Invitat
     public void Configure(EntityTypeBuilder<Invitation> b)
     {
         b.ToTable("invitations");
-        b.Property(i => i.Email).HasMaxLength(254).IsRequired();
+        b.Property(i => i.Email).HasMaxLength(254);
         b.Property(i => i.TokenHash).HasMaxLength(64).IsRequired();
         b.HasIndex(i => i.TokenHash).IsUnique();
         b.HasIndex(i => new { i.OrganizationId, i.AcceptedAt });
@@ -76,9 +76,9 @@ internal sealed class TeamWorkspaceConfiguration : IEntityTypeConfiguration<Team
     public void Configure(EntityTypeBuilder<TeamWorkspace> b)
     {
         b.ToTable("team_workspaces");
-        b.HasKey(w => w.UserId);
+        b.HasKey(w => w.OrganizationId);
         b.Property(w => w.Data).HasColumnType("jsonb").IsRequired();
         b.Property(w => w.Version).IsConcurrencyToken();
-        b.HasOne<User>().WithOne().HasForeignKey<TeamWorkspace>(w => w.UserId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Organization>().WithOne().HasForeignKey<TeamWorkspace>(w => w.OrganizationId).OnDelete(DeleteBehavior.Cascade);
     }
 }

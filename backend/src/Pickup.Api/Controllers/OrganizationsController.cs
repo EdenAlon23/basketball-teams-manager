@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
+using Pickup.Api.Infrastructure;
 using Pickup.Api.Infrastructure.Auth;
 using Pickup.Core.Dtos;
 using Pickup.Services.Organizations;
@@ -66,7 +68,13 @@ public sealed class OrganizationsController(IOrganizationService organizations) 
     [HttpGet("{id:guid}/invitations")]
     public Task<IReadOnlyList<InvitationDto>> Invitations(Guid id, CancellationToken ct) => organizations.ListInvitationsAsync(User.GetUserId(), id, ct);
 
-    /// <summary>Joins the organization of an invite sent to the caller's e-mail.</summary>
+    /// <summary>Team name and role of an invite link, so the join page can say what it is before sign-in.</summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
+    [HttpGet("invitations/preview")]
+    public Task<InvitationPreviewDto> Preview([FromQuery] string token, CancellationToken ct) => organizations.PreviewInvitationAsync(token, ct);
+
+    /// <summary>Joins the organization of a team link, or of an invite sent to the caller's e-mail.</summary>
     [HttpPost("invitations/accept")]
     public Task<MyOrganizationDto> Accept(AcceptInvitationRequest request, CancellationToken ct) =>
         organizations.AcceptInvitationAsync(User.GetUserId(), request, ct);

@@ -27,6 +27,9 @@ public interface ISecretTokenFactory
     (string RawToken, string TokenHash) Create();
 
     string Hash(string rawToken);
+
+    /// <summary>A random URL handle such as "team-k3x9q2m7ab" for organizations created without one.</summary>
+    string CreateSlug();
 }
 
 /// <summary>Commits the changes tracked by the repositories in one transaction.</summary>

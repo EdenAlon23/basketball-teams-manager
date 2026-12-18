@@ -2,7 +2,8 @@ using Pickup.Core.Enums;
 
 namespace Pickup.Core.Dtos;
 
-public sealed record CreateOrganizationRequest(string Name, string Slug);
+/// <summary>Slug is optional: without one the server makes a random handle (team names are often Hebrew).</summary>
+public sealed record CreateOrganizationRequest(string Name, string? Slug = null);
 
 public sealed record UpdateOrganizationRequest(string Name, bool PublicPagesEnabled);
 
@@ -12,12 +13,16 @@ public sealed record MyOrganizationDto(Guid Id, string Name, string Slug, OrgRol
 
 public sealed record MemberDto(Guid UserId, string FullName, string? Email, OrgRole Role, DateTimeOffset JoinedAt);
 
-public sealed record CreateInvitationRequest(string Email, OrgRole Role);
+/// <summary>Email null creates a shareable team link instead of a personal invitation.</summary>
+public sealed record CreateInvitationRequest(string? Email, OrgRole Role);
 
 /// <summary>The raw token is returned once, to whoever created the invite, to send as a link. Only its hash is stored.</summary>
-public sealed record InvitationCreatedDto(Guid Id, string Email, OrgRole Role, DateTimeOffset ExpiresAt, string Token);
+public sealed record InvitationCreatedDto(Guid Id, string? Email, OrgRole Role, DateTimeOffset ExpiresAt, string Token);
 
-public sealed record InvitationDto(Guid Id, string Email, OrgRole Role, DateTimeOffset ExpiresAt);
+public sealed record InvitationDto(Guid Id, string? Email, OrgRole Role, DateTimeOffset ExpiresAt, int UseCount);
+
+/// <summary>What a join page may show before the visitor signs in: only the team name and the offered role.</summary>
+public sealed record InvitationPreviewDto(string OrganizationName, OrgRole Role, DateTimeOffset ExpiresAt);
 
 public sealed record AcceptInvitationRequest(string Token);
 

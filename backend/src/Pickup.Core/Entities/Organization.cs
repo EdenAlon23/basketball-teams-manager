@@ -25,17 +25,25 @@ public sealed class Membership
     public DateTimeOffset CreatedAt { get; set; }
 }
 
-/// <summary>Single-use invite link. Only the hash is stored, like refresh tokens.</summary>
+/// <summary>
+/// Invite link. Only the hash is stored, like refresh tokens. With an e-mail it is personal and single use;
+/// without one it is a team link to share (e.g. in WhatsApp) that anyone signed in can use until it expires.
+/// </summary>
 public sealed class Invitation
 {
     public Guid Id { get; set; }
     public Guid OrganizationId { get; set; }
     public Organization? Organization { get; set; }
-    public string Email { get; set; } = string.Empty;
+    public const int MaxLinkUses = 100;
+
+    public string? Email { get; set; }
+    public int UseCount { get; set; }
     public OrgRole Role { get; set; }
     public string TokenHash { get; set; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? AcceptedAt { get; set; }
     public Guid CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    public bool IsOpenLink => Email is null;
 }

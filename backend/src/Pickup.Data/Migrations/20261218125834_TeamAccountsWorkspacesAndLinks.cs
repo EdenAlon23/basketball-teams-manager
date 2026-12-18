@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Pickup.Data.Migrations
 {
     /// <inheritdoc />
-    public partial class TeamAccountsAndWorkspaces : Migration
+    public partial class TeamAccountsWorkspacesAndLinks : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -28,11 +28,28 @@ namespace Pickup.Data.Migrations
                 maxLength: 64,
                 nullable: true);
 
+            migrationBuilder.AlterColumn<string>(
+                name: "Email",
+                table: "invitations",
+                type: "character varying(254)",
+                maxLength: 254,
+                nullable: true,
+                oldClrType: typeof(string),
+                oldType: "character varying(254)",
+                oldMaxLength: 254);
+
+            migrationBuilder.AddColumn<int>(
+                name: "UseCount",
+                table: "invitations",
+                type: "integer",
+                nullable: false,
+                defaultValue: 0);
+
             migrationBuilder.CreateTable(
                 name: "team_workspaces",
                 columns: table => new
                 {
-                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
+                    OrganizationId = table.Column<Guid>(type: "uuid", nullable: false),
                     Data = table.Column<string>(type: "jsonb", nullable: false),
                     Version = table.Column<long>(type: "bigint", nullable: false),
                     SizeBytes = table.Column<int>(type: "integer", nullable: false),
@@ -40,11 +57,11 @@ namespace Pickup.Data.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_team_workspaces", x => x.UserId);
+                    table.PrimaryKey("PK_team_workspaces", x => x.OrganizationId);
                     table.ForeignKey(
-                        name: "FK_team_workspaces_users_UserId",
-                        column: x => x.UserId,
-                        principalTable: "users",
+                        name: "FK_team_workspaces_organizations_OrganizationId",
+                        column: x => x.OrganizationId,
+                        principalTable: "organizations",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.Cascade);
                 });
@@ -79,9 +96,25 @@ namespace Pickup.Data.Migrations
                 name: "Username",
                 table: "users");
 
+            migrationBuilder.DropColumn(
+                name: "UseCount",
+                table: "invitations");
+
             migrationBuilder.AlterColumn<string>(
                 name: "Email",
                 table: "users",
+                type: "character varying(254)",
+                maxLength: 254,
+                nullable: false,
+                defaultValue: "",
+                oldClrType: typeof(string),
+                oldType: "character varying(254)",
+                oldMaxLength: 254,
+                oldNullable: true);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "Email",
+                table: "invitations",
                 type: "character varying(254)",
                 maxLength: 254,
                 nullable: false,

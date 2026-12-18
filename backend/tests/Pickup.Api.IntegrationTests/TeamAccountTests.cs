@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 using Pickup.Core.Dtos;
+using Pickup.Core.Enums;
 
 namespace Pickup.Api.IntegrationTests;
 
@@ -47,54 +48,101 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     [Fact]
     public async Task WorkspaceSavesWithVersionsAndRefusesStaleWrites()
     {
-        var client = await SignUpTeamAsync();
-        var empty = await client.GetFromJsonAsync<WorkspaceDto>("/api/v1/workspace", Json);
+        var (client, team) = await SignUpTeamAsync();
+        var url = $"/api/v1/organizations/{team.Id}/workspace";
+        var empty = await client.GetFromJsonAsync<WorkspaceDto>(url, Json);
         Assert.Equal(0, empty!.Version);
         Assert.Null(empty.Data);
 
         var data = JsonDocument.Parse("""{"players":[{"id":"p1","name":"רוי"}],"nights":[]}""").RootElement;
-        var saved = await client.PutAsJsonAsync("/api/v1/workspace", new SaveWorkspaceRequest(0, data), Json);
+        var saved = await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         var v1 = (await saved.Content.ReadFromJsonAsync<WorkspaceDto>(Json))!;
         Assert.Equal(1, v1.Version);
 
         // A second device that still thinks the version is 0 must not overwrite version 1.
-        var stale = await client.PutAsJsonAsync("/api/v1/workspace", new SaveWorkspaceRequest(0, data), Json);
+        var stale = await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
 
-        var read = await client.GetFromJsonAsync<WorkspaceDto>("/api/v1/workspace", Json);
+        var read = await client.GetFromJsonAsync<WorkspaceDto>(url, Json);
         Assert.Equal(1, read!.Version);
         Assert.Equal("רוי", read.Data!.Value.GetProperty("players")[0].GetProperty("name").GetString());
 
-        var notObject = await client.PutAsJsonAsync("/api/v1/workspace", new SaveWorkspaceRequest(1, JsonDocument.Parse("[1,2]").RootElement), Json);
+        var notObject = await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(1, JsonDocument.Parse("[1,2]").RootElement), Json);
         Assert.Equal(HttpStatusCode.BadRequest, notObject.StatusCode);
     }
 
     [Fact]
-    public async Task EachAccountSeesOnlyItsOwnData()
+    public async Task OtherTeamsCannotReadOrWriteATeamsData()
     {
-        var first = await SignUpTeamAsync();
-        var second = await SignUpTeamAsync();
+        var (first, firstTeam) = await SignUpTeamAsync();
+        var (second, secondTeam) = await SignUpTeamAsync();
+        var url = $"/api/v1/organizations/{firstTeam.Id}/workspace";
         var data = JsonDocument.Parse("""{"secret":"first team"}""").RootElement;
-        (await first.PutAsJsonAsync("/api/v1/workspace", new SaveWorkspaceRequest(0, data), Json)).EnsureSuccessStatusCode();
+        (await first.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json)).EnsureSuccessStatusCode();
 
-        var other = await second.GetFromJsonAsync<WorkspaceDto>("/api/v1/workspace", Json);
-        Assert.Equal(0, other!.Version);
-        Assert.Null(other.Data);
+        Assert.Equal(HttpStatusCode.NotFound, (await second.GetAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await second.PutAsJsonAsync(url, new SaveWorkspaceRequest(1, data), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await NewClient().GetAsync(url)).StatusCode);
+        var own = await second.GetFromJsonAsync<WorkspaceDto>($"/api/v1/organizations/{secondTeam.Id}/workspace", Json);
+        Assert.Equal(0, own!.Version);
+    }
 
-        var anonymous = await NewClient().GetAsync("/api/v1/workspace");
-        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    [Fact]
+    public async Task ATeamLinkLetsPeopleJoinWithTheOfferedRole()
+    {
+        var (owner, team) = await SignUpTeamAsync();
+        var created = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var link = (await created.Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+
+        var preview = await NewClient().GetFromJsonAsync<InvitationPreviewDto>($"/api/v1/organizations/invitations/preview?token={link.Token}", Json);
+        Assert.Equal(team.Name, preview!.OrganizationName);
+
+        // The same link works for several people, each on their own account.
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var (member, _) = await factory.SignUpAsync();
+            var joined = await member.PostAsJsonAsync("/api/v1/organizations/invitations/accept", new AcceptInvitationRequest(link.Token), Json);
+            joined.EnsureSuccessStatusCode();
+            Assert.Equal(OrgRole.Player, (await joined.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.Role);
+
+            // A player sees the team's data but cannot change it.
+            var url = $"/api/v1/organizations/{team.Id}/workspace";
+            Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(url)).StatusCode);
+            var data = JsonDocument.Parse("""{"x":1}""").RootElement;
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json)).StatusCode);
+        }
+
+        var ownerLink = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Owner), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, ownerLink.StatusCode);
+        var bogus = await NewClient().GetAsync("/api/v1/organizations/invitations/preview?token=nope");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, bogus.StatusCode);
+    }
+
+    [Fact]
+    public async Task ASignedInPersonCanCreateMoreTeamsAndSwitchBetweenThem()
+    {
+        var (client, first) = await SignUpTeamAsync();
+        var created = await client.PostAsJsonAsync("/api/v1/organizations", new CreateOrganizationRequest("ליגת שישי"), Json);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var mine = await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json);
+        Assert.Equal(2, mine!.Count);
+        Assert.Contains(mine, o => o.Id == first.Id && o.Role == OrgRole.Owner);
+        Assert.Contains(mine, o => o.Name == "ליגת שישי" && o.Slug.StartsWith("team-", StringComparison.Ordinal));
     }
 
     private HttpClient NewClient() => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
-    private async Task<HttpClient> SignUpTeamAsync()
+    /// <summary>A new team account and the team that comes with it.</summary>
+    private async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync()
     {
         var client = NewClient();
         var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-        return client;
+        var teams = (await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!;
+        return (client, Assert.Single(teams));
     }
 }

@@ -59,7 +59,7 @@ public interface IOrganizationRepository
 
 public interface IWorkspaceRepository
 {
-    Task<TeamWorkspace?> GetAsync(Guid userId, CancellationToken ct);
+    Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct);
 
     void Add(TeamWorkspace workspace);
 }

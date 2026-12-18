@@ -1,0 +1,23 @@
+# Render Blueprint: New -> Blueprint -> pick this repo. Secrets marked sync:false are entered in the dashboard.
+services:
+  - type: web
+    name: pickup-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    branch: claude/project-thread-7nf6hf
+    envVars:
+      # Neon pooled connection string, e.g. Host=ep-xxx-pooler.eu-central-1.aws.neon.tech;Database=pickup;Username=...;Password=...;SSL Mode=Require
+      - key: ConnectionStrings__Default
+        sync: false
+      - key: Cors__AllowedOrigins__0
+        value: https://basketball-teams-manager.vercel.app
+      # Render generates a random 256-bit value once; it never appears in the repo.
+      - key: Jwt__SigningKey
+        generateValue: true
+      - key: Database__MigrateOnStartup
+        value: "true"
