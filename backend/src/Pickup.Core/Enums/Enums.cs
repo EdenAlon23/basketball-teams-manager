@@ -1,0 +1,100 @@
+namespace Pickup.Core.Enums;
+
+/// <summary>Role inside one organization. Ordered by privilege so "at least X" checks are a comparison.</summary>
+public enum OrgRole
+{
+    Player = 0,
+    Scorekeeper = 1,
+    TeamManager = 2,
+    Admin = 3,
+    Owner = 4,
+}
+
+public enum Position
+{
+    PG,
+    SG,
+    SF,
+    PF,
+    C,
+}
+
+public enum GameFormat
+{
+    OneOnOne,
+    TwoOnTwo,
+    ThreeOnThree,
+    FourOnFour,
+    FiveOnFive,
+}
+
+/// <summary>Classic counts 1/2/3; street (3x3 / half court) counts 1/2.</summary>
+public enum ScoringSystem
+{
+    Classic,
+    Street,
+}
+
+public enum SeasonStatus
+{
+    Draft,
+    Active,
+    Closed,
+}
+
+public enum CompetitionKind
+{
+    League,
+    Tournament,
+}
+
+public enum StageKind
+{
+    /// <summary>Everyone in a group plays everyone (league table or tournament groups).</summary>
+    RoundRobin,
+    /// <summary>Single-elimination bracket; each tie can be a best-of-N series.</summary>
+    Knockout,
+}
+
+public enum FixtureStatus
+{
+    Scheduled,
+    Live,
+    Final,
+    Forfeit,
+    /// <summary>A bracket slot whose opponent is a bye: the other team advances without playing.</summary>
+    Bye,
+    /// <summary>A later game of a best-of-N series that was already decided.</summary>
+    NotNeeded,
+}
+
+public enum Side
+{
+    Home,
+    Away,
+}
+
+public enum StatKind
+{
+    Made1,
+    Made2,
+    Made3,
+    Miss2,
+    Miss3,
+    Rebound,
+    Assist,
+    Steal,
+    Block,
+    Turnover,
+    Foul,
+}
+
+public enum AwardKind
+{
+    Champion,
+    RunnerUp,
+    Mvp,
+    TopScorer,
+    TopRebounder,
+    TopAssists,
+}

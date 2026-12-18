@@ -1,0 +1,259 @@
+using FluentValidation;
+
+using Pickup.Core.Abstractions;
+using Pickup.Core.Dtos;
+using Pickup.Core.Entities;
+using Pickup.Core.Enums;
+using Pickup.Core.Exceptions;
+using Pickup.Services.Auth;
+using Pickup.Services.Validation;
+
+namespace Pickup.Services.Organizations;
+
+public interface IOrganizationService
+{
+    Task<OrganizationDto> CreateAsync(Guid userId, CreateOrganizationRequest request, CancellationToken ct);
+
+    Task<IReadOnlyList<MyOrganizationDto>> ListMineAsync(Guid userId, CancellationToken ct);
+
+    Task<OrganizationDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct);
+
+    Task<OrganizationDto> UpdateAsync(Guid userId, Guid organizationId, UpdateOrganizationRequest request, CancellationToken ct);
+
+    Task<IReadOnlyList<MemberDto>> ListMembersAsync(Guid userId, Guid organizationId, CancellationToken ct);
+
+    Task<MemberDto> ChangeRoleAsync(Guid userId, Guid organizationId, Guid memberUserId, OrgRole role, CancellationToken ct);
+
+    Task RemoveMemberAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct);
+
+    Task<InvitationCreatedDto> InviteAsync(Guid userId, Guid organizationId, CreateInvitationRequest request, CancellationToken ct);
+
+    Task<IReadOnlyList<InvitationDto>> ListInvitationsAsync(Guid userId, Guid organizationId, CancellationToken ct);
+
+    Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct);
+}
+
+internal sealed class OrganizationService(
+    IOrganizationRepository organizations,
+    IUserRepository users,
+    IOrgAccess access,
+    IUnitOfWork unitOfWork,
+    ISecretTokenFactory tokenFactory,
+    IValidator<CreateOrganizationRequest> createValidator,
+    IValidator<UpdateOrganizationRequest> updateValidator,
+    IValidator<CreateInvitationRequest> inviteValidator,
+    IClock clock) : IOrganizationService
+{
+    public static readonly TimeSpan InvitationLifetime = TimeSpan.FromDays(7);
+
+    public async Task<OrganizationDto> CreateAsync(Guid userId, CreateOrganizationRequest request, CancellationToken ct)
+    {
+        await createValidator.EnsureValidAsync(request, ct);
+        var slug = request.Slug.Trim().ToLowerInvariant();
+        if (await organizations.SlugExistsAsync(slug, ct))
+        {
+            throw new ConflictException("This address is taken.");
+        }
+
+        var now = clock.UtcNow;
+        var org = new Organization { Id = Guid.CreateVersion7(), Name = request.Name.Trim(), Slug = slug, CreatedAt = now };
+        organizations.Add(org);
+        // Whoever creates the organization owns it; there is no global super-user.
+        organizations.Add(new Membership { OrganizationId = org.Id, UserId = userId, Role = OrgRole.Owner, CreatedAt = now });
+        await unitOfWork.SaveChangesAsync(ct);
+        return ToDto(org, OrgRole.Owner);
+    }
+
+    public async Task<IReadOnlyList<MyOrganizationDto>> ListMineAsync(Guid userId, CancellationToken ct) =>
+        [.. (await organizations.ListForUserAsync(userId, ct)).Select(m => new MyOrganizationDto(m.OrganizationId, m.OrganizationName, m.Slug, m.Role))];
+
+    public async Task<OrganizationDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
+        var org = await organizations.GetByIdAsync(organizationId, ct) ?? throw new NotFoundException(nameof(Organization), organizationId);
+        return ToDto(org, me.Role);
+    }
+
+    public async Task<OrganizationDto> UpdateAsync(Guid userId, Guid organizationId, UpdateOrganizationRequest request, CancellationToken ct)
+    {
+        await updateValidator.EnsureValidAsync(request, ct);
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        var org = await organizations.GetByIdAsync(organizationId, ct) ?? throw new NotFoundException(nameof(Organization), organizationId);
+        org.Name = request.Name.Trim();
+        org.PublicPagesEnabled = request.PublicPagesEnabled;
+        await unitOfWork.SaveChangesAsync(ct);
+        return ToDto(org, me.Role);
+    }
+
+    public async Task<IReadOnlyList<MemberDto>> ListMembersAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        // E-mails are personal data: only admins see the member list.
+        await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        return [.. (await organizations.ListMembersAsync(organizationId, ct)).Select(m => new MemberDto(m.UserId, m.FullName, m.Email, m.Role, m.JoinedAt))];
+    }
+
+    public async Task<MemberDto> ChangeRoleAsync(Guid userId, Guid organizationId, Guid memberUserId, OrgRole role, CancellationToken ct)
+    {
+        if (!Enum.IsDefined(role))
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]> { ["role"] = ["Unknown role."] });
+        }
+
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        var target = await organizations.GetMembershipAsync(organizationId, memberUserId, ct)
+            ?? throw new NotFoundException(nameof(Membership), memberUserId);
+
+        EnsureCanManage(me, target.Role, role);
+        if (target.Role == OrgRole.Owner && role != OrgRole.Owner)
+        {
+            await EnsureNotLastOwnerAsync(organizationId, ct);
+        }
+
+        target.Role = role;
+        await unitOfWork.SaveChangesAsync(ct);
+        var user = await users.GetByIdAsync(memberUserId, ct) ?? throw new NotFoundException(nameof(User), memberUserId);
+        return new MemberDto(user.Id, user.FullName, user.Email, role, target.CreatedAt);
+    }
+
+    public async Task RemoveMemberAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct)
+    {
+        var leaving = userId == memberUserId;
+        var me = await access.RequireAsync(organizationId, userId, leaving ? OrgRole.Player : OrgRole.Admin, ct);
+        var target = leaving ? me : await organizations.GetMembershipAsync(organizationId, memberUserId, ct)
+            ?? throw new NotFoundException(nameof(Membership), memberUserId);
+
+        if (!leaving)
+        {
+            EnsureCanManage(me, target.Role, OrgRole.Player);
+        }
+
+        if (target.Role == OrgRole.Owner)
+        {
+            await EnsureNotLastOwnerAsync(organizationId, ct);
+        }
+
+        organizations.Remove(target);
+        await unitOfWork.SaveChangesAsync(ct);
+    }
+
+    public async Task<InvitationCreatedDto> InviteAsync(Guid userId, Guid organizationId, CreateInvitationRequest request, CancellationToken ct)
+    {
+        await inviteValidator.EnsureValidAsync(request, ct);
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        EnsureCanGrant(me, request.Role);
+
+        var now = clock.UtcNow;
+        var (raw, hash) = tokenFactory.Create();
+        var invitation = new Invitation
+        {
+            Id = Guid.CreateVersion7(),
+            OrganizationId = organizationId,
+            Email = AuthService.NormalizeEmail(request.Email),
+            Role = request.Role,
+            TokenHash = hash,
+            ExpiresAt = now.Add(InvitationLifetime),
+            CreatedByUserId = userId,
+            CreatedAt = now,
+        };
+        organizations.Add(invitation);
+        await unitOfWork.SaveChangesAsync(ct);
+        return new InvitationCreatedDto(invitation.Id, invitation.Email, invitation.Role, invitation.ExpiresAt, raw);
+    }
+
+    public async Task<IReadOnlyList<InvitationDto>> ListInvitationsAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        return [.. (await organizations.ListPendingInvitationsAsync(organizationId, clock.UtcNow, ct)).Select(i => new InvitationDto(i.Id, i.Email, i.Role, i.ExpiresAt))];
+    }
+
+    public async Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var invitation = string.IsNullOrWhiteSpace(request.Token) ? null : await organizations.GetInvitationByHashAsync(tokenFactory.Hash(request.Token), ct);
+        if (invitation is null || invitation.AcceptedAt is not null || invitation.ExpiresAt <= now)
+        {
+            throw new InvalidStateException("This invitation is invalid or has expired.");
+        }
+
+        // The link is bound to the invited e-mail, so a forwarded link cannot be used by someone else.
+        var user = await users.GetByIdAsync(userId, ct) ?? throw new NotFoundException(nameof(User), userId);
+        if (!string.Equals(user.Email, invitation.Email, StringComparison.Ordinal))
+        {
+            throw new ForbiddenException("This invitation was sent to a different e-mail address.");
+        }
+
+        var org = await organizations.GetByIdAsync(invitation.OrganizationId, ct) ?? throw new NotFoundException(nameof(Organization), invitation.OrganizationId);
+        var existing = await organizations.GetMembershipAsync(org.Id, userId, ct);
+        if (existing is null)
+        {
+            organizations.Add(new Membership { OrganizationId = org.Id, UserId = userId, Role = invitation.Role, CreatedAt = now });
+        }
+        else if (invitation.Role > existing.Role)
+        {
+            existing.Role = invitation.Role;
+        }
+
+        invitation.AcceptedAt = now;
+        await unitOfWork.SaveChangesAsync(ct);
+        return new MyOrganizationDto(org.Id, org.Name, org.Slug, existing is null ? invitation.Role : existing.Role);
+    }
+
+    /// <summary>You may grant at most your own role, and only an owner can create another owner.</summary>
+    private static void EnsureCanGrant(Membership me, OrgRole role)
+    {
+        if (role > me.Role)
+        {
+            throw new ForbiddenException("You cannot grant a role above your own.");
+        }
+    }
+
+    /// <summary>Admins manage only members below them; owners manage everyone.</summary>
+    private static void EnsureCanManage(Membership me, OrgRole targetRole, OrgRole newRole)
+    {
+        if (me.Role != OrgRole.Owner && targetRole >= me.Role)
+        {
+            throw new ForbiddenException("You cannot change a member with your role or above.");
+        }
+
+        EnsureCanGrant(me, newRole);
+    }
+
+    private async Task EnsureNotLastOwnerAsync(Guid organizationId, CancellationToken ct)
+    {
+        if (await organizations.CountOwnersAsync(organizationId, ct) <= 1)
+        {
+            throw new InvalidStateException("An organization must keep at least one owner.");
+        }
+    }
+
+    private static OrganizationDto ToDto(Organization org, OrgRole role) => new(org.Id, org.Name, org.Slug, org.PublicPagesEnabled, role);
+}
+
+internal sealed partial class CreateOrganizationRequestValidator : AbstractValidator<CreateOrganizationRequest>
+{
+    public CreateOrganizationRequestValidator()
+    {
+        RuleFor(r => r.Name).NotEmpty().MaximumLength(80);
+        RuleFor(r => r.Slug)
+            .NotEmpty()
+            .Length(3, 40)
+            .Matches(SlugPattern()).WithMessage("Use lowercase letters, digits and dashes.");
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
+    private static partial System.Text.RegularExpressions.Regex SlugPattern();
+}
+
+internal sealed class UpdateOrganizationRequestValidator : AbstractValidator<UpdateOrganizationRequest>
+{
+    public UpdateOrganizationRequestValidator() => RuleFor(r => r.Name).NotEmpty().MaximumLength(80);
+}
+
+internal sealed class CreateInvitationRequestValidator : AbstractValidator<CreateInvitationRequest>
+{
+    public CreateInvitationRequestValidator()
+    {
+        RuleFor(r => r.Email).NotEmpty().EmailAddress().MaximumLength(254);
+        RuleFor(r => r.Role).IsInEnum();
+    }
+}

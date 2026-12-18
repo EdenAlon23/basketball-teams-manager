@@ -1,0 +1,54 @@
+using Pickup.Core.Entities;
+
+namespace Pickup.Core.Abstractions;
+
+public interface IUserRepository
+{
+    Task<User?> GetByIdAsync(Guid id, CancellationToken ct);
+
+    Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken ct);
+
+    Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct);
+
+    void Add(User user);
+}
+
+public interface IRefreshTokenRepository
+{
+    Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct);
+
+    Task RevokeAllForUserAsync(Guid userId, DateTimeOffset now, CancellationToken ct);
+
+    void Add(RefreshToken token);
+}
+
+public sealed record MembershipView(Guid OrganizationId, string OrganizationName, string Slug, Enums.OrgRole Role);
+
+public sealed record MemberView(Guid UserId, string FullName, string Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
+
+public interface IOrganizationRepository
+{
+    Task<Organization?> GetByIdAsync(Guid id, CancellationToken ct);
+
+    Task<bool> SlugExistsAsync(string slug, CancellationToken ct);
+
+    Task<IReadOnlyList<MembershipView>> ListForUserAsync(Guid userId, CancellationToken ct);
+
+    Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct);
+
+    Task<IReadOnlyList<MemberView>> ListMembersAsync(Guid organizationId, CancellationToken ct);
+
+    Task<int> CountOwnersAsync(Guid organizationId, CancellationToken ct);
+
+    Task<Invitation?> GetInvitationByHashAsync(string tokenHash, CancellationToken ct);
+
+    Task<IReadOnlyList<Invitation>> ListPendingInvitationsAsync(Guid organizationId, DateTimeOffset now, CancellationToken ct);
+
+    void Add(Organization organization);
+
+    void Add(Membership membership);
+
+    void Remove(Membership membership);
+
+    void Add(Invitation invitation);
+}

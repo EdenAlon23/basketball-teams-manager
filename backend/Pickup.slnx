@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Pickup.Api/Pickup.Api.csproj" />
+    <Project Path="src/Pickup.Core/Pickup.Core.csproj" />
+    <Project Path="src/Pickup.Data/Pickup.Data.csproj" />
+    <Project Path="src/Pickup.Services/Pickup.Services.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Pickup.Api.IntegrationTests/Pickup.Api.IntegrationTests.csproj" />
+    <Project Path="tests/Pickup.Services.Tests/Pickup.Services.Tests.csproj" />
+  </Folder>
+</Solution>

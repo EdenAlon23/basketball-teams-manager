@@ -1,0 +1,28 @@
+using FluentValidation;
+
+using Microsoft.Extensions.DependencyInjection;
+
+using Pickup.Core.Abstractions;
+using Pickup.Services.Auth;
+using Pickup.Services.Organizations;
+using Pickup.Services.Security;
+using Pickup.Services.Time;
+
+namespace Pickup.Services;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddPickupServices(this IServiceCollection services)
+    {
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IClock, SystemClock>();
+        services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
+        services.AddSingleton<ISecretTokenFactory, SecretTokenFactory>();
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
+
+        services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IOrgAccess, OrgAccess>();
+        services.AddScoped<IOrganizationService, OrganizationService>();
+        return services;
+    }
+}

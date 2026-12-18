@@ -1,0 +1,77 @@
+using Microsoft.EntityFrameworkCore;
+
+using Pickup.Core.Abstractions;
+using Pickup.Core.Entities;
+using Pickup.Core.Enums;
+using Pickup.Data.Persistence;
+
+namespace Pickup.Data.Repositories;
+
+internal sealed class UserRepository(PickupDbContext db) : IUserRepository
+{
+    public Task<User?> GetByIdAsync(Guid id, CancellationToken ct) => db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+
+    public Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken ct) =>
+        db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct);
+
+    public Task<bool> EmailExistsAsync(string normalizedEmail, CancellationToken ct) =>
+        db.Users.AnyAsync(u => u.Email == normalizedEmail, ct);
+
+    public void Add(User user) => db.Users.Add(user);
+}
+
+internal sealed class RefreshTokenRepository(PickupDbContext db) : IRefreshTokenRepository
+{
+    public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct) =>
+        db.RefreshTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+
+    public Task RevokeAllForUserAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
+
+    public void Add(RefreshToken token) => db.RefreshTokens.Add(token);
+}
+
+internal sealed class OrganizationRepository(PickupDbContext db) : IOrganizationRepository
+{
+    public Task<Organization?> GetByIdAsync(Guid id, CancellationToken ct) => db.Organizations.FirstOrDefaultAsync(o => o.Id == id, ct);
+
+    public Task<bool> SlugExistsAsync(string slug, CancellationToken ct) => db.Organizations.AnyAsync(o => o.Slug == slug, ct);
+
+    public async Task<IReadOnlyList<MembershipView>> ListForUserAsync(Guid userId, CancellationToken ct) =>
+        await db.Memberships.AsNoTracking()
+            .Where(m => m.UserId == userId)
+            .OrderBy(m => m.Organization!.Name)
+            .Select(m => new MembershipView(m.OrganizationId, m.Organization!.Name, m.Organization.Slug, m.Role))
+            .ToListAsync(ct);
+
+    public Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
+        db.Memberships.FirstOrDefaultAsync(m => m.OrganizationId == organizationId && m.UserId == userId, ct);
+
+    public async Task<IReadOnlyList<MemberView>> ListMembersAsync(Guid organizationId, CancellationToken ct) =>
+        await db.Memberships.AsNoTracking()
+            .Where(m => m.OrganizationId == organizationId)
+            .OrderBy(m => m.User!.FullName)
+            .Select(m => new MemberView(m.UserId, m.User!.FullName, m.User.Email, m.Role, m.CreatedAt))
+            .ToListAsync(ct);
+
+    public Task<int> CountOwnersAsync(Guid organizationId, CancellationToken ct) =>
+        db.Memberships.CountAsync(m => m.OrganizationId == organizationId && m.Role == OrgRole.Owner, ct);
+
+    public Task<Invitation?> GetInvitationByHashAsync(string tokenHash, CancellationToken ct) =>
+        db.Invitations.FirstOrDefaultAsync(i => i.TokenHash == tokenHash, ct);
+
+    public async Task<IReadOnlyList<Invitation>> ListPendingInvitationsAsync(Guid organizationId, DateTimeOffset now, CancellationToken ct) =>
+        await db.Invitations.AsNoTracking()
+            .Where(i => i.OrganizationId == organizationId && i.AcceptedAt == null && i.ExpiresAt > now)
+            .OrderByDescending(i => i.CreatedAt)
+            .ToListAsync(ct);
+
+    public void Add(Organization organization) => db.Organizations.Add(organization);
+
+    public void Add(Membership membership) => db.Memberships.Add(membership);
+
+    public void Remove(Membership membership) => db.Memberships.Remove(membership);
+
+    public void Add(Invitation invitation) => db.Invitations.Add(invitation);
+}

@@ -1,0 +1,36 @@
+using Pickup.Core.Entities;
+
+namespace Pickup.Core.Abstractions;
+
+/// <summary>Abstracts "now" so time-based rules (lockout, invite expiry) are deterministic in tests.</summary>
+public interface IClock
+{
+    DateTimeOffset UtcNow { get; }
+}
+
+public interface IPasswordHasher
+{
+    string Hash(string password);
+
+    bool Verify(string password, string encodedHash);
+}
+
+/// <summary>Issues short-lived access tokens. Implemented in the API layer (JWT), so Services stay HTTP-agnostic.</summary>
+public interface IAccessTokenIssuer
+{
+    (string Token, DateTimeOffset ExpiresAt) Issue(User user);
+}
+
+/// <summary>Creates opaque random tokens (refresh tokens, invite links) and their SHA-256 hashes for storage.</summary>
+public interface ISecretTokenFactory
+{
+    (string RawToken, string TokenHash) Create();
+
+    string Hash(string rawToken);
+}
+
+/// <summary>Commits the changes tracked by the repositories in one transaction.</summary>
+public interface IUnitOfWork
+{
+    Task SaveChangesAsync(CancellationToken ct);
+}

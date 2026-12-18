@@ -17,7 +17,29 @@ no sign-up). Backup/restore moves data between devices. Cloud accounts are a pla
 - **Admin**: defaults, foul limit, shot clock, sounds, PIN lock (SHA-256), backup/restore with schema validation, sample data, reset.
 - **Motion**: entry animation (court lines, ball into the hoop, net swish), page transitions, score pops, shuffle animation, confetti. All disabled under `prefers-reduced-motion`.
 
-## Stack
+## Repository
+```
+frontend/   the web app (Vite + React), deployed to Vercel with root directory "frontend"
+backend/    the organizations API (C# .NET 10, EF Core, PostgreSQL) — in progress, see docs/spec-organizations.md
+docs/       specs
+```
+
+## Backend (organizations API)
+Clean Architecture: `Pickup.Core` (entities, interfaces, DTOs; no dependencies) → `Pickup.Services` (business rules,
+the pure competition engine: round robin, seeded brackets with byes, FIBA-style tiebreakers) → `Pickup.Data`
+(EF Core DbContext, repositories, code-first migrations) → `Pickup.Api` (thin controllers, JWT, Problem Details).
+```
+cd backend
+dotnet test                                    # unit + integration (needs PostgreSQL; PICKUP_TEST_DB overrides the server)
+dotnet run --project src/Pickup.Api            # http://localhost:5250/swagger (Development)
+dotnet ef migrations add <Name> -p src/Pickup.Data -s src/Pickup.Api -o Migrations
+```
+Security: Argon2id passwords, 15-minute JWT access tokens, rotated refresh tokens only in an HttpOnly + Secure +
+SameSite=Strict cookie (reuse revokes every session), account lockout, per-IP rate limits, strict CORS allow-list,
+server-side validation (FluentValidation), and tenant isolation: organization roles are read from the database on
+every call, and non-members get 404.
+
+## Frontend stack
 Vite + React 19 + strict TypeScript, Tailwind CSS v4 (design tokens in `src/index.css`), Zustand (persisted state),
 Zod (backup validation), React Router (hash routing, so any static host works), Vitest.
 
@@ -33,8 +55,9 @@ src/utils      formatting, labels, image resize, sound, hashing
 tests/         Vitest
 ```
 
-## Develop
+## Develop (frontend)
 ```
+cd frontend
 npm install
 npm run dev        # http://localhost:5173
 npm test

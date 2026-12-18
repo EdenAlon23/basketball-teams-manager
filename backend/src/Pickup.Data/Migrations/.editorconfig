@@ -1,0 +1,5 @@
+# EF Core migrations are generated code: skip analyzer rules there.
+# Lives next to the migrations (not in the repo root) so it is inside the Docker build context.
+[*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none
