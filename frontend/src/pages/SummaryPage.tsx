@@ -30,6 +30,7 @@ export function SummaryPage() {
   const map = usePlayerMap()
   const toast = useToast((s) => s.show)
   const [busy, setBusy] = useState(false)
+  const [celebrate] = useState(() => firstVisit(id))
 
   const games = useMemo(() => allGames.filter((g) => g.nightId === id && g.status === 'final').sort((a, b) => a.createdAt - b.createdAt), [allGames, id])
   const table = useMemo(() => standings(games), [games])
@@ -59,7 +60,12 @@ export function SummaryPage() {
     format: FORMAT_LABEL[night.format],
     winner: winTeam && top ? { name: winTeam.name, record: `${top.wins}-${top.losses}` } : null,
     mvp: best ? { name: name(best.playerId), line: mvpLine } : null,
-    standings: table.map((r) => ({ name: teams.find((t) => t.id === r.teamId)?.name ?? r.name, wins: r.wins, losses: r.losses, diff: r.pointsFor - r.pointsAgainst })),
+    standings: table.map((r) => ({
+      name: teams.find((t) => t.id === r.teamId)?.name ?? r.name,
+      wins: r.wins,
+      losses: r.losses,
+      diff: r.pointsFor - r.pointsAgainst,
+    })),
     leaders: LEADERS.map(({ key, label }) => {
       const l = leader(key)
       return { label, name: l ? name(l.playerId) : '—', value: l ? String(l.line[key]) : '0' }
@@ -89,7 +95,7 @@ export function SummaryPage() {
 
   return (
     <>
-      <Confetti pieces={40} />
+      {celebrate && <Confetti pieces={40} />}
       <section className="relative mb-6 overflow-hidden rounded-brand border border-line">
         <div className="hardwood absolute inset-0 opacity-30" />
         <div className="relative p-6 text-center">
@@ -238,4 +244,16 @@ export function SummaryPage() {
       </div>
     </>
   )
+}
+
+/** The confetti plays the first time a session's summary is opened in this tab, not on every return to it. */
+function firstVisit(nightId: string): boolean {
+  const key = `pickup:summary-celebrated:${nightId}`
+  try {
+    if (sessionStorage.getItem(key)) return false
+    sessionStorage.setItem(key, '1')
+  } catch {
+    // Storage blocked (private mode): just celebrate.
+  }
+  return true
 }
