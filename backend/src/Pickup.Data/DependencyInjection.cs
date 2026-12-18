@@ -16,6 +16,8 @@ public static class DependencyInjection
             throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
         }
 
+        connectionString = ConnectionStrings.Normalize(connectionString);
+
         // Retry on transient failures: Neon suspends idle databases and the first connection can time out.
         services.AddDbContext<PickupDbContext>(o => o.UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure(3)));
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<PickupDbContext>());
