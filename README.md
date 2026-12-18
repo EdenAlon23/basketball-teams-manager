@@ -41,3 +41,9 @@ npm test
 npm run check      # typecheck + tests + production build
 ```
 Deploys as static files (`dist/`) to any host (Vercel, Netlify, GitHub Pages).
+
+## Security
+Static site: no server, no accounts, no data leaves the device. `vercel.json` sets a strict CSP (scripts only from
+the site itself), `nosniff`, `X-Frame-Options: DENY`, and a Permissions-Policy. Backup files are schema-validated
+(Zod) before import; all text renders through React (escaped). The admin PIN is stored as a SHA-256 hash and only
+guards the admin screen on that device.
