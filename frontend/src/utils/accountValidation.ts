@@ -1,0 +1,43 @@
+// Client-side checks mirror the server's validators, so mistakes show at once; the server still checks everything.
+
+export const MIN_PASSWORD = 10
+const TEAM_NAME = /^[\p{L}\p{N}]+([ ._-][\p{L}\p{N}]+)*$/u
+
+export function teamNameError(name: string): string | null {
+  const n = name.trim()
+  if (n.length < 3 || n.length > 32) return 'שם הקבוצה צריך להיות בין 3 ל-32 תווים'
+  if (!TEAM_NAME.test(n)) return 'רק אותיות ומספרים (אפשר רווח, נקודה או מקף ביניהם)'
+  return null
+}
+
+export function passwordError(password: string): string | null {
+  if (password.length < MIN_PASSWORD) return `סיסמה של ${MIN_PASSWORD} תווים לפחות`
+  if (password.length > 128) return 'הסיסמה ארוכה מדי'
+  return null
+}
+
+export function emailError(email: string): string | null {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? null : 'כתובת מייל לא תקינה'
+}
+
+/** Turns a server error into words a player understands. */
+export function friendlyError(status: number, fallback: string): string {
+  switch (status) {
+    case 0:
+      return 'אין חיבור לשרת. נסו שוב בעוד רגע.'
+    case 401:
+      return 'שם משתמש או סיסמה שגויים'
+    case 403:
+      return 'אין לך הרשאה לפעולה הזאת'
+    case 409:
+      return fallback.includes('team name') ? 'השם הזה כבר תפוס' : 'כבר קיים חשבון כזה'
+    case 422:
+      return 'הקישור לא תקף או שפג תוקפו'
+    case 423:
+      return 'יותר מדי ניסיונות. נסו שוב בעוד 15 דקות.'
+    case 429:
+      return 'יותר מדי ניסיונות. חכו דקה ונסו שוב.'
+    default:
+      return fallback || 'משהו השתבש. נסו שוב.'
+  }
+}

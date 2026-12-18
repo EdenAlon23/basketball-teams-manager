@@ -1,0 +1,163 @@
+// Thin client for the Pickup API. The site calls it on its own origin (/api/v1, rewritten by Vercel to the
+// API host), so the refresh cookie is first-party with SameSite=Strict and the CSP can stay connect-src 'self'.
+// The access token lives only in memory: script injected into the page could read localStorage, not this.
+
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export interface AccountUser {
+  id: string
+  fullName: string
+  email: string | null
+  username: string | null
+}
+
+interface AuthResponse {
+  accessToken: string
+  accessTokenExpiresAt: string
+  user: AccountUser
+}
+
+let accessToken: string | null = null
+
+async function send(path: string, init: RequestInit = {}, auth = true): Promise<Response> {
+  const headers = new Headers(init.headers)
+  if (init.body !== undefined) headers.set('Content-Type', 'application/json')
+  if (auth && accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+  try {
+    return await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'same-origin' })
+  } catch {
+    throw new ApiError(0, 'אין חיבור לשרת')
+  }
+}
+
+async function readError(res: Response): Promise<ApiError> {
+  let title = ''
+  try {
+    const body = (await res.json()) as { title?: string; errors?: Record<string, string[]> }
+    title = Object.values(body.errors ?? {})[0]?.[0] ?? body.title ?? ''
+  } catch {
+    /* not JSON (for example a proxy error page) */
+  }
+  return new ApiError(res.status, title)
+}
+
+/** Calls an authorized endpoint; on 401 it refreshes the session once through the cookie and retries. */
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let res = await send(path, init)
+  if (res.status === 401 && (await refreshSession())) res = await send(path, init)
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as T
+}
+
+async function authenticate(path: string, body: unknown): Promise<AccountUser> {
+  const res = await send(path, { method: 'POST', body: JSON.stringify(body) }, false)
+  if (!res.ok) throw await readError(res)
+  const data = (await res.json()) as AuthResponse
+  accessToken = data.accessToken
+  return data.user
+}
+
+export const signInTeam = (username: string, password: string) => authenticate('/auth/team/login', { username, password })
+
+/** Creates a shared team login; the server creates its team too, owned by that login. */
+export const registerTeam = (username: string, password: string) => authenticate('/auth/team/register', { username, password })
+
+export const signInPersonal = (email: string, password: string) => authenticate('/auth/login', { email, password })
+
+export const registerPersonal = (fullName: string, email: string, password: string) => authenticate('/auth/register', { fullName, email, password })
+
+/** Restores a session from the HttpOnly refresh cookie. Returns the user, or null when there is no session. */
+export async function restoreSession(): Promise<AccountUser | null> {
+  const res = await send('/auth/refresh', { method: 'POST' }, false)
+  if (res.status === 401) {
+    accessToken = null
+    return null
+  }
+  // Anything else that is not OK (404 from a host with no API behind it, 5xx) means the server is not reachable.
+  if (!res.ok) throw new ApiError(0, 'השרת לא זמין')
+  const data = (await res.json()) as AuthResponse
+  accessToken = data.accessToken
+  return data.user
+}
+
+async function refreshSession(): Promise<boolean> {
+  try {
+    return (await restoreSession()) !== null
+  } catch {
+    return false
+  }
+}
+
+export async function signOut(): Promise<void> {
+  try {
+    await send('/auth/logout', { method: 'POST' }, false)
+  } finally {
+    accessToken = null
+  }
+}
+
+// ---- teams (organizations on the server) ----
+
+export const ROLES = ['Player', 'Scorekeeper', 'TeamManager', 'Admin', 'Owner'] as const
+export type Role = (typeof ROLES)[number]
+
+/** Roles compare by rank: Owner > Admin > TeamManager > Scorekeeper > Player. */
+export const roleAtLeast = (role: Role, atLeast: Role): boolean => ROLES.indexOf(role) >= ROLES.indexOf(atLeast)
+
+export interface MyTeam {
+  id: string
+  name: string
+  slug: string
+  role: Role
+}
+
+export interface InvitationCreated {
+  id: string
+  role: Role
+  expiresAt: string
+  token: string
+}
+
+export interface InvitationPreview {
+  organizationName: string
+  role: Role
+  expiresAt: string
+}
+
+export interface Workspace {
+  version: number
+  data: unknown
+  updatedAt: string | null
+}
+
+const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) })
+
+export const listMyTeams = () => request<MyTeam[]>('/organizations/mine')
+
+export const createTeam = (name: string) =>
+  request<{ id: string; name: string; slug: string; myRole: Role }>('/organizations', { method: 'POST', ...json({ name }) })
+
+/** A shareable link token: anyone signed in who opens it joins with this role, for 7 days. */
+export const createTeamLink = (teamId: string, role: Role) =>
+  request<InvitationCreated>(`/organizations/${encodeURIComponent(teamId)}/invitations`, { method: 'POST', ...json({ email: null, role }) })
+
+export async function previewInvitation(token: string): Promise<InvitationPreview> {
+  const res = await send(`/organizations/invitations/preview?token=${encodeURIComponent(token)}`, {}, false)
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as InvitationPreview
+}
+
+export const acceptInvitation = (token: string) => request<MyTeam>('/organizations/invitations/accept', { method: 'POST', ...json({ token }) })
+
+export const getWorkspace = (teamId: string) => request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`)
+
+export const saveWorkspace = (teamId: string, baseVersion: number, data: unknown) =>
+  request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`, { method: 'PUT', ...json({ baseVersion, data }) })

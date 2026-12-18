@@ -1,0 +1,281 @@
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { isEmptyData, mergeData } from '../domain/merge'
+import type { AppData } from '../models'
+import * as api from '../services/api'
+import { parseAppData } from '../services/backup'
+import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
+
+// Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
+// active team's copy on the server follows a moment later. The server copy carries a version; a save based on
+// an old version is refused, and then the two copies are merged (nothing recorded on either phone is lost).
+
+export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly'
+
+interface AccountState {
+  user: api.AccountUser | null
+  /** 'unknown' until the first session check finishes; 'unavailable' when the server cannot be reached. */
+  status: 'unknown' | 'anonymous' | 'signedIn' | 'unavailable'
+  teams: api.MyTeam[]
+  activeTeamId: string | null
+  /** The server version this device's data is based on, for the active team. */
+  version: number
+  /** This device changed something that is not on the server yet. */
+  dirty: boolean
+  sync: SyncState
+  lastSyncedAt: number | null
+  /** Team data that is waiting for the person to choose: replace this device, or merge both. */
+  pendingChoice: { teamId: string; version: number; data: AppData } | null
+}
+
+const DEBOUNCE_MS = 1500
+const PULL_EVERY_MS = 30_000
+
+export const useAccount = create<AccountState>()(
+  persist(
+    (): AccountState => ({
+      user: null,
+      status: 'unknown',
+      teams: [],
+      activeTeamId: null,
+      version: 0,
+      dirty: false,
+      sync: 'idle',
+      lastSyncedAt: null,
+      pendingChoice: null,
+    }),
+    {
+      name: 'pickup:account',
+      storage: createJSONStorage(() => localStorage),
+      // Only sync bookkeeping is kept on the device; never a token or password.
+      partialize: (s) => ({ activeTeamId: s.activeTeamId, version: s.version, dirty: s.dirty, lastSyncedAt: s.lastSyncedAt }),
+    },
+  ),
+)
+
+const set = useAccount.setState
+const get = useAccount.getState
+
+export const activeTeam = (s: AccountState): api.MyTeam | null => s.teams.find((t) => t.id === s.activeTeamId) ?? null
+
+const canWrite = (): boolean => {
+  const team = activeTeam(get())
+  return team !== null && api.roleAtLeast(team.role, 'Scorekeeper')
+}
+
+// ---- applying data to the device without it counting as a local change ----
+
+let applying = false
+
+function applyToDevice(data: AppData): void {
+  applying = true
+  try {
+    const { photos, ...rest } = data
+    const introSeen = useData.getState().settings.introSeen
+    useData.getState().replaceAll({ ...rest, settings: { ...DEFAULT_SETTINGS, ...rest.settings, introSeen } })
+    usePhotos.getState().replacePhotos(photos)
+  } finally {
+    applying = false
+  }
+}
+
+function clearDevice(): void {
+  applyToDevice({ version: 1, players: [], teams: [], nights: [], games: [], settings: DEFAULT_SETTINGS, photos: {} })
+}
+
+function parseRemote(ws: api.Workspace): AppData | null {
+  if (ws.data === null || ws.data === undefined) return null
+  const r = parseAppData(ws.data)
+  if (!r.ok) throw new api.ApiError(422, r.error)
+  return r.data
+}
+
+// ---- saving ----
+
+let timer: number | undefined
+let saving: Promise<void> | null = null
+
+function onNetworkError(e: unknown): void {
+  if (e instanceof api.ApiError && e.status === 401) {
+    set({ user: null, status: 'anonymous', teams: [] })
+    return
+  }
+  set({ sync: e instanceof api.ApiError && e.status === 0 ? 'offline' : 'error' })
+}
+
+export function pushNow(): Promise<void> {
+  saving ??= doPush().finally(() => {
+    saving = null
+  })
+  return saving
+}
+
+async function doPush(attempt = 0): Promise<void> {
+  const { activeTeamId, version, user } = get()
+  if (!user || !activeTeamId || !canWrite()) return
+  set({ sync: 'saving' })
+  try {
+    const saved = await api.saveWorkspace(activeTeamId, version, exportAll())
+    if (get().activeTeamId !== activeTeamId) return
+    set({ version: saved.version, dirty: false, sync: 'idle', lastSyncedAt: Date.now() })
+  } catch (e) {
+    if (e instanceof api.ApiError && e.status === 409 && attempt < 3) {
+      // Another phone saved first: take its copy, merge ours on top, and save again on its version.
+      const remote = await api.getWorkspace(activeTeamId)
+      const data = parseRemote(remote)
+      if (data) applyToDevice(mergeData(exportAll(), data))
+      set({ version: remote.version })
+      return doPush(attempt + 1)
+    }
+    onNetworkError(e)
+  }
+}
+
+function schedulePush(): void {
+  window.clearTimeout(timer)
+  timer = window.setTimeout(() => void pushNow(), DEBOUNCE_MS)
+}
+
+// ---- loading ----
+
+/** Gets newer team data from the server when this device has nothing unsaved. */
+export async function pull(): Promise<void> {
+  const { activeTeamId, user, dirty, version } = get()
+  if (!user || !activeTeamId) return
+  if (dirty && canWrite()) return pushNow()
+  try {
+    const remote = await api.getWorkspace(activeTeamId)
+    if (get().activeTeamId !== activeTeamId) return
+    if (remote.version > version) {
+      const data = parseRemote(remote)
+      if (data) applyToDevice(data)
+      set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
+    }
+    set({ sync: canWrite() ? 'idle' : 'readonly' })
+  } catch (e) {
+    onNetworkError(e)
+  }
+}
+
+/**
+ * Opens a team on this device. `carryLocal` is true right after signing in on a device that may hold data
+ * from before the account (Eden's players): an empty team takes it as is, a team with data asks first.
+ */
+async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
+  set({ activeTeamId: teamId, pendingChoice: null, sync: 'saving' })
+  const remote = await api.getWorkspace(teamId)
+  const data = parseRemote(remote)
+  const local = exportAll()
+  const write = canWrite()
+  if (!data) {
+    if (!carryLocal) clearDevice()
+    set({ version: remote.version, dirty: write && !isEmptyData(local) && carryLocal })
+    if (get().dirty) await pushNow()
+  } else if (carryLocal && !isEmptyData(local) && write) {
+    set({ pendingChoice: { teamId, version: remote.version, data } })
+  } else {
+    applyToDevice(data)
+    set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
+  }
+  set({ sync: write ? 'idle' : 'readonly' })
+}
+
+/** The person's answer when the team already has data and so does this device. */
+export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> {
+  const pending = get().pendingChoice
+  if (!pending) return
+  applyToDevice(choice === 'merge' ? mergeData(exportAll(), pending.data) : pending.data)
+  set({ pendingChoice: null, version: pending.version, dirty: choice === 'merge' })
+  if (choice === 'merge') await pushNow()
+}
+
+async function loadTeams(preferred: string | null, carryLocal: boolean): Promise<void> {
+  const teams = await api.listMyTeams()
+  set({ teams })
+  const known = get().activeTeamId
+  const target = teams.find((t) => t.id === preferred) ?? teams.find((t) => t.id === known) ?? teams[0]
+  if (!target) {
+    set({ activeTeamId: null })
+    return
+  }
+  // Same team as last time on this device: just catch up. A different team: open it fresh.
+  if (target.id === known && !carryLocal) await pull()
+  else await openTeam(target.id, carryLocal)
+}
+
+// ---- public actions for the pages ----
+
+export async function signIn(user: api.AccountUser, options: { preferTeamId?: string } = {}): Promise<void> {
+  const firstOnDevice = get().activeTeamId === null
+  set({ user, status: 'signedIn' })
+  await loadTeams(options.preferTeamId ?? null, firstOnDevice)
+}
+
+export async function switchTeam(teamId: string): Promise<void> {
+  if (teamId === get().activeTeamId) return
+  if (get().dirty) await pushNow()
+  if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
+  await openTeam(teamId, false)
+}
+
+export async function createAndOpenTeam(name: string): Promise<void> {
+  if (get().dirty) await pushNow()
+  const team = await api.createTeam(name)
+  set({ teams: [...get().teams, { id: team.id, name: team.name, slug: team.slug, role: team.myRole }] })
+  await openTeam(team.id, false)
+}
+
+export async function joinWithLink(token: string): Promise<api.MyTeam> {
+  if (get().dirty) await pushNow()
+  const team = await api.acceptInvitation(token)
+  set({ teams: await api.listMyTeams() })
+  await openTeam(team.id, false)
+  return team
+}
+
+/** Saves what is left, signs out, and clears the team's data from this device (it is kept on the server). */
+export async function signOutAndClear(): Promise<boolean> {
+  if (get().dirty) await pushNow()
+  if (get().dirty) return false
+  await api.signOut()
+  clearDevice()
+  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null })
+  return true
+}
+
+let started = false
+
+/** Restores the session, then keeps the active team in sync. Call once at app start. */
+export async function startSync(): Promise<void> {
+  if (started) return
+  started = true
+
+  const markDirty = () => {
+    if (applying || get().status !== 'signedIn' || !canWrite()) return
+    set({ dirty: true })
+    schedulePush()
+  }
+  useData.subscribe(markDirty)
+  usePhotos.subscribe(markDirty)
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void pull()
+    else if (get().dirty) void pushNow()
+  })
+  window.addEventListener('online', () => void pull())
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') void pull()
+  }, PULL_EVERY_MS)
+
+  try {
+    const user = await api.restoreSession()
+    if (!user) {
+      set({ status: 'anonymous' })
+      return
+    }
+    set({ user, status: 'signedIn' })
+    await loadTeams(null, false)
+  } catch (e) {
+    set({ status: e instanceof api.ApiError && e.status === 0 ? 'unavailable' : 'anonymous' })
+  }
+}

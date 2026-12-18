@@ -1,0 +1,217 @@
+import { useId, useState, type FormEvent } from 'react'
+import { AuthForms } from '../components/AuthForms'
+import { Icon } from '../components/Icon'
+import { PageHeader } from '../components/PageHeader'
+import { useToast } from '../components/Toast'
+import * as api from '../services/api'
+import { shareText } from '../services/share'
+import { activeTeam, createAndOpenTeam, pushNow, signOutAndClear, switchTeam, useAccount, type SyncState } from '../store/useAccount'
+import { friendlyError, teamNameError } from '../utils/accountValidation'
+
+const ROLE_LABEL: Record<api.Role, string> = {
+  Player: 'צופה',
+  Scorekeeper: 'רושם משחקים',
+  TeamManager: 'מנהל קבוצה',
+  Admin: 'מנהל',
+  Owner: 'בעלים',
+}
+
+const SYNC_LABEL: Record<SyncState, string> = {
+  idle: 'הכל שמור בחשבון',
+  saving: 'שומר...',
+  offline: 'אין חיבור: נשמר במכשיר ויעלה כשיחזור חיבור',
+  error: 'השמירה נכשלה, ננסה שוב',
+  readonly: 'צפייה בלבד',
+}
+
+const INVITE_ROLES: api.Role[] = ['Player', 'Scorekeeper', 'Admin']
+
+const errorText = (e: unknown) => (e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'משהו השתבש. נסו שוב.')
+
+export function AccountPage() {
+  const status = useAccount((s) => s.status)
+  const user = useAccount((s) => s.user)
+
+  if (status === 'unknown') return <p className="text-muted">בודק חיבור...</p>
+  if (!user)
+    return (
+      <>
+        <PageHeader title="חשבון" subtitle="כניסה כדי לשמור את כל הנתונים של הקבוצה ולעבוד עליהם מכמה טלפונים" />
+        {status === 'unavailable' && (
+          <p className="card mb-4 p-4 text-sm text-muted" role="status">
+            השרת עדיין לא מחובר לאתר, אז אי אפשר להתחבר כרגע. כל מה שאתם עושים נשמר בינתיים במכשיר.
+          </p>
+        )}
+        <div className="max-w-xl">
+          <AuthForms />
+        </div>
+      </>
+    )
+  return <SignedIn />
+}
+
+function SignedIn() {
+  const user = useAccount((s) => s.user)
+  const teams = useAccount((s) => s.teams)
+  const team = useAccount(activeTeam)
+  const sync = useAccount((s) => s.sync)
+  const dirty = useAccount((s) => s.dirty)
+  const lastSyncedAt = useAccount((s) => s.lastSyncedAt)
+  const toast = useToast((s) => s.show)
+  const [busy, setBusy] = useState(false)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    try {
+      await fn()
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onSignOut = () =>
+    run(async () => {
+      if (!(await signOutAndClear())) toast('יש שינויים שעוד לא נשמרו בשרת. התחברו לאינטרנט ונסו שוב.')
+    })
+
+  return (
+    <>
+      <PageHeader
+        title={team?.name ?? user?.fullName ?? 'חשבון'}
+        subtitle={user?.username ? `משתמש הקבוצה: ${user.fullName}` : `מחובר/ת בתור ${user?.fullName ?? ''}`}
+        actions={
+          <button type="button" className="btn btn-ghost" onClick={onSignOut} disabled={busy}>
+            יציאה
+          </button>
+        }
+      />
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className="card p-5" aria-labelledby="sync-title">
+          <h2 id="sync-title" className="mb-2 text-lg font-bold">
+            שמירה
+          </h2>
+          <p className="font-semibold" role="status">
+            {dirty && sync === 'idle' ? 'יש שינויים שממתינים לשמירה' : SYNC_LABEL[sync]}
+          </p>
+          {lastSyncedAt && <p className="mt-1 text-sm text-muted">נשמר לאחרונה: {new Date(lastSyncedAt).toLocaleString('he-IL')}</p>}
+          {team && api.roleAtLeast(team.role, 'Scorekeeper') && (
+            <button type="button" className="btn mt-3" onClick={() => run(pushNow)} disabled={busy}>
+              שמירה עכשיו
+            </button>
+          )}
+        </section>
+
+        <section className="card p-5" aria-labelledby="teams-title">
+          <h2 id="teams-title" className="mb-3 text-lg font-bold">
+            הקבוצות שלי
+          </h2>
+          {teams.length === 0 ? (
+            <p className="text-muted">עוד אין קבוצות בחשבון הזה. צרו אחת למטה או הצטרפו דרך קישור.</p>
+          ) : (
+            <ul className="grid gap-2">
+              {teams.map((t) => (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    className={`btn w-full justify-between ${t.id === team?.id ? 'btn-primary' : ''}`}
+                    aria-current={t.id === team?.id}
+                    disabled={busy}
+                    onClick={() => run(() => switchTeam(t.id))}
+                  >
+                    <span className="font-bold">{t.name}</span>
+                    <span className="text-sm opacity-80">{t.id === team?.id ? 'פעילה' : ROLE_LABEL[t.role]}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <NewTeamForm disabled={busy} onCreate={(name) => run(() => createAndOpenTeam(name))} />
+        </section>
+
+        {team && api.roleAtLeast(team.role, 'Admin') && <InviteCard team={team} />}
+      </div>
+    </>
+  )
+}
+
+function NewTeamForm({ disabled, onCreate }: { disabled: boolean; onCreate: (name: string) => Promise<void> }) {
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const id = useId()
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const invalid = teamNameError(name)
+    setError(invalid)
+    if (invalid) return
+    await onCreate(name.trim())
+    setName('')
+  }
+  return (
+    <form onSubmit={submit} className="mt-4 grid gap-2 border-t border-line pt-4" noValidate>
+      <label htmlFor={id} className="label">
+        קבוצה חדשה
+      </label>
+      <div className="flex gap-2">
+        <input id={id} className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder="למשל: ליגת שישי" />
+        <button type="submit" className="btn btn-primary shrink-0" disabled={disabled}>
+          <Icon name="plus" size={18} /> יצירה
+        </button>
+      </div>
+      {error && (
+        <p className="text-sm text-bad" role="alert">
+          {error}
+        </p>
+      )}
+      <p className="text-xs text-muted">הקבוצה החדשה מתחילה ריקה. הנתונים של הקבוצה הנוכחית נשארים שמורים בה.</p>
+    </form>
+  )
+}
+
+function InviteCard({ team }: { team: api.MyTeam }) {
+  const [role, setRole] = useState<api.Role>('Scorekeeper')
+  const [link, setLink] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast((s) => s.show)
+  const allowed = INVITE_ROLES.filter((r) => api.roleAtLeast(team.role, r))
+
+  const create = async () => {
+    setBusy(true)
+    try {
+      const invite = await api.createTeamLink(team.id, role)
+      // The token travels in the hash, so it never reaches a server log or a Referer header.
+      const url = `${window.location.origin}${window.location.pathname}#/join/${invite.token}`
+      setLink(url)
+      const r = await shareText(`הוזמנת להצטרף לקבוצה "${team.name}" בפיקאפ כדורסל:\n${url}`)
+      toast(r === 'copied' ? 'הקישור הועתק, אפשר להדביק בוואטסאפ' : r === 'shared' ? 'שותף' : 'העתיקו את הקישור מהתיבה')
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="invite-title">
+      <h2 id="invite-title" className="mb-1 text-lg font-bold">
+        הזמנת אנשים לקבוצה
+      </h2>
+      <p className="mb-3 text-sm text-muted">יוצרים קישור ושולחים בוואטסאפ. כל מי שפותח אותו ונכנס עם משתמש מצטרף לקבוצה. הקישור תקף לשבוע.</p>
+      <fieldset className="mb-3 flex flex-wrap gap-2">
+        <legend className="label">מה מי שמצטרף יכול לעשות</legend>
+        {allowed.map((r) => (
+          <button key={r} type="button" className="chip" aria-pressed={role === r} onClick={() => setRole(r)}>
+            {ROLE_LABEL[r]}
+          </button>
+        ))}
+      </fieldset>
+      <p className="mb-3 text-xs text-muted">צופה רואה הכל. רושם משחקים יכול גם להוסיף שחקנים, מפגשים ותוצאות. מנהל יכול גם להזמין אחרים.</p>
+      <button type="button" className="btn btn-primary" onClick={create} disabled={busy}>
+        <Icon name="link" size={18} /> יצירת קישור הזמנה
+      </button>
+      {link && <input className="input mt-3 text-sm" dir="ltr" readOnly value={link} aria-label="קישור ההזמנה" onFocus={(e) => e.currentTarget.select()} />}
+    </section>
+  )
+}

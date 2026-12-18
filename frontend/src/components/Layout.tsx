@@ -1,6 +1,8 @@
 import { NavLink, Outlet, useLocation } from 'react-router'
+import { activeTeam, useAccount } from '../store/useAccount'
 import { Ball } from './Ball'
 import { Icon, type IconName } from './Icon'
+import { TeamDataChoice } from './TeamDataChoice'
 import { Toaster } from './Toast'
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
@@ -15,6 +17,9 @@ export function Layout() {
   const location = useLocation()
   // The live game screen is a full-bleed scoreboard: no chrome to mis-tap during play.
   const immersive = location.pathname.startsWith('/game/')
+  const team = useAccount(activeTeam)
+  const signedIn = useAccount((s) => s.status === 'signedIn')
+  const syncing = useAccount((s) => s.sync === 'saving' || s.dirty)
 
   return (
     <div className="min-h-dvh">
@@ -39,9 +44,20 @@ export function Layout() {
                 </NavLink>
               ))}
             </nav>
-            <NavLink to="/timer" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="שעון ושעון עצר">
-              <Icon name="timer" />
-            </NavLink>
+            <div className="flex items-center gap-2">
+              <NavLink
+                to="/account"
+                className="chip min-h-11 max-w-[11rem]"
+                aria-label={signedIn ? `קבוצה פעילה: ${team?.name ?? ''}. החלפת קבוצה וחשבון` : 'כניסה לחשבון'}
+              >
+                <Icon name="user" size={18} />
+                <span className="truncate">{signedIn ? (team?.name ?? 'חשבון') : 'כניסה'}</span>
+                {signedIn && <span className={`size-2 shrink-0 rounded-full ${syncing ? 'bg-led' : 'bg-good'}`} aria-hidden="true" />}
+              </NavLink>
+              <NavLink to="/timer" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="שעון ושעון עצר">
+                <Icon name="timer" />
+              </NavLink>
+            </div>
           </div>
         </header>
       )}
@@ -73,6 +89,7 @@ export function Layout() {
           </ul>
         </nav>
       )}
+      <TeamDataChoice />
       <Toaster />
     </div>
   )

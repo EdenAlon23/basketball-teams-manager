@@ -146,6 +146,12 @@ export function parseBackup(text: string): ParseResult {
   return { ok: true, data: r.data }
 }
 
+/** Validates data that came from the server: it is shared by the whole team, so it gets the same checks as a file. */
+export function parseAppData(raw: unknown): ParseResult {
+  const r = schema.safeParse(raw)
+  return r.success ? { ok: true, data: r.data } : { ok: false, error: `נתוני הקבוצה לא במבנה הנכון (${r.error.issues[0]?.path.join('.') ?? ''})` }
+}
+
 export function serializeBackup(data: AppData): string {
   return JSON.stringify(data)
 }

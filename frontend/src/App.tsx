@@ -3,9 +3,11 @@ import { HashRouter, Route, Routes } from 'react-router'
 import { Intro } from './components/Intro'
 import { Layout } from './components/Layout'
 import { useToast } from './components/Toast'
+import { AccountPage } from './pages/AccountPage'
 import { AdminPage } from './pages/AdminPage'
 import { GamePage } from './pages/GamePage'
 import { HomePage } from './pages/HomePage'
+import { JoinPage } from './pages/JoinPage'
 import { NewNightPage } from './pages/NewNightPage'
 import { NightPage } from './pages/NightPage'
 import { NightsPage } from './pages/NightsPage'
@@ -15,6 +17,7 @@ import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { TimerPage } from './pages/TimerPage'
+import { startSync } from './store/useAccount'
 import { STORAGE_ERROR_EVENT } from './store/useData'
 
 const INTRO_KEY = 'hoops-night:intro-played'
@@ -41,6 +44,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    void startSync()
+  }, [])
+
+  useEffect(() => {
     const onErr = () => toast('אין מקום לשמור במכשיר. מחקו תמונות או הורידו גיבוי.')
     window.addEventListener(STORAGE_ERROR_EVENT, onErr)
     return () => window.removeEventListener(STORAGE_ERROR_EVENT, onErr)
@@ -54,6 +61,8 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="players" element={<PlayersPage />} />
+          <Route path="account" element={<AccountPage />} />
+          <Route path="join/:token" element={<JoinPage />} />
           <Route path="players/:id" element={<PlayerPage />} />
           <Route path="teams" element={<TeamsPage />} />
           <Route path="nights" element={<NightsPage />} />
