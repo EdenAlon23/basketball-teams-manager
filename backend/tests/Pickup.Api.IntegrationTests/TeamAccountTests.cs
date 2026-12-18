@@ -107,11 +107,11 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
             joined.EnsureSuccessStatusCode();
             Assert.Equal(OrgRole.Player, (await joined.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.Role);
 
-            // A player sees the team's data but cannot change it.
+            // A player sees the team's data and can record games in it.
             var url = $"/api/v1/organizations/{team.Id}/workspace";
-            Assert.Equal(HttpStatusCode.OK, (await member.GetAsync(url)).StatusCode);
+            var current = (await member.GetFromJsonAsync<WorkspaceDto>(url, Json))!;
             var data = JsonDocument.Parse("""{"x":1}""").RootElement;
-            Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await member.PutAsJsonAsync(url, new SaveWorkspaceRequest(current.Version, data), Json)).StatusCode);
         }
 
         var ownerLink = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Owner), Json);
@@ -175,6 +175,55 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.Conflict, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "אחר", username, Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest("not-a-real-code", "דני", "danny123", Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, " ", "danny124", Password), Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AManagerProfileOpensANamedTeam()
+    {
+        var client = NewClient();
+        var username = $"eden{Guid.NewGuid():N}"[..14];
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(username, Password, "שלישיסל בדיקה", "עדן"), Json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        Assert.Equal("עדן", auth.User.FullName);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        var team = Assert.Single((await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!);
+        Assert.Equal("שלישיסל בדיקה", team.Name);
+        Assert.Equal(OrgRole.Owner, team.Role);
+        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest("other" + username, Password, "x", "עדן"), Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task OnlyOnePersonRecordsAGameAtATime()
+    {
+        var (owner, team) = await SignUpTeamAsync();
+        var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+        var player = NewClient();
+        var reg = await player.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password), Json);
+        player.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!.AccessToken);
+        var url = $"/api/v1/organizations/{team.Id}/recorders";
+
+        // The player takes the game; a heartbeat keeps it.
+        var mine = await player.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(), Json);
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        Assert.Equal("דני", (await mine.Content.ReadFromJsonAsync<GameRecorderDto>(Json))!.DisplayName);
+        Assert.Equal(HttpStatusCode.OK, (await player.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(), Json)).StatusCode);
+
+        // Someone else is told who records it, and sees it in the list.
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(), Json)).StatusCode);
+        var list = (await owner.GetFromJsonAsync<List<GameRecorderDto>>(url, Json))!;
+        Assert.True(Assert.Single(list).Active);
+
+        // The manager can take over; then the player cannot take it back without force (and has no right to force).
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(Force: true), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await player.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await player.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(Force: true), Json)).StatusCode);
+
+        // Releasing frees it for anyone; a strange game id is refused.
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"{url}/game-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await player.PostAsJsonAsync($"{url}/game-1", new ClaimRecorderRequest(), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await player.PostAsJsonAsync($"{url}/bad%20id", new ClaimRecorderRequest(), Json)).StatusCode);
     }
 
     [Fact]

@@ -153,7 +153,7 @@ internal sealed class CompetitionService(
     public async Task<FixtureDto> RecordResultAsync(Guid userId, Guid organizationId, Guid fixtureId, RecordResultRequest request, CancellationToken ct)
     {
         await resultValidator.EnsureValidAsync(request, ct);
-        var me = await access.RequireAsync(organizationId, userId, OrgRole.Scorekeeper, ct);
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.Coach, ct);
         var fixture = await RequireFixtureAsync(organizationId, fixtureId, ct);
         EnsurePlayable(fixture);
 

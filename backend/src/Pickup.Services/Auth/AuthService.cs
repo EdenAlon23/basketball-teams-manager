@@ -85,11 +85,12 @@ internal sealed class AuthService(
     public async Task<AuthResult> RegisterTeamAsync(TeamRegisterRequest request, string? ipAddress, CancellationToken ct)
     {
         await teamRegisterValidator.EnsureValidAsync(request, ct);
-        var displayName = request.Username.Trim();
-        var username = NormalizeUsername(displayName);
+        var displayName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.Username.Trim() : request.DisplayName.Trim();
+        var teamName = string.IsNullOrWhiteSpace(request.TeamName) ? request.Username.Trim() : request.TeamName.Trim();
+        var username = NormalizeUsername(request.Username.Trim());
         if (await users.UsernameExistsAsync(username, ct))
         {
-            throw new ConflictException("This team name is already taken.");
+            throw new ConflictException(request.TeamName is null ? "This team name is already taken." : "This username is already taken.");
         }
 
         var now = clock.UtcNow;
@@ -103,8 +104,8 @@ internal sealed class AuthService(
             LastLoginAt = now,
         };
         users.Add(user);
-        // A team account comes with its team, owned by the shared login, so it can invite people right away.
-        Organizations.OrganizationService.AddWithOwner(organizations, user.Id, displayName, tokenFactory.CreateSlug(), now);
+        // The new team is owned by this login (the manager), so it can invite the players right away.
+        Organizations.OrganizationService.AddWithOwner(organizations, user.Id, teamName, tokenFactory.CreateSlug(), now);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;

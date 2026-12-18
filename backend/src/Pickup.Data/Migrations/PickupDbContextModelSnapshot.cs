@@ -234,6 +234,36 @@ namespace Pickup.Data.Migrations
                     b.ToTable("game_events", (string)null);
                 });
 
+            modelBuilder.Entity("Pickup.Core.Entities.GameRecorder", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GameId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("AcquiredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("HeartbeatAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OrganizationId", "GameId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("game_recorders", (string)null);
+                });
+
             modelBuilder.Entity("Pickup.Core.Entities.Invitation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -799,6 +829,21 @@ namespace Pickup.Data.Migrations
                         .WithMany()
                         .HasForeignKey("PlayerId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.GameRecorder", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Pickup.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Invitation", b =>

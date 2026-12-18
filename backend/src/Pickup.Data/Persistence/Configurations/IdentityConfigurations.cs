@@ -72,6 +72,19 @@ internal sealed class InvitationConfiguration : IEntityTypeConfiguration<Invitat
     }
 }
 
+internal sealed class GameRecorderConfiguration : IEntityTypeConfiguration<GameRecorder>
+{
+    public void Configure(EntityTypeBuilder<GameRecorder> b)
+    {
+        b.ToTable("game_recorders");
+        b.HasKey(r => new { r.OrganizationId, r.GameId });
+        b.Property(r => r.GameId).HasMaxLength(GameRecorder.MaxGameIdLength);
+        b.Property(r => r.DisplayName).HasMaxLength(200).IsRequired();
+        b.HasOne<Organization>().WithMany().HasForeignKey(r => r.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class TeamWorkspaceConfiguration : IEntityTypeConfiguration<TeamWorkspace>
 {
     public void Configure(EntityTypeBuilder<TeamWorkspace> b)

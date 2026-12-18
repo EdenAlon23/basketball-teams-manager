@@ -62,7 +62,7 @@ public sealed class OrganizationEndpointsTests(PickupApiFactory factory) : IClas
         var org = await CreateOrgAsync(owner);
         var email = $"scorer-{Guid.NewGuid():N}@example.com";
 
-        var created = await owner.PostAsJsonAsync($"/api/v1/organizations/{org.Id}/invitations", new CreateInvitationRequest(email, OrgRole.Scorekeeper), Json);
+        var created = await owner.PostAsJsonAsync($"/api/v1/organizations/{org.Id}/invitations", new CreateInvitationRequest(email, OrgRole.Coach), Json);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var invite = (await created.Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
 
@@ -74,7 +74,7 @@ public sealed class OrganizationEndpointsTests(PickupApiFactory factory) : IClas
         var (invited, _) = await factory.SignUpAsync(email);
         var joined = await invited.PostAsJsonAsync("/api/v1/organizations/invitations/accept", new AcceptInvitationRequest(invite.Token), Json);
         joined.EnsureSuccessStatusCode();
-        Assert.Equal(OrgRole.Scorekeeper, (await joined.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.Role);
+        Assert.Equal(OrgRole.Coach, (await joined.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.Role);
 
         // Single use.
         var reuse = await invited.PostAsJsonAsync("/api/v1/organizations/invitations/accept", new AcceptInvitationRequest(invite.Token), Json);

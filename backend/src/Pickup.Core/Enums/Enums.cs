@@ -3,11 +3,13 @@ namespace Pickup.Core.Enums;
 /// <summary>Role inside one organization. Ordered by privilege so "at least X" checks are a comparison.</summary>
 public enum OrgRole
 {
+    // Stored by name, so the numbers only set the order. Every member can record games in the team's data.
     Player = 0,
-    Scorekeeper = 1,
+    Coach = 1,
     TeamManager = 2,
-    Admin = 3,
-    Owner = 4,
+    LeagueManager = 3,
+    Admin = 4,
+    Owner = 5,
 }
 
 public enum Position

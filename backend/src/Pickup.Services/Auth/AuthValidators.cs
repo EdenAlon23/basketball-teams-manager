@@ -60,6 +60,14 @@ internal sealed class TeamRegisterRequestValidator : AbstractValidator<TeamRegis
             .MinimumLength(RegisterRequestValidator.MinPasswordLength)
             .MaximumLength(128)
             .Must(p => !RegisterRequestValidator.IsCommon(p)).WithMessage("Password is too common.");
+        RuleFor(r => r.TeamName!)
+            .Must(n => n.Trim().Length is >= MinUsernameLength and <= MaxUsernameLength && UsernamePattern.IsMatch(n.Trim()))
+            .When(r => r.TeamName is not null)
+            .WithMessage($"Team name must be {MinUsernameLength}-{MaxUsernameLength} letters and digits.");
+        RuleFor(r => r.DisplayName!)
+            .Must(n => n.Trim().Length is >= 2 and <= 40)
+            .When(r => r.DisplayName is not null)
+            .WithMessage("Name must be 2-40 characters.");
     }
 }
 

@@ -34,6 +34,19 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 }
 
+internal sealed class GameRecorderRepository(PickupDbContext db) : IGameRecorderRepository
+{
+    public Task<GameRecorder?> GetAsync(Guid organizationId, string gameId, CancellationToken ct) =>
+        db.GameRecorders.FirstOrDefaultAsync(r => r.OrganizationId == organizationId && r.GameId == gameId, ct);
+
+    public async Task<IReadOnlyList<GameRecorder>> ListAsync(Guid organizationId, CancellationToken ct) =>
+        await db.GameRecorders.AsNoTracking().Where(r => r.OrganizationId == organizationId).ToListAsync(ct);
+
+    public void Add(GameRecorder recorder) => db.GameRecorders.Add(recorder);
+
+    public void Remove(GameRecorder recorder) => db.GameRecorders.Remove(recorder);
+}
+
 internal sealed class RefreshTokenRepository(PickupDbContext db) : IRefreshTokenRepository
 {
     public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct) =>

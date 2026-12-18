@@ -30,6 +30,17 @@ public sealed record MembershipView(Guid OrganizationId, string OrganizationName
 
 public sealed record MemberView(Guid UserId, string FullName, string? Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
 
+public interface IGameRecorderRepository
+{
+    Task<GameRecorder?> GetAsync(Guid organizationId, string gameId, CancellationToken ct);
+
+    Task<IReadOnlyList<GameRecorder>> ListAsync(Guid organizationId, CancellationToken ct);
+
+    void Add(GameRecorder recorder);
+
+    void Remove(GameRecorder recorder);
+}
+
 public interface IOrganizationRepository
 {
     Task<Organization?> GetByIdAsync(Guid id, CancellationToken ct);

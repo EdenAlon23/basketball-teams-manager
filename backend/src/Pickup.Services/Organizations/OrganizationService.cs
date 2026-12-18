@@ -156,7 +156,8 @@ internal sealed class OrganizationService(
     public async Task<InvitationCreatedDto> InviteAsync(Guid userId, Guid organizationId, CreateInvitationRequest request, CancellationToken ct)
     {
         await inviteValidator.EnsureValidAsync(request, ct);
-        var me = await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
+        // Team managers and above invite people; nobody can hand out a role above their own.
+        var me = await access.RequireAsync(organizationId, userId, OrgRole.TeamManager, ct);
         EnsureCanGrant(me, request.Role);
 
         var now = clock.UtcNow;

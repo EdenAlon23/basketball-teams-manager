@@ -20,9 +20,12 @@ public interface IWorkspaceService
 
 internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrgAccess access, IUnitOfWork unitOfWork, IClock clock) : IWorkspaceService
 {
-    /// <summary>Every member can see the team's data; recording games and editing needs a scorekeeper or above.</summary>
+    /// <summary>
+    /// Every member can see and save the team's data: any player may record a game. Who records which game at a
+    /// time is settled by the recorder lock (GameRecorderService); finer rules (leagues, members) live in the app.
+    /// </summary>
     public const OrgRole ReadRole = OrgRole.Player;
-    public const OrgRole WriteRole = OrgRole.Scorekeeper;
+    public const OrgRole WriteRole = OrgRole.Player;
 
     public async Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct)
     {
