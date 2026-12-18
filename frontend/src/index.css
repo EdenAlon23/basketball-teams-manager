@@ -187,23 +187,66 @@ textarea {
   }
 }
 
-/* Intro sequence */
+/* Intro sequence (front view): crouch, jump, release at ~0.9s, swish at ~1.8s */
+.intro-player {
+  transform-origin: 50% 100%;
+  animation: player-shot 1.4s cubic-bezier(0.3, 0.7, 0.4, 1) 0.15s both;
+}
+@keyframes player-shot {
+  0% {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(5px) scaleY(0.94);
+  }
+  55% {
+    transform: translateY(-30px) scaleY(1.02);
+  }
+  75% {
+    transform: translateY(-26px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+.intro-hand-ball {
+  animation: hide-now 0s linear 0.92s forwards;
+}
+@keyframes hide-now {
+  to {
+    opacity: 0;
+  }
+}
 .intro-ball {
-  offset-path: path('M -30 330 C 30 40, 170 10, 200 150');
-  animation: ball-flight 1.15s cubic-bezier(0.35, 0.05, 0.4, 1) 0.35s both;
+  opacity: 0;
+  offset-path: path('M 215 208 C 212 -40, 172 -30, 170 112');
+  offset-rotate: 0deg;
+  animation:
+    show-now 0s linear 0.92s forwards,
+    ball-flight 0.85s cubic-bezier(0.3, 0.1, 0.55, 1) 0.92s both;
+}
+@keyframes show-now {
+  to {
+    opacity: 1;
+  }
 }
 @keyframes ball-flight {
   0% {
     offset-distance: 0%;
-    transform: rotate(0deg);
+    transform: rotate(0deg) scale(1);
   }
   100% {
     offset-distance: 100%;
-    transform: rotate(540deg);
+    transform: rotate(-420deg) scale(0.92);
   }
 }
 .intro-ball-drop {
-  animation: ball-drop 0.6s cubic-bezier(0.5, 0, 1, 1) 1.5s both;
+  animation: ball-drop 0.55s cubic-bezier(0.5, 0, 1, 1) 1.77s both;
 }
 @keyframes ball-drop {
   from {
@@ -211,13 +254,13 @@ textarea {
     opacity: 1;
   }
   to {
-    transform: translateY(170px);
+    transform: translateY(70px);
     opacity: 0;
   }
 }
 .intro-net {
   transform-origin: 50% 0;
-  animation: net-swish 0.55s ease-out 1.48s both;
+  animation: net-swish 0.55s ease-out 1.8s both;
 }
 @keyframes net-swish {
   0% {
@@ -244,7 +287,7 @@ textarea {
   }
 }
 .intro-title {
-  animation: title-in 0.7s cubic-bezier(0.2, 0.9, 0.2, 1.2) 1.7s both;
+  animation: title-in 0.7s cubic-bezier(0.2, 0.9, 0.2, 1.2) 2s both;
 }
 @keyframes title-in {
   from {

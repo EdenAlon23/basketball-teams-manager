@@ -1,12 +1,15 @@
 interface BallProps {
   size?: number
   className?: string
+  /** Position when nested inside another SVG. */
+  x?: number
+  y?: number
 }
 
 /** A drawn basketball (seams included), so the brand works offline with zero image requests. */
-export function Ball({ size = 40, className = '' }: BallProps) {
+export function Ball({ size = 40, className = '', x, y }: BallProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" className={className} aria-hidden="true">
+    <svg x={x} y={y} width={size} height={size} viewBox="0 0 100 100" className={className} aria-hidden="true">
       <defs>
         <radialGradient id="ballShade" cx="35%" cy="30%" r="75%">
           <stop offset="0%" stopColor="var(--color-team-orange)" />
