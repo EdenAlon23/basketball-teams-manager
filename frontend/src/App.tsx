@@ -16,6 +16,7 @@ import { NightPage } from './pages/NightPage'
 import { NightsPage } from './pages/NightsPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { PlayersPage } from './pages/PlayersPage'
+import { ProfilePage } from './pages/ProfilePage'
 import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
 import { TeamsPage } from './pages/TeamsPage'
@@ -76,7 +77,8 @@ function Gate({ children }: { children: React.ReactNode }) {
   const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
   const [skipped, setSkipped] = useState(false)
   const { pathname } = useLocation()
-  if (pathname.startsWith('/join/')) return children
+  // Invite links and public player profiles open for anyone; the join page signs people in itself.
+  if (pathname.startsWith('/join/') || pathname.startsWith('/p/')) return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.
   if (status === 'unknown')
     return knownOnDevice ? (
@@ -98,6 +100,7 @@ function AppRoutes() {
         <Route path="players" element={<PlayersPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="join/:token" element={<JoinPage />} />
+        <Route path="p/:username" element={<ProfilePage />} />
         <Route path="players/:id" element={<PlayerPage />} />
         <Route path="teams" element={<TeamsPage />} />
         <Route path="nights" element={<NightsPage />} />

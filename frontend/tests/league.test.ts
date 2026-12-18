@@ -35,8 +35,22 @@ describe('round robin', () => {
 // A finished game with the given score: one basket event per two points keeps it simple.
 function game(id: string, home: string, away: string, homePts: number, awayPts: number): Game {
   const events = [
-    ...Array.from({ length: homePts / 2 }, (_, i) => ({ id: `${id}h${i}`, side: 'home' as const, playerId: null, kind: 'made2' as const, atSec: 0, createdAt: 0 })),
-    ...Array.from({ length: awayPts / 2 }, (_, i) => ({ id: `${id}a${i}`, side: 'away' as const, playerId: null, kind: 'made2' as const, atSec: 0, createdAt: 0 })),
+    ...Array.from({ length: homePts / 2 }, (_, i) => ({
+      id: `${id}h${i}`,
+      side: 'home' as const,
+      playerId: null,
+      kind: 'made2' as const,
+      atSec: 0,
+      createdAt: 0,
+    })),
+    ...Array.from({ length: awayPts / 2 }, (_, i) => ({
+      id: `${id}a${i}`,
+      side: 'away' as const,
+      playerId: null,
+      kind: 'made2' as const,
+      atSec: 0,
+      createdAt: 0,
+    })),
   ]
   const side = (teamId: string) => ({ teamId, name: teamId, color: 'orange' as const, playerIds: [] })
   return {
@@ -66,7 +80,19 @@ function leagueWith(teamIds: string[], playoffSize: 0 | 2 | 4): { league: League
     const homeWins = f.homeTeamId < f.awayTeamId
     return game(`g${i}`, f.homeTeamId, f.awayTeamId, homeWins ? 10 : 8, homeWins ? 8 : 10)
   })
-  const league: League = { id: 'l', name: 'L', teamIds, format: '5v5', scoring: 'classic', gameMinutes: 10, targetScore: null, legs: 1, playoffSize, fixtures, createdAt: 0 }
+  const league: League = {
+    id: 'l',
+    name: 'L',
+    teamIds,
+    format: '5v5',
+    scoring: 'classic',
+    gameMinutes: 10,
+    targetScore: null,
+    legs: 1,
+    playoffSize,
+    fixtures,
+    createdAt: 0,
+  }
   return { league, games }
 }
 
@@ -88,7 +114,19 @@ describe('league table and playoff', () => {
     // x and z both have one win; z has the bigger point difference but x... did not play z, so h2h is 0-0.
     // y beat z head to head with the same one win, so y ranks above z.
     const games = [game('g1', 'x', 'y', 10, 30), game('g2', 'y', 'z', 4, 2), game('g3', 'z', 'w', 40, 2)]
-    const league: League = { id: 'l', name: 'L', teamIds: ['x', 'y', 'z', 'w'], format: '5v5', scoring: 'classic', gameMinutes: 10, targetScore: null, legs: 1, playoffSize: 0, fixtures, createdAt: 0 }
+    const league: League = {
+      id: 'l',
+      name: 'L',
+      teamIds: ['x', 'y', 'z', 'w'],
+      format: '5v5',
+      scoring: 'classic',
+      gameMinutes: 10,
+      targetScore: null,
+      legs: 1,
+      playoffSize: 0,
+      fixtures,
+      createdAt: 0,
+    }
     const order = leagueTable(league, games).map((r) => r.teamId)
     expect(order.indexOf('y')).toBeLessThan(order.indexOf('z'))
   })

@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
 import { PageHeader } from '../components/PageHeader'
+import { WhoAmI } from '../components/WhoAmI'
 import * as api from '../services/api'
 import { joinWithLink, useAccount } from '../store/useAccount'
 import { friendlyError } from '../utils/accountValidation'
 
-/** Opened from an invite link (#/join/<token>): shows the team, signs the person in if needed, then joins. */
+/**
+ * Opened from an invite link (#/join/<code>). Signed out: create a player profile and join in one step.
+ * Signed in: join with the current login. Then: "which player is you?" for the profile's stats.
+ */
 export function JoinPage() {
   const { token = '' } = useParams()
   const navigate = useNavigate()
@@ -15,6 +19,7 @@ export function JoinPage() {
   const [preview, setPreview] = useState<api.InvitationPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [joined, setJoined] = useState(false)
 
   useEffect(() => {
     api
@@ -27,7 +32,7 @@ export function JoinPage() {
     setBusy(true)
     try {
       await joinWithLink(token)
-      navigate('/account')
+      setJoined(true)
     } catch (e) {
       setError(e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'ההצטרפות נכשלה')
     } finally {
@@ -35,7 +40,19 @@ export function JoinPage() {
     }
   }
 
-  if (error) return <PageHeader title="הקישור לא עובד" subtitle={error} />
+  if (joined)
+    return (
+      <>
+        <PageHeader title="מי את/ה ברשימה?" subtitle="בוחרים את השחקן שלך, והסטטיסטיקות שלו יופיעו בפרופיל שלך." />
+        <div className="card mb-4 p-5">
+          <WhoAmI onDone={() => navigate('/account')} />
+        </div>
+        <Link to="/" className="btn btn-ghost">
+          אחר כך
+        </Link>
+      </>
+    )
+  if (error && !preview) return <PageHeader title="הקישור לא עובד" subtitle={error} />
   if (!preview || status === 'unknown') return <p className="text-muted">טוען הזמנה...</p>
 
   return (
@@ -49,11 +66,15 @@ export function JoinPage() {
           <button type="button" className="btn btn-primary" onClick={join} disabled={busy}>
             {busy ? 'מצטרף...' : 'הצטרפות לקבוצה'}
           </button>
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-bad">
+              {error}
+            </p>
+          )}
         </div>
       ) : (
         <div className="mx-auto max-w-md">
-          <p className="mb-3 text-muted">קודם נכנסים או נרשמים, ואז מצטרפים.</p>
-          <AuthForms initialMode="newPersonal" onDone={join} />
+          <AuthForms initialMode="link" inviteToken={token} onDone={(mode) => (mode === 'link' ? setJoined(true) : void join())} />
         </div>
       )}
     </>

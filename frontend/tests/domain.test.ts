@@ -24,7 +24,11 @@ function optimalTwoTeamSpread(skills: number[]): number {
   for (let mask = 0; mask < 1 << n; mask++) {
     let count = 0
     let s = 0
-    for (let i = 0; i < n; i++) if (mask & (1 << i)) { count++; s += skills[i] ?? 0 }
+    for (let i = 0; i < n; i++)
+      if (mask & (1 << i)) {
+        count++
+        s += skills[i] ?? 0
+      }
     if (count === Math.floor(n / 2)) best = Math.min(best, Math.abs(sum - 2 * s))
   }
   return best
@@ -75,9 +79,7 @@ describe('shuffleTeams', () => {
     const players = makePlayers(15, 3)
     const r = shuffleTeams(players, { mode: 'positions', teamCount: 3, teamSize: null }, createRng(3))
     for (const group of ['guard', 'forward', 'big'] as const) {
-      const counts = r.teams.map(
-        (t) => t.filter((id) => POSITION_GROUP[players.find((p) => p.id === id)?.position ?? 'PG'] === group).length,
-      )
+      const counts = r.teams.map((t) => t.filter((id) => POSITION_GROUP[players.find((p) => p.id === id)?.position ?? 'PG'] === group).length)
       expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1)
     }
   })
@@ -165,7 +167,19 @@ describe('similarity', () => {
 
   it('pairs players with the same per-minute profile even when minutes differ', () => {
     const line = (pts: number, ast: number, reb: number, seconds: number) => ({
-      pts, fgm: 0, fga: pts, tpm: 0, tpa: 0, ftm: 0, reb, ast, stl: 0, blk: 0, tov: 0, fouls: 0, seconds,
+      pts,
+      fgm: 0,
+      fga: pts,
+      tpm: 0,
+      tpa: 0,
+      ftm: 0,
+      reb,
+      ast,
+      stl: 0,
+      blk: 0,
+      tov: 0,
+      fouls: 0,
+      seconds,
     })
     const totals = [
       { playerId: 'scorer', games: 1, wins: 0, losses: 0, line: line(20, 1, 2, 1200) },

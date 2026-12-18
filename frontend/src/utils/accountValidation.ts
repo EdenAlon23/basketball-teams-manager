@@ -10,6 +10,11 @@ export function teamNameError(name: string): string | null {
   return null
 }
 
+/** Profile usernames follow the same rules as team names: they share one sign-in screen. */
+export function usernameError(name: string): string | null {
+  return teamNameError(name)?.replace('שם הקבוצה', 'שם המשתמש') ?? null
+}
+
 export function passwordError(password: string): string | null {
   if (password.length < MIN_PASSWORD) return `סיסמה של ${MIN_PASSWORD} תווים לפחות`
   if (password.length > 128) return 'הסיסמה ארוכה מדי'
@@ -30,13 +35,15 @@ export function friendlyError(status: number, fallback: string): string {
     case 403:
       return 'אין לך הרשאה לפעולה הזאת'
     case 409:
-      return fallback.includes('team name') ? 'השם הזה כבר תפוס' : 'כבר קיים חשבון כזה'
+      return /team name|username/i.test(fallback) ? 'השם הזה כבר תפוס' : 'כבר קיים חשבון כזה'
     case 404:
     case 405:
+      return 'השרת עדיין לא מחובר לאתר. נסו שוב בעוד כמה דקות.'
     case 502:
     case 503:
     case 504:
-      return 'השרת עדיין לא מחובר לאתר. נסו שוב בעוד כמה דקות.'
+      // The free API host sleeps when idle; the first request wakes it.
+      return 'השרת מתעורר (זה לוקח עד דקה). נסו שוב בעוד רגע.'
     case 422:
       return 'הקישור לא תקף או שפג תוקפו'
     case 423:
@@ -46,4 +53,17 @@ export function friendlyError(status: number, fallback: string): string {
     default:
       return fallback || 'משהו השתבש. נסו שוב.'
   }
+}
+
+export function displayNameError(name: string): string | null {
+  const n = name.trim()
+  return n.length >= 2 && n.length <= 40 ? null : 'כתבו את השם שלכם (2-40 תווים)'
+}
+
+/** The code from an invite link (".../#/join/<code>") or a bare code. Null when nothing usable was pasted. */
+export function parseInviteToken(input: string): string | null {
+  const s = input.trim()
+  const fromLink = /\/join\/([A-Za-z0-9_-]+)/.exec(s)?.[1]
+  if (fromLink) return fromLink
+  return /^[A-Za-z0-9_-]{16,200}$/.test(s) ? s : null
 }

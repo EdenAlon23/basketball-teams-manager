@@ -1,5 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
+import { WhoAmI } from '../components/WhoAmI'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
@@ -81,7 +83,7 @@ function SignedIn() {
     <>
       <PageHeader
         title={team?.name ?? user?.fullName ?? 'חשבון'}
-        subtitle={user?.username ? `משתמש הקבוצה: ${user.fullName}` : `מחובר/ת בתור ${user?.fullName ?? ''}`}
+        subtitle={`מחובר/ת בתור ${user?.fullName ?? ''}${user?.username ? ` (${user.username})` : ''}`}
         actions={
           <button type="button" className="btn btn-ghost" onClick={onSignOut} disabled={busy}>
             יציאה
@@ -132,9 +134,42 @@ function SignedIn() {
           <NewTeamForm disabled={busy} onCreate={(name) => run(() => createAndOpenTeam(name))} />
         </section>
 
+        {team && user?.username && <ProfileCard team={team} username={user.username} />}
         {team && api.roleAtLeast(team.role, 'Admin') && <InviteCard team={team} />}
       </div>
     </>
+  )
+}
+
+/** "Which player is me" in the active team, and the link to the public profile that collects it. */
+function ProfileCard({ team, username }: { team: api.MyTeam; username: string }) {
+  const toast = useToast((s) => s.show)
+  const path = `/p/${encodeURIComponent(username)}`
+  const share = async () => {
+    const url = `${window.location.origin}${window.location.pathname}#${path}`
+    const r = await shareText(`הפרופיל שלי בפיקאפ כדורסל:\n${url}`)
+    toast(r === 'copied' ? 'הקישור הועתק' : r === 'failed' ? url : 'נשלח')
+  }
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="profile-title">
+      <h2 id="profile-title" className="mb-1 text-lg font-bold">
+        הפרופיל שלי
+      </h2>
+      <p className="mb-3 text-sm text-muted">
+        {team.playerRef ? 'זה את/ה בקבוצה הזאת. אפשר להחליף או לשתף את הפרופיל.' : `מי את/ה ב${team.name}? בוחרים, והסטטיסטיקות שלך נכנסות לפרופיל.`}
+      </p>
+      <WhoAmI />
+      {team.playerRef && (
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+          <Link to={path} className="btn">
+            <Icon name="user" size={18} /> לפרופיל
+          </Link>
+          <button type="button" className="btn btn-primary" onClick={() => void share()}>
+            <Icon name="share" size={18} /> שיתוף הפרופיל
+          </button>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -199,7 +234,7 @@ function InviteCard({ team }: { team: api.MyTeam }) {
       <h2 id="invite-title" className="mb-1 text-lg font-bold">
         הזמנת אנשים לקבוצה
       </h2>
-      <p className="mb-3 text-sm text-muted">יוצרים קישור ושולחים בוואטסאפ. כל מי שפותח אותו ונכנס עם משתמש מצטרף לקבוצה. הקישור תקף לשבוע.</p>
+      <p className="mb-3 text-sm text-muted">יוצרים קישור ושולחים בוואטסאפ. מי שפותח אותו כותב את השם שלו ונכנס לקבוצה, בלי סיסמה. הקישור תקף לשבוע.</p>
       <fieldset className="mb-3 flex flex-wrap gap-2">
         <legend className="label">מה מי שמצטרף יכול לעשות</legend>
         {allowed.map((r) => (

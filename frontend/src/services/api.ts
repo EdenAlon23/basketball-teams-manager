@@ -70,6 +70,10 @@ export const signInTeam = (username: string, password: string) => authenticate('
 /** Creates a shared team login; the server creates its team too, owned by that login. */
 export const registerTeam = (username: string, password: string) => authenticate('/auth/team/register', { username, password })
 
+/** Creates a player profile from an invite link (name, username, password) and joins that team. */
+export const registerWithInvite = (token: string, displayName: string, username: string, password: string) =>
+  authenticate('/auth/invite/register', { token, displayName, username, password })
+
 export const signInPersonal = (email: string, password: string) => authenticate('/auth/login', { email, password })
 
 export const registerPersonal = (fullName: string, email: string, password: string) => authenticate('/auth/register', { fullName, email, password })
@@ -117,6 +121,8 @@ export interface MyTeam {
   name: string
   slug: string
   role: Role
+  /** The member's own player in this team's data ("this is me"), or null. */
+  playerRef?: string | null
 }
 
 export interface InvitationCreated {
@@ -141,6 +147,30 @@ export interface Workspace {
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) })
 
 export const listMyTeams = () => request<MyTeam[]>('/organizations/mine')
+
+/** Links the signed-in member to their player in this team ("this is me"); null unlinks. */
+export const setMyPlayer = (teamId: string, playerRef: string | null) =>
+  request<MyTeam>(`/organizations/${encodeURIComponent(teamId)}/me/player`, { method: 'PUT', ...json({ playerRef }) })
+
+export interface ProfileTeam {
+  teamName: string
+  playerRef: string
+  /** Redacted team data: only this player, their finished games, and their own events. */
+  data: unknown
+}
+
+export interface PublicProfile {
+  displayName: string
+  username: string
+  teams: ProfileTeam[]
+}
+
+/** A public, shareable player profile. Works signed out. */
+export async function getProfile(username: string): Promise<PublicProfile> {
+  const res = await send(`/profiles/${encodeURIComponent(username)}`, {}, false)
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as PublicProfile
+}
 
 export const createTeam = (name: string) =>
   request<{ id: string; name: string; slug: string; myRole: Role }>('/organizations', { method: 'POST', ...json({ name }) })

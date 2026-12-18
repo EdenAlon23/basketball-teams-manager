@@ -1,42 +1,48 @@
 import { useId, useState, type FormEvent, type InputHTMLAttributes } from 'react'
 import * as api from '../services/api'
 import { signIn } from '../store/useAccount'
-import { emailError, friendlyError, MIN_PASSWORD, passwordError, teamNameError } from '../utils/accountValidation'
+import { displayNameError, friendlyError, parseInviteToken, usernameError, MIN_PASSWORD, passwordError, teamNameError } from '../utils/accountValidation'
 import { Icon } from './Icon'
 
-export type AuthMode = 'team' | 'newTeam' | 'personal' | 'newPersonal'
+export type AuthMode = 'login' | 'newTeam' | 'link'
 
-const TEAM_TABS: { id: AuthMode; label: string }[] = [
-  { id: 'team', label: 'כניסה לקבוצה' },
+const TABS: { id: AuthMode; label: string }[] = [
+  { id: 'login', label: 'כניסה' },
   { id: 'newTeam', label: 'קבוצה חדשה' },
-]
-const PERSONAL_TABS: { id: AuthMode; label: string }[] = [
-  { id: 'personal', label: 'כניסה אישית' },
-  { id: 'newPersonal', label: 'הרשמה אישית' },
+  { id: 'link', label: 'קישור הזמנה' },
 ]
 
 const HINT: Record<AuthMode, string> = {
-  team: 'שם הקבוצה והסיסמה שלה. כל השחקנים, המפגשים והסטטיסטיקות שמורים עליה.',
+  login: 'שם המשתמש של הקבוצה או של פרופיל השחקן שלך, והסיסמה.',
   newTeam: 'אין לכם עדיין קבוצה? בוחרים שם וסיסמה, וכל מי שיודע אותם נכנס לאותה קבוצה מכל טלפון.',
-  personal: 'משתמש אישי שלך, למשל כדי להיות בכמה קבוצות ולעבור ביניהן.',
-  newPersonal: 'משתמש אישי: מצטרפים איתו לקבוצות שמזמינות אותך בקישור, ועוברים ביניהן.',
+  link: 'קיבלתם קישור הזמנה? יוצרים פרופיל שחקן משלכם ומצטרפים לקבוצה. עם הפרופיל נכנסים מכל טלפון, מצטרפים לעוד קבוצות ומשתפים את הסטטיסטיקות.',
 }
 
-const isNewMode = (m: AuthMode) => m === 'newTeam' || m === 'newPersonal'
-
-/** Sign-in and sign-up for team and personal accounts. Team modes come first; personal ones are one tap away. */
-export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDone?: () => void; initialMode?: AuthMode; preferTeamId?: string }) {
+/**
+ * Sign-in: a username (team or player profile) and password, a new team, or a profile created from an invite link.
+ * With inviteToken (the join page) the link tab does not ask for the link.
+ */
+export function AuthForms({
+  onDone,
+  initialMode = 'login',
+  preferTeamId,
+  inviteToken,
+}: {
+  onDone?: (mode: AuthMode) => void
+  initialMode?: AuthMode
+  preferTeamId?: string
+  inviteToken?: string
+}) {
   const [mode, setMode] = useState<AuthMode>(initialMode)
+  const [link, setLink] = useState('')
+  const [displayName, setDisplayName] = useState('')
   const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
-  const isNew = isNewMode(mode)
-  const personal = mode === 'personal' || mode === 'newPersonal'
-  const tabs = personal ? PERSONAL_TABS : TEAM_TABS
+  const isNew = mode !== 'login'
 
   const switchMode = (m: AuthMode) => {
     setMode(m)
@@ -45,10 +51,14 @@ export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDo
   }
 
   const validate = (): string | null => {
-    if (mode === 'team') return name.trim() ? null : 'כתבו את שם הקבוצה'
+    if (mode === 'login') return name.trim() ? null : 'כתבו שם משתמש'
     if (mode === 'newTeam') return teamNameError(name) ?? passwordError(password)
-    if (mode === 'personal') return emailError(email)
-    return (name.trim() ? null : 'כתבו את השם שלכם') ?? emailError(email) ?? passwordError(password)
+    return (
+      (inviteToken || parseInviteToken(link) ? null : 'הדביקו את קישור ההזמנה') ??
+      displayNameError(displayName) ??
+      usernameError(name) ??
+      passwordError(password)
+    )
   }
 
   const submit = async (e: FormEvent) => {
@@ -62,17 +72,15 @@ export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDo
     setError(null)
     try {
       const user =
-        mode === 'team'
+        mode === 'login'
           ? await api.signInTeam(name.trim(), password)
           : mode === 'newTeam'
             ? await api.registerTeam(name.trim(), password)
-            : mode === 'personal'
-              ? await api.signInPersonal(email.trim(), password)
-              : await api.registerPersonal(name.trim(), email.trim(), password)
+            : await api.registerWithInvite(inviteToken ?? parseInviteToken(link) ?? '', displayName.trim(), name.trim(), password)
       setPassword('')
       setConfirm('')
       await signIn(user, preferTeamId ? { preferTeamId } : {})
-      onDone?.()
+      onDone?.(mode)
     } catch (err) {
       setError(err instanceof api.ApiError ? friendlyError(err.status, err.message) : 'משהו השתבש. נסו שוב.')
     } finally {
@@ -82,14 +90,14 @@ export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDo
 
   return (
     <div className="card w-full p-5 sm:p-6">
-      <div className="mb-4 grid grid-cols-2 gap-2 rounded-full bg-bg p-1" role="tablist" aria-label="סוג כניסה">
-        {tabs.map((t) => (
+      <div className="mb-4 grid grid-cols-3 gap-1 rounded-full bg-bg p-1" role="tablist" aria-label="סוג כניסה">
+        {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
             role="tab"
             aria-selected={mode === t.id}
-            className={`min-h-11 rounded-full px-3 font-bold transition ${mode === t.id ? 'bg-ball text-ball-ink' : 'text-muted hover:text-ink'}`}
+            className={`min-h-11 rounded-full px-2 text-sm leading-tight font-bold transition sm:text-base ${mode === t.id ? 'bg-ball text-ball-ink' : 'text-muted hover:text-ink'}`}
             onClick={() => switchMode(t.id)}
           >
             {t.label}
@@ -99,29 +107,38 @@ export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDo
       <p className="mb-4 text-sm text-muted">{HINT[mode]}</p>
 
       <form onSubmit={submit} className="grid gap-3" noValidate>
-        {mode !== 'personal' && (
+        {mode === 'link' && !inviteToken && (
           <Field
-            label={mode === 'newPersonal' ? 'השם שלך' : mode === 'newTeam' ? 'שם הקבוצה' : 'שם הקבוצה (שם המשתמש)'}
-            id={`${id}-name`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoComplete={mode === 'newPersonal' ? 'name' : 'username'}
-            maxLength={64}
-            hint={mode === 'newTeam' ? '3-32 תווים, אותיות ומספרים. זה גם שם המשתמש לכניסה.' : undefined}
-          />
-        )}
-        {personal && (
-          <Field
-            label="מייל"
-            id={`${id}-email`}
-            type="email"
+            label="קישור או קוד הזמנה"
+            id={`${id}-link`}
             dir="ltr"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete={mode === 'personal' ? 'username' : 'email'}
-            maxLength={254}
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={300}
           />
         )}
+        {mode === 'link' && (
+          <Field label="השם שלך" id={`${id}-display`} value={displayName} onChange={(e) => setDisplayName(e.target.value)} autoComplete="name" maxLength={40} />
+        )}
+        <Field
+          label={mode === 'newTeam' ? 'שם הקבוצה' : mode === 'link' ? 'שם משתמש לפרופיל' : 'שם משתמש'}
+          id={`${id}-name`}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="username"
+          autoCapitalize="off"
+          maxLength={64}
+          hint={
+            mode === 'newTeam'
+              ? '3-32 תווים, אותיות ומספרים. זה גם שם המשתמש לכניסה.'
+              : mode === 'link'
+                ? '3-32 תווים, אותיות ומספרים. איתו נכנסים, והוא גם הכתובת של הפרופיל לשיתוף.'
+                : undefined
+          }
+        />
         <PasswordField
           id={`${id}-password`}
           label={isNew ? `סיסמה (${MIN_PASSWORD} תווים לפחות)` : 'סיסמה'}
@@ -137,17 +154,9 @@ export function AuthForms({ onDone, initialMode = 'team', preferTeamId }: { onDo
           </p>
         )}
         <button type="submit" className="btn btn-primary mt-1 min-h-12 text-lg" disabled={busy}>
-          {busy ? 'רגע...' : mode === 'newTeam' ? 'יצירת הקבוצה' : isNew ? 'הרשמה וכניסה' : 'כניסה'}
+          {busy ? 'רגע...' : mode === 'newTeam' ? 'יצירת הקבוצה' : mode === 'link' ? 'יצירת פרופיל והצטרפות' : 'כניסה'}
         </button>
       </form>
-
-      <button
-        type="button"
-        className="mt-4 w-full text-center text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
-        onClick={() => switchMode(personal ? 'team' : 'personal')}
-      >
-        {personal ? 'חזרה לכניסה עם קבוצה' : 'יש לי משתמש אישי או קישור הזמנה'}
-      </button>
     </div>
   )
 }

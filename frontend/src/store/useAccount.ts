@@ -225,6 +225,12 @@ export async function createAndOpenTeam(name: string): Promise<void> {
   await openTeam(team.id, false)
 }
 
+/** Records which player in the active team is the signed-in person. */
+export async function linkMyPlayer(teamId: string, playerRef: string | null): Promise<void> {
+  const updated = await api.setMyPlayer(teamId, playerRef)
+  set({ teams: get().teams.map((t) => (t.id === teamId ? { ...t, playerRef: updated.playerRef ?? null } : t)) })
+}
+
 export async function joinWithLink(token: string): Promise<api.MyTeam> {
   if (get().dirty) await pushNow()
   const team = await api.acceptInvitation(token)
