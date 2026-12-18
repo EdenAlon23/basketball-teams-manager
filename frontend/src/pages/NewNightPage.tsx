@@ -52,7 +52,6 @@ export function NewNightPage() {
     if (!title.trim()) return setError('צריך שם למפגש')
     if (!Number.isFinite(minutes) || minutes < 0 || minutes > 60) return setError('זמן משחק בין 0 ל-60 דקות')
     if (t !== null && (!Number.isInteger(t) || t < 1 || t > 200)) return setError('ניקוד יעד בין 1 ל-200, או ריק')
-    if (attending.size < 2) return setError('בחרו לפחות 2 שחקנים שהגיעו')
     const id = createNight({
       title: title.trim().slice(0, 80),
       date,
@@ -195,8 +194,10 @@ export function NewNightPage() {
             {error}
           </p>
         )}
+        {/* An empty session is fine: open it ahead of time, send the "are you coming" link, pick the players on the day. */}
+        {attending.size < 2 && <p className="mb-3 text-sm text-muted">אפשר לפתוח מפגש ריק, לשלוח לקבוצה קישור לאישור הגעה בווצאפ, ולצרף את המגיעים אחר כך.</p>}
         <button type="submit" className="btn btn-primary w-full text-lg sm:w-auto">
-          יצירת מפגש וחלוקת קבוצות
+          {attending.size >= 2 ? 'יצירת מפגש וחלוקת קבוצות' : 'פתיחת מפגש ואיסוף אישורי הגעה'}
         </button>
       </form>
       {/* Outside the session form: a form nested in a form is invalid HTML and swallowed the editor's submit. */}
