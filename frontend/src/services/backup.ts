@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  COMPETITION_KINDS,
   GAME_FORMATS,
   MAX_BIO_LENGTH,
   MAX_TRAIT_LENGTH,
@@ -12,6 +13,7 @@ import {
   TEAM_COLORS,
   type AppData,
 } from '../models'
+import { normalizeLeague } from '../domain/league'
 
 // A backup file comes from outside the app (another phone, an edited file), so it is untrusted input:
 // validate its full shape before it can replace local data. Strings are length-capped so a crafted file
@@ -113,30 +115,38 @@ const schema = z.object({
     .max(10000),
   leagues: z
     .array(
-      z.object({
-        id,
-        name: z.string().min(1).max(60),
-        teamIds: z.array(id).max(40),
-        format: z.enum(GAME_FORMATS),
-        scoring: z.enum(['classic', 'street']),
-        gameMinutes: z.number().min(0).max(60),
-        targetScore: z.number().int().min(1).max(200).nullable(),
-        legs: z.union([z.literal(1), z.literal(2)]),
-        playoffSize: z.union([z.literal(0), z.literal(2), z.literal(4)]),
-        fixtures: z
-          .array(
-            z.object({
-              id,
-              stage: z.enum(['regular', 'semi', 'final']),
-              round: z.number().int().min(1).max(200),
-              homeTeamId: id,
-              awayTeamId: id,
-              gameId: id.nullable(),
-            }),
-          )
-          .max(2000),
-        createdAt: z.number(),
-      }),
+      z
+        .object({
+          id,
+          name: z.string().min(1).max(60),
+          kind: z.enum(COMPETITION_KINDS).optional(),
+          teamIds: z.array(id).max(64),
+          format: z.enum(GAME_FORMATS),
+          scoring: z.enum(['classic', 'street']),
+          gameMinutes: z.number().min(0).max(60),
+          targetScore: z.number().int().min(1).max(200).nullable(),
+          legs: z.union([z.literal(1), z.literal(2)]),
+          playoffSize: z.number().int().min(0).max(64),
+          groups: z.array(z.array(id).max(64)).max(8).optional(),
+          advance: z.union([z.literal(1), z.literal(2)]).optional(),
+          fixtures: z
+            .array(
+              z.object({
+                id,
+                // semi/final: saves from before tournaments; normalizeLeague turns them into knockout rounds.
+                stage: z.enum(['regular', 'group', 'ko', 'semi', 'final']),
+                round: z.number().int().min(1).max(200),
+                homeTeamId: id,
+                awayTeamId: id,
+                gameId: id.nullable(),
+                group: z.number().int().min(0).max(7).optional(),
+                slot: z.number().int().min(0).max(63).optional(),
+              }),
+            )
+            .max(4000),
+          createdAt: z.number(),
+        })
+        .transform(normalizeLeague),
     )
     .max(200)
     .optional(),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { champion, leagueTable, nextPlayoffFixtures, regularDone, roundRobin } from '../src/domain/league'
+import { champion, leagueTable, nextKnockoutFixtures as nextPlayoffFixtures, qualifyingDone as regularDone, roundRobin } from '../src/domain/league'
 import type { Game, League, LeagueFixture } from '../src/models'
+import { game } from './helpers/games'
 
 const teams = ['a', 'b', 'c', 'd', 'e']
 
@@ -32,47 +33,6 @@ describe('round robin', () => {
   })
 })
 
-// A finished game with the given score: one basket event per two points keeps it simple.
-function game(id: string, home: string, away: string, homePts: number, awayPts: number): Game {
-  const events = [
-    ...Array.from({ length: homePts / 2 }, (_, i) => ({
-      id: `${id}h${i}`,
-      side: 'home' as const,
-      playerId: null,
-      kind: 'made2' as const,
-      atSec: 0,
-      createdAt: 0,
-    })),
-    ...Array.from({ length: awayPts / 2 }, (_, i) => ({
-      id: `${id}a${i}`,
-      side: 'away' as const,
-      playerId: null,
-      kind: 'made2' as const,
-      atSec: 0,
-      createdAt: 0,
-    })),
-  ]
-  const side = (teamId: string) => ({ teamId, name: teamId, color: 'orange' as const, playerIds: [] })
-  return {
-    id,
-    nightId: null,
-    format: '5v5',
-    scoring: 'classic',
-    home: side(home),
-    away: side(away),
-    durationSec: 600,
-    targetScore: null,
-    elapsedSec: 600,
-    secondsPlayed: {},
-    onCourt: [],
-    events,
-    status: 'final',
-    startedAt: 0,
-    endedAt: 0,
-    createdAt: 0,
-  }
-}
-
 function leagueWith(teamIds: string[], playoffSize: 0 | 2 | 4): { league: League; games: Game[] } {
   const fixtures: LeagueFixture[] = roundRobin(teamIds, 1).map((f, i) => ({ ...f, id: `f${i}`, gameId: `g${i}` }))
   // Lower letter always wins by 2 points: a > b > c > d.
@@ -83,6 +43,9 @@ function leagueWith(teamIds: string[], playoffSize: 0 | 2 | 4): { league: League
   const league: League = {
     id: 'l',
     name: 'L',
+    kind: 'league',
+    groups: [],
+    advance: 2,
     teamIds,
     format: '5v5',
     scoring: 'classic',
@@ -117,6 +80,9 @@ describe('league table and playoff', () => {
     const league: League = {
       id: 'l',
       name: 'L',
+      kind: 'league',
+      groups: [],
+      advance: 2,
       teamIds: ['x', 'y', 'z', 'w'],
       format: '5v5',
       scoring: 'classic',
@@ -134,6 +100,10 @@ describe('league table and playoff', () => {
   it('seeds semis 1v4 and 2v3, then the final from the semi winners', () => {
     const { league, games } = leagueWith(['a', 'b', 'c', 'd', 'e'], 4)
     const semis = nextPlayoffFixtures(league, games)
+    expect(semis.map((f) => [f.stage, f.round, f.slot])).toEqual([
+      ['ko', 1, 0],
+      ['ko', 1, 1],
+    ])
     expect(semis.map((f) => [f.homeTeamId, f.awayTeamId])).toEqual([
       ['a', 'd'],
       ['b', 'c'],
@@ -141,7 +111,7 @@ describe('league table and playoff', () => {
     const withSemis: League = { ...league, fixtures: [...league.fixtures, ...semis.map((f, i) => ({ ...f, id: `s${i}`, gameId: `sg${i}` }))] }
     const semiGames = [game('sg0', 'a', 'd', 6, 10), game('sg1', 'b', 'c', 10, 2)]
     const final = nextPlayoffFixtures(withSemis, [...games, ...semiGames])
-    expect(final).toEqual([{ stage: 'final', round: 1, homeTeamId: 'd', awayTeamId: 'b' }])
+    expect(final).toEqual([{ stage: 'ko', round: 2, slot: 0, homeTeamId: 'd', awayTeamId: 'b' }])
     const done: League = { ...withSemis, fixtures: [...withSemis.fixtures, { ...final[0]!, id: 'fin', gameId: 'fg' }] }
     expect(champion(done, [...games, ...semiGames, game('fg', 'd', 'b', 12, 4)])).toBe('d')
   })

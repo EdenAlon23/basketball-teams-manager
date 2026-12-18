@@ -150,34 +150,54 @@ export interface Night {
   createdAt: number
 }
 
-export type FixtureStage = 'regular' | 'semi' | 'final'
+/** regular = league round robin, group = a tournament's group stage, ko = a knockout (playoff) round. */
+export type FixtureStage = 'regular' | 'group' | 'ko'
 
-/** One scheduled league game. It becomes a real Game (with the live scoreboard) when someone starts it. */
+/** One scheduled competition game. It becomes a real Game (with the live scoreboard) when someone starts it. */
 export interface LeagueFixture {
   id: Id
   stage: FixtureStage
-  /** Round number within the stage, from 1. */
+  /** Round number within the stage, from 1. In a knockout, round 1 is the first round of the bracket. */
   round: number
   homeTeamId: Id
   awayTeamId: Id
   gameId: Id | null
+  /** Group index (0 = group A) for group-stage games. */
+  group?: number
+  /** Position of a knockout game within its round, from 0 (top of the bracket). */
+  slot?: number
 }
 
-export const PLAYOFF_SIZES = [0, 2, 4] as const
+/**
+ * league: everyone plays everyone, a table, then an optional playoff of the top teams.
+ * tournament: groups play a round robin, the top teams of each group go on to a knockout bracket.
+ * cup: a straight knockout bracket of all the teams; top seeds get byes when the count is not a power of two.
+ */
+export const COMPETITION_KINDS = ['league', 'tournament', 'cup'] as const
+export type CompetitionKind = (typeof COMPETITION_KINDS)[number]
+
+export const PLAYOFF_SIZES = [0, 2, 4, 6, 8, 16] as const
 export type PlayoffSize = (typeof PLAYOFF_SIZES)[number]
 
-/** A league between saved teams: a round robin (once or home-and-away), then an optional playoff. */
+/** A league, tournament or cup between saved teams. */
 export interface League {
   id: Id
   name: string
+  kind: CompetitionKind
+  /** Seeding order: the first team is seed 1 (used by cups and to break full ties). */
   teamIds: Id[]
   format: GameFormat
   scoring: ScoringSystem
   gameMinutes: number
   targetScore: number | null
+  /** Round-robin legs for the league table or the groups. */
   legs: 1 | 2
-  /** 0 = table only, 2 = final between the top two, 4 = semi-finals (1v4, 2v3) and a final. */
+  /** League only: 0 = table only, otherwise the top N go to a knockout (byes when N is not a power of two). */
   playoffSize: PlayoffSize
+  /** Tournament only: the teams of each group (group A first). */
+  groups: Id[][]
+  /** Tournament only: how many teams of each group go on to the knockout. */
+  advance: 1 | 2
   fixtures: LeagueFixture[]
   createdAt: number
 }

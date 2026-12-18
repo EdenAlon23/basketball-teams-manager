@@ -8,6 +8,7 @@ import type {
   League,
   LeagueFixture,
   PlayoffSize,
+  CompetitionKind,
   Id,
   Night,
   Player,
@@ -19,7 +20,7 @@ import type {
   Team,
   TeamColor,
 } from '../models'
-import { leagueStarted, nextPlayoffFixtures, roundRobin, type FixtureDraft } from '../domain/league'
+import { initialFixtures, normalizeLeague, type LegacyLeague, leagueStarted, splitGroups, syncKnockout, type FixtureDraft } from '../domain/league'
 import { newId } from '../utils/id'
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -89,6 +90,10 @@ export interface NewLeagueInput {
   targetScore: number | null
   legs: 1 | 2
   playoffSize: PlayoffSize
+  kind: CompetitionKind
+  /** Tournament only. */
+  groupCount: number
+  advance: 1 | 2
 }
 
 interface Actions {
@@ -104,7 +109,6 @@ interface Actions {
   createLeague: (input: NewLeagueInput) => Id
   setLeagueTeams: (leagueId: Id, teamIds: Id[]) => void
   startFixture: (leagueId: Id, fixtureId: Id) => Id | null
-  addPlayoffFixtures: (leagueId: Id) => void
   removeLeague: (id: Id) => void
   tick: (gameId: Id, seconds: number) => void
   setElapsed: (gameId: Id, seconds: number) => void
@@ -123,6 +127,8 @@ interface Actions {
 const initial: Data = { version: 1, players: [], teams: [], nights: [], games: [], leagues: [], settings: DEFAULT_SETTINGS }
 
 const toFixtures = (drafts: FixtureDraft[]): LeagueFixture[] => drafts.map((d) => ({ ...d, id: newId(), gameId: null }))
+
+const syncLeagues = (leagues: League[], games: Game[]): League[] => leagues.map((l) => syncKnockout(l, games, newId))
 
 const mapGame = (games: Game[], id: Id, fn: (g: Game) => Game): Game[] => games.map((g) => (g.id === id ? fn(g) : g))
 
@@ -227,16 +233,23 @@ export const useData = create<Data & Actions>()(
         }))
         return id
       },
-      createLeague: (input) => {
+      createLeague: ({ groupCount, ...input }) => {
         const id = newId()
-        const league: League = { ...input, id, fixtures: toFixtures(roundRobin(input.teamIds, input.legs)), createdAt: Date.now() }
+        const groups = input.kind === 'tournament' ? splitGroups(input.teamIds, groupCount) : []
+        const base: League = { ...input, groups, id, fixtures: [], createdAt: Date.now() }
+        const league = syncKnockout({ ...base, fixtures: toFixtures(initialFixtures(base)) }, get().games, newId)
         set((s) => ({ leagues: [...s.leagues, league] }))
         return id
       },
       // Teams can change until the first league game starts; the schedule is rebuilt for the new list.
       setLeagueTeams: (leagueId, teamIds) =>
         set((s) => ({
-          leagues: s.leagues.map((l) => (l.id === leagueId && !leagueStarted(l) ? { ...l, teamIds, fixtures: toFixtures(roundRobin(teamIds, l.legs)) } : l)),
+          leagues: s.leagues.map((l) => {
+            if (l.id !== leagueId || leagueStarted(l)) return l
+            const groups = l.kind === 'tournament' ? splitGroups(teamIds, l.groups.length) : []
+            const next: League = { ...l, teamIds, groups, fixtures: [] }
+            return syncKnockout({ ...next, fixtures: toFixtures(initialFixtures(next)) }, s.games, newId)
+          }),
         })),
       startFixture: (leagueId, fixtureId) => {
         const s = get()
@@ -272,10 +285,6 @@ export const useData = create<Data & Actions>()(
         }))
         return id
       },
-      addPlayoffFixtures: (leagueId) =>
-        set((s) => ({
-          leagues: s.leagues.map((l) => (l.id === leagueId ? { ...l, fixtures: [...l.fixtures, ...toFixtures(nextPlayoffFixtures(l, s.games))] } : l)),
-        })),
       // Removing a league keeps its games: they still count in players' stats.
       removeLeague: (id) => set((s) => ({ leagues: s.leagues.filter((l) => l.id !== id) })),
       tick: (gameId, seconds) =>
@@ -321,17 +330,27 @@ export const useData = create<Data & Actions>()(
             onCourt: g.onCourt.includes(playerId) ? g.onCourt.filter((x) => x !== playerId) : [...g.onCourt, playerId],
           })),
         })),
-      finishGame: (gameId) => set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, status: 'final', endedAt: Date.now() })) })),
-      reopenGame: (gameId) => set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, status: 'live', endedAt: null })) })),
+      // A result moves the brackets: the next knockout games appear on their own.
+      finishGame: (gameId) =>
+        set((s) => {
+          const games = mapGame(s.games, gameId, (g) => ({ ...g, status: 'final', endedAt: Date.now() }))
+          return { games, leagues: syncLeagues(s.leagues, games) }
+        }),
+      reopenGame: (gameId) =>
+        set((s) => {
+          const games = mapGame(s.games, gameId, (g) => ({ ...g, status: 'live', endedAt: null }))
+          return { games, leagues: syncLeagues(s.leagues, games) }
+        }),
       removeGame: (id) =>
-        set((s) => ({
-          games: s.games.filter((g) => g.id !== id),
-          leagues: s.leagues.map((l) => ({ ...l, fixtures: l.fixtures.map((f) => (f.gameId === id ? { ...f, gameId: null } : f)) })),
-          nights: s.nights.map((n) => ({ ...n, gameIds: n.gameIds.filter((x) => x !== id) })),
-        })),
+        set((s) => {
+          const games = s.games.filter((g) => g.id !== id)
+          const leagues = s.leagues.map((l) => ({ ...l, fixtures: l.fixtures.map((f) => (f.gameId === id ? { ...f, gameId: null } : f)) }))
+          return { games, leagues: syncLeagues(leagues, games), nights: s.nights.map((n) => ({ ...n, gameIds: n.gameIds.filter((x) => x !== id) })) }
+        }),
 
       updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
-      replaceAll: (data) => set({ ...data, leagues: data.leagues ?? [], settings: { ...DEFAULT_SETTINGS, ...data.settings } }),
+      // Data from the server or a backup: bring brackets up to date with its results.
+      replaceAll: (data) => set({ ...data, leagues: syncLeagues(data.leagues ?? [], data.games), settings: { ...DEFAULT_SETTINGS, ...data.settings } }),
       resetAll: () => set({ ...initial, settings: { ...DEFAULT_SETTINGS, introSeen: true } }),
     }),
     {
@@ -347,10 +366,11 @@ export const useData = create<Data & Actions>()(
         leagues: s.leagues,
         settings: s.settings,
       }),
-      // Saves from before leagues existed have no leagues array.
+      // Saves from before leagues existed have no leagues array; saves from before tournaments have legacy leagues.
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<Data>
-        return { ...current, ...p, leagues: p.leagues ?? [] }
+        const p = (persisted ?? {}) as Partial<Omit<Data, 'leagues'>> & { leagues?: LegacyLeague[] }
+        const games = p.games ?? current.games
+        return { ...current, ...p, leagues: syncLeagues((p.leagues ?? []).map(normalizeLeague), games) }
       },
     },
   ),

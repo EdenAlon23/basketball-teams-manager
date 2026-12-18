@@ -1,27 +1,37 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { Bracket } from '../components/Bracket'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { Empty, PageHeader } from '../components/PageHeader'
 import { TeamDot } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
-import { champion, leagueStarted, leagueTable, nextPlayoffFixtures, regularDone } from '../domain/league'
+import {
+  bracket,
+  champion,
+  competitionError,
+  competitionPhase,
+  GROUP_LETTERS,
+  groupTables,
+  leagueStarted,
+  leagueTable,
+  knockoutSize,
+  type TableRow,
+} from '../domain/league'
 import { boxScore } from '../domain/stats'
 import type { Game, Id, League, LeagueFixture, Team } from '../models'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
-import { FORMAT_LABEL } from '../utils/labels'
-import { LEGS_LABEL, PLAYOFF_LABEL, playoffError, TeamPicker } from './LeaguesPage'
-
-const STAGE_LABEL = { semi: 'חצי גמר', final: 'גמר' } as const
+import { describeCompetition, KIND_LABEL } from '../utils/competitionLabels'
+import { TeamPicker } from './LeaguesPage'
 
 export function LeaguePage() {
   const { id } = useParams()
   const league = useData((s) => s.leagues.find((l) => l.id === id))
   const games = useData((s) => s.games)
   const teams = useData((s) => s.teams)
-  const { addPlayoffFixtures, removeLeague } = useData()
+  const removeLeague = useData((s) => s.removeLeague)
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const perms = usePermissions()
@@ -30,27 +40,39 @@ export function LeaguePage() {
 
   if (!league)
     return (
-      <Empty title="הליגה לא נמצאה">
+      <Empty title="לא מצאנו את התחרות">
         <Link to="/leagues" className="btn btn-primary">
           לכל הליגות
         </Link>
       </Empty>
     )
 
-  const table = leagueTable(league, games)
   const winnerId = champion(league, games)
-  const nextPlayoff = nextPlayoffFixtures(league, games)
-  const regular = league.fixtures.filter((f) => f.stage === 'regular')
-  const playoff = league.fixtures.filter((f) => f.stage !== 'regular')
-  const rounds = [...new Set(regular.map((f) => f.round))].sort((a, b) => a - b)
-  const done = regularDone(league, games)
+  const tree = bracket(league, games)
+  const phase = competitionPhase(league, games)
   const started = leagueStarted(league)
+  const qualifying = league.fixtures.filter((f) => f.stage !== 'ko')
+  const rounds = [...new Set(qualifying.map((f) => f.round))].sort((a, b) => a - b)
+  // While the table or groups are still being played the bracket is a preview, so it goes below them.
+  const bracketFirst = phase === 'knockout' || phase === 'done' || league.kind === 'cup'
+
+  const bracketSection = tree && (
+    <section className="card p-4" aria-labelledby="lg-bracket">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="lg-bracket" className="text-lg font-bold">
+          {league.kind === 'league' ? 'פלייאוף' : 'עץ הנוקאאוט'}
+        </h2>
+        {!bracketFirst && <p className="text-xs text-muted">{league.kind === 'tournament' ? 'נקבע לפי טבלאות הבתים' : 'נקבע לפי הטבלה בסוף העונה'}</p>}
+      </div>
+      <Bracket league={league} rounds={tree} gameMap={gameMap} teamMap={teamMap} championId={winnerId} />
+    </section>
+  )
 
   return (
     <>
       <PageHeader
         title={league.name}
-        subtitle={`${FORMAT_LABEL[league.format]} · ${league.teamIds.length} קבוצות · ${LEGS_LABEL[league.legs]} · ${PLAYOFF_LABEL[league.playoffSize]}`}
+        subtitle={describeCompetition(league)}
         actions={
           perms.manageLeagues && (
             <>
@@ -61,8 +83,8 @@ export function LeaguePage() {
               )}
               <ConfirmButton
                 label="מחיקה"
-                title="למחוק את הליגה?"
-                body="הטבלה ולוח המשחקים יימחקו. משחקים ששוחקו נשמרים בסטטיסטיקות של השחקנים."
+                title={`למחוק את ה${KIND_LABEL[league.kind]}?`}
+                body="הטבלאות ולוח המשחקים יימחקו. משחקים ששוחקו נשמרים בסטטיסטיקות של השחקנים."
                 confirmLabel="מחיקה"
                 className="btn btn-ghost text-bad"
                 onConfirm={() => {
@@ -79,99 +101,124 @@ export function LeaguePage() {
         <section className="card mb-4 flex items-center gap-4 border-ball bg-ball/10 p-5" aria-live="polite">
           <Icon name="trophy" size={36} className="shrink-0 text-ball" />
           <div>
-            <p className="text-sm text-muted">אלופת הליגה</p>
+            <p className="text-sm text-muted">אלופת ה{KIND_LABEL[league.kind]}</p>
             <p className="text-2xl font-black">{teamMap.get(winnerId)?.name ?? 'קבוצה שנמחקה'}</p>
           </div>
         </section>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <section className="card overflow-hidden p-0" aria-labelledby="lg-table">
-          <h2 id="lg-table" className="px-4 pt-4 pb-2 text-lg font-bold">
-            טבלה
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm tabular-nums">
-              <thead className="text-muted">
-                <tr className="border-b border-line">
-                  <th className="px-3 py-2 text-start font-medium">#</th>
-                  <th className="px-2 py-2 text-start font-medium">קבוצה</th>
-                  <th className="px-2 py-2 font-medium" title="משחקים">
-                    מש׳
-                  </th>
-                  <th className="px-2 py-2 font-medium" title="ניצחונות">
-                    נצ׳
-                  </th>
-                  <th className="px-2 py-2 font-medium" title="הפסדים">
-                    הפ׳
-                  </th>
-                  <th className="px-3 py-2 font-medium" title="הפרש נקודות">
-                    +/-
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {table.map((r, i) => {
-                  const t = teamMap.get(r.teamId)
-                  const inPlayoff = league.playoffSize > 0 && i < league.playoffSize
-                  const diff = r.pointsFor - r.pointsAgainst
-                  return (
-                    <tr key={r.teamId} className="border-b border-line/60 last:border-0">
-                      <td className={`px-3 py-2.5 font-bold ${inPlayoff ? 'text-ball' : 'text-muted'}`}>{i + 1}</td>
-                      <td className="px-2 py-2.5">
-                        <span className="flex items-center gap-2 font-semibold">
-                          {t && <TeamDot color={t.color} />}
-                          <span className="truncate">{t?.name ?? 'קבוצה שנמחקה'}</span>
-                        </span>
-                      </td>
-                      <td className="px-2 py-2.5 text-center">{r.played}</td>
-                      <td className="px-2 py-2.5 text-center font-bold">{r.wins}</td>
-                      <td className="px-2 py-2.5 text-center">{r.losses}</td>
-                      <td className={`px-3 py-2.5 text-center ${diff > 0 ? 'text-good' : diff < 0 ? 'text-bad' : ''}`}>{diff > 0 ? `+${diff}` : diff}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          {league.playoffSize > 0 && (
-            <p className="px-4 py-3 text-xs text-muted">המקומות המסומנים עולים לפלייאוף. שוויון בניצחונות נשבר לפי מפגש ישיר, ואז הפרש נקודות.</p>
-          )}
-        </section>
+      <div className="grid gap-4">
+        {bracketFirst && bracketSection}
 
-        <div className="grid content-start gap-4">
-          {league.playoffSize > 0 && (
-            <section className="card p-4" aria-labelledby="lg-playoff">
-              <h2 id="lg-playoff" className="mb-3 text-lg font-bold">
-                פלייאוף
-              </h2>
-              {playoff.length > 0 && <FixtureList fixtures={playoff} league={league} gameMap={gameMap} teamMap={teamMap} />}
-              {nextPlayoff.length > 0 && perms.manageLeagues ? (
-                <button type="button" className="btn btn-primary mt-3 w-full sm:w-auto" onClick={() => addPlayoffFixtures(league.id)}>
-                  <Icon name="trophy" size={18} /> {nextPlayoff[0]?.stage === 'final' ? 'קביעת הגמר' : 'קביעת חצאי הגמר'}
-                </button>
+        {league.kind !== 'cup' && (
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <div className="grid content-start gap-4">
+              {league.kind === 'league' ? (
+                <StandingsTable
+                  title="טבלה"
+                  rows={leagueTable(league, games)}
+                  teamMap={teamMap}
+                  highlight={knockoutSize(league)}
+                  note={league.playoffSize > 0 ? 'המקומות המסומנים עולים לפלייאוף.' : undefined}
+                />
               ) : (
-                playoff.length === 0 && <p className="text-sm text-muted">{done ? 'מחכים לתוצאות.' : 'הפלייאוף נקבע לפי הטבלה בסוף העונה הסדירה.'}</p>
+                groupTables(league, games).map((rows, g) => (
+                  <StandingsTable
+                    key={g}
+                    title={`בית ${GROUP_LETTERS[g] ?? g + 1}`}
+                    rows={rows}
+                    teamMap={teamMap}
+                    highlight={league.advance}
+                    note={g === league.groups.length - 1 ? 'המסומנות עולות לנוקאאוט.' : undefined}
+                  />
+                ))
               )}
-            </section>
-          )}
+            </div>
 
-          <section className="card p-4" aria-labelledby="lg-fixtures">
-            <h2 id="lg-fixtures" className="mb-1 text-lg font-bold">
-              לוח משחקים
-            </h2>
-            {rounds.map((r) => (
-              <div key={r} className="mt-3">
-                <h3 className="mb-2 text-sm font-semibold text-muted">מחזור {r}</h3>
-                <FixtureList fixtures={regular.filter((f) => f.round === r)} league={league} gameMap={gameMap} teamMap={teamMap} />
-              </div>
-            ))}
-          </section>
-        </div>
+            <section className="card content-start p-4" aria-labelledby="lg-fixtures">
+              <h2 id="lg-fixtures" className="mb-1 text-lg font-bold">
+                {league.kind === 'tournament' ? 'משחקי הבתים' : 'לוח משחקים'}
+              </h2>
+              {rounds.map((r) => (
+                <div key={r} className="mt-3">
+                  <h3 className="mb-2 text-sm font-semibold text-muted">מחזור {r}</h3>
+                  <FixtureList fixtures={qualifying.filter((f) => f.round === r)} league={league} gameMap={gameMap} teamMap={teamMap} />
+                </div>
+              ))}
+            </section>
+          </div>
+        )}
+
+        {!bracketFirst && bracketSection}
       </div>
 
       {editing && <EditTeams league={league} onClose={() => setEditing(false)} />}
     </>
+  )
+}
+
+function StandingsTable({
+  title,
+  rows,
+  teamMap,
+  highlight,
+  note,
+}: {
+  title: string
+  rows: TableRow[]
+  teamMap: Map<Id, Team>
+  highlight: number
+  note?: string | undefined
+}) {
+  return (
+    <section className="card overflow-hidden p-0">
+      <h2 className="px-4 pt-4 pb-2 text-lg font-bold">{title}</h2>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm tabular-nums">
+          <thead className="text-muted">
+            <tr className="border-b border-line">
+              <th className="px-3 py-2 text-start font-medium">#</th>
+              <th className="px-2 py-2 text-start font-medium">קבוצה</th>
+              <th className="px-2 py-2 font-medium" title="משחקים">
+                מש׳
+              </th>
+              <th className="px-2 py-2 font-medium" title="ניצחונות">
+                נצ׳
+              </th>
+              <th className="px-2 py-2 font-medium" title="הפסדים">
+                הפ׳
+              </th>
+              <th className="px-3 py-2 font-medium" title="הפרש נקודות">
+                +/-
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const t = teamMap.get(r.teamId)
+              const up = i < highlight
+              const diff = r.pointsFor - r.pointsAgainst
+              return (
+                <tr key={r.teamId} className="border-b border-line/60 last:border-0">
+                  <td className={`px-3 py-2.5 font-bold ${up ? 'text-ball' : 'text-muted'}`}>{i + 1}</td>
+                  <td className="px-2 py-2.5">
+                    <span className="flex items-center gap-2 font-semibold">
+                      {t && <TeamDot color={t.color} />}
+                      <span className="truncate">{t?.name ?? 'קבוצה שנמחקה'}</span>
+                    </span>
+                  </td>
+                  <td className="px-2 py-2.5 text-center">{r.played}</td>
+                  <td className="px-2 py-2.5 text-center font-bold">{r.wins}</td>
+                  <td className="px-2 py-2.5 text-center">{r.losses}</td>
+                  <td className={`px-3 py-2.5 text-center ${diff > 0 ? 'text-good' : diff < 0 ? 'text-bad' : ''}`}>{diff > 0 ? `+${diff}` : diff}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {note && <p className="px-4 py-3 text-xs text-muted">{note} שוויון בניצחונות נשבר לפי מפגש ישיר, ואז הפרש נקודות.</p>}
+    </section>
   )
 }
 
@@ -193,7 +240,7 @@ function FixtureList({ fixtures, league, gameMap, teamMap }: { fixtures: LeagueF
           <li key={f.id} className="flex items-center gap-3 rounded-xl bg-panel-2 px-3 py-2">
             {/* Scoreboard style: one line per team, so long names fit on a narrow phone. */}
             <div className="grid min-w-0 flex-1 gap-1">
-              {f.stage !== 'regular' && <span className="text-xs font-semibold text-ball">{STAGE_LABEL[f.stage]}</span>}
+              {f.stage === 'group' && <span className="text-xs font-semibold text-ball">בית {GROUP_LETTERS[f.group ?? 0]}</span>}
               <TeamLine team={home} score={hs} won={final && hs !== null && as !== null && hs > as} live={!!game && !final} />
               <TeamLine team={away} score={as} won={final && hs !== null && as !== null && as > hs} live={!!game && !final} />
             </div>
@@ -239,7 +286,7 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
   return (
     <Modal
       open
-      title="קבוצות בליגה"
+      title="קבוצות משתתפות"
       onClose={onClose}
       footer={
         <>
@@ -250,7 +297,13 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
             type="button"
             className="btn btn-primary"
             onClick={() => {
-              const problem = playoffError(ids.length, league.playoffSize)
+              const problem = competitionError({
+                kind: league.kind,
+                teamCount: ids.length,
+                playoffSize: league.playoffSize,
+                groupCount: league.groups.length,
+                advance: league.advance,
+              })
               if (problem) return setError(problem)
               setLeagueTeams(league.id, ids)
               onClose()
@@ -262,7 +315,7 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
       }
     >
       <div className="grid gap-3">
-        <p className="text-sm text-muted">אפשר לשנות קבוצות עד שהמשחק הראשון מתחיל. לוח המשחקים נבנה מחדש.</p>
+        <p className="text-sm text-muted">אפשר לשנות קבוצות עד שהמשחק הראשון מתחיל. לוח המשחקים (והבתים) נבנים מחדש. בגביע, סדר הבחירה הוא הדירוג.</p>
         <TeamPicker selected={ids} onChange={setIds} />
         {error && (
           <p role="alert" className="text-bad">
