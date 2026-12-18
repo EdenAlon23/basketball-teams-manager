@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Ball } from './Ball'
 
 /**
- * Entry animation: court lines draw in, a player jumps and shoots into a front-facing hoop, the net swishes, the title lands.
+ * Entry animation: court lines draw in, a shot comes from the viewer's side in a high arc into a front-facing hoop, the net swishes, the title lands.
  * Plays once per browser session, skippable, and collapses to an instant fade under reduced motion.
  */
 export function Intro({ onDone }: { onDone: () => void }) {
@@ -21,10 +21,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
   }, [leaving, onDone])
 
   return (
-    <div
-      className={`court-glow fixed inset-0 z-[100] grid place-items-center overflow-hidden ${leaving ? 'intro-out' : ''}`}
-      role="presentation"
-    >
+    <div className={`court-glow fixed inset-0 z-[100] grid place-items-center overflow-hidden ${leaving ? 'intro-out' : ''}`} role="presentation">
       <svg viewBox="0 0 400 400" className="absolute size-[min(110vw,110vh)] opacity-60" aria-hidden="true">
         <g fill="none" stroke="var(--color-wood)" strokeWidth="2">
           <circle className="intro-line" cx="200" cy="200" r="60" />
@@ -35,7 +32,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         </g>
       </svg>
 
-      {/* Front view: the hoop faces us and a player, seen from behind, jumps and shoots into it. */}
+      {/* Front view: the hoop faces us and the ball arrives from our side, shrinking with distance. */}
       <div className="relative h-[420px] w-[340px] -translate-y-16 md:scale-125" aria-hidden="true">
         <svg viewBox="0 0 340 420" className="absolute inset-0">
           {/* backboard */}
@@ -44,28 +41,6 @@ export function Intro({ onDone }: { onDone: () => void }) {
           <rect x="163" y="104" width="14" height="9" rx="2" fill="var(--color-ink)" opacity="0.8" />
           {/* back half of the rim: the ball passes in front of it */}
           <path d="M136 114 A34 7 0 0 1 204 114" fill="none" stroke="var(--color-ball-deep)" strokeWidth="5" />
-
-          {/* shooter, from behind */}
-          <g className="intro-player" style={{ transformBox: 'fill-box' }}>
-            <g fill="none" stroke="var(--color-ink)" strokeWidth="10" strokeLinecap="round">
-              <path d="M201 300 L198 262 L205 247" />
-              <path d="M231 300 L234 262 L225 247" />
-            </g>
-            <circle cx="216" cy="284" r="14" fill="var(--color-ink)" />
-            <path d="M202 282 A14 14 0 0 1 230 282 Q216 276 202 282 Z" fill="var(--color-ball-ink)" />
-            <path d="M196 298 Q216 292 236 298 L240 352 L192 352 Z" fill="var(--color-ball)" />
-            <text x="216" y="334" textAnchor="middle" fontSize="22" fontWeight="900" fill="var(--color-bg)">7</text>
-            <path d="M190 350 L242 350 L246 378 L221 378 L216 366 L211 378 L186 378 Z" fill="var(--color-ink)" opacity="0.85" />
-            <g fill="none" stroke="var(--color-ink)" strokeWidth="11" strokeLinecap="round">
-              <path d="M202 378 L200 404" />
-              <path d="M230 378 L232 404" />
-            </g>
-            <ellipse cx="198" cy="408" rx="9" ry="4" fill="var(--color-ink)" />
-            <ellipse cx="234" cy="408" rx="9" ry="4" fill="var(--color-ink)" />
-            <g className="intro-hand-ball">
-              <Ball size={30} x={200} y={223} />
-            </g>
-          </g>
         </svg>
 
         <div className="intro-ball-drop absolute inset-0">
