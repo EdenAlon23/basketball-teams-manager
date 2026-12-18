@@ -94,6 +94,7 @@ const schema = z.object({
         elapsedSec: z.number().min(0).max(36000),
         secondsPlayed: z.record(id, z.number().min(0)),
         onCourt: z.array(id).max(30),
+        lineupSet: z.boolean().optional(),
         events: z
           .array(
             z.object({

@@ -31,6 +31,7 @@ import {
   type FixtureDraft,
 } from '../domain/league'
 import { newId } from '../utils/id'
+import { substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFormat: '5v5',
@@ -126,6 +127,12 @@ interface Actions {
   addEvent: (gameId: Id, side: Side, playerId: Id | null, kind: StatKind) => void
   undoEvent: (gameId: Id) => GameEvent | null
   toggleOnCourt: (gameId: Id, playerId: Id) => void
+  /** Confirms rosters and starters before tip-off (ignored once the game has events). */
+  setLineup: (gameId: Id, draft: LineupDraft) => void
+  /** Back to the lineup screen, while nothing was recorded yet. */
+  editLineup: (gameId: Id) => void
+  /** A substitution; returns false when it is not allowed. */
+  substitute: (gameId: Id, inId: Id, outId: Id | null) => boolean
   finishGame: (gameId: Id) => void
   reopenGame: (gameId: Id) => void
   removeGame: (id: Id) => void
@@ -349,6 +356,29 @@ export const useData = create<Data & Actions>()(
         if (!g || !last || g.status === 'final') return null
         set((s) => ({ games: mapGame(s.games, gameId, (x) => ({ ...x, events: x.events.slice(0, -1) })) }))
         return last
+      },
+      setLineup: (gameId, draft) =>
+        set((s) => ({
+          games: mapGame(s.games, gameId, (g) =>
+            g.events.length || g.elapsedSec
+              ? g
+              : {
+                  ...g,
+                  home: { ...g.home, playerIds: [...draft.home] },
+                  away: { ...g.away, playerIds: [...draft.away] },
+                  onCourt: [...draft.starters],
+                  lineupSet: true,
+                },
+          ),
+        })),
+      editLineup: (gameId) =>
+        set((s) => ({ games: mapGame(s.games, gameId, (g) => (g.events.length || g.elapsedSec || g.status === 'final' ? g : { ...g, lineupSet: false })) })),
+      substitute: (gameId, inId, outId) => {
+        const g = get().games.find((x) => x.id === gameId)
+        const onCourt = g && g.status !== 'final' ? substituteOnCourt(g, inId, outId) : null
+        if (!onCourt) return false
+        set((s) => ({ games: mapGame(s.games, gameId, (x) => ({ ...x, onCourt })) }))
+        return true
       },
       toggleOnCourt: (gameId, playerId) =>
         set((s) => ({

@@ -123,6 +123,8 @@ export interface Game {
   secondsPlayed: Record<Id, number>
   /** Players currently on the court (others are on the bench). */
   onCourt: Id[]
+  /** True once the rosters and starting lineups were confirmed before tip-off. Older games have none. */
+  lineupSet?: boolean
   events: GameEvent[]
   status: GameStatus
   startedAt: number | null

@@ -89,20 +89,22 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
   const watching = state.kind !== 'mine'
   return (
     <>
-      <div inert={watching} aria-hidden={watching || undefined} className={watching ? 'pointer-events-none select-none pb-64' : 'pb-16'}>
+      {/* Recording: a slim bar above the game, never over the scoring buttons at the bottom. */}
+      {state.kind === 'mine' && (
+        <div className="mx-auto flex max-w-5xl justify-center px-3 pt-2">
+          <p className="flex items-center gap-2 rounded-full border border-line bg-panel/95 py-0.5 ps-4 pe-1 text-sm" role="status">
+            <span className="size-2 rounded-full bg-good" aria-hidden="true" /> את/ה רושם/ת את המשחק
+            <button type="button" className="btn btn-ghost min-h-10 px-3 text-sm" onClick={() => void release()}>
+              לשחרר
+            </button>
+          </p>
+        </div>
+      )}
+      <div inert={watching} aria-hidden={watching || undefined} className={watching ? 'pointer-events-none select-none pb-64' : ''}>
         {children}
       </div>
       {createPortal(
-        state.kind === 'mine' ? (
-          <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <p className="flex items-center gap-2 rounded-full border border-line bg-panel/95 py-1 ps-4 pe-1 text-sm shadow-lg backdrop-blur" role="status">
-              <span className="size-2 rounded-full bg-good" aria-hidden="true" /> את/ה רושם/ת את המשחק
-              <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm" onClick={() => void release()}>
-                לשחרר
-              </button>
-            </p>
-          </div>
-        ) : (
+        state.kind === 'mine' ? null : (
           <div className="fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" role="dialog" aria-label="מי רושם את המשחק">
             <div className="card mx-auto grid max-w-md gap-3 border-ball/50 p-4 shadow-2xl">
               {state.kind === 'loading' ? (

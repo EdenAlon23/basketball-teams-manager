@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
+import { LineupSetup } from '../components/LineupSetup'
 import { RecorderGate } from '../components/RecorderGate'
 import { Confetti } from '../components/Confetti'
 import { Icon } from '../components/Icon'
@@ -10,6 +11,7 @@ import { Stopwatch } from '../components/Stopwatch'
 import { TeamDot } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
 import { useTicker, useWakeLock } from '../hooks/useTicker'
+import { needsLineup, playersPerSide } from '../domain/lineup'
 import { pointsFor } from '../domain/rules'
 import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stats'
 import type { Game, Id, Side, StatKind } from '../models'
@@ -32,14 +34,15 @@ export function GamePage() {
   const backTo = game.nightId ? `/nights/${game.nightId}` : leagueId ? `/leagues/${leagueId}` : '/'
   return (
     <RecorderGate game={game} backTo={backTo}>
-      <LiveGame key={game.id} game={game} />
+      {needsLineup(game) ? <LineupSetup game={game} backTo={backTo} /> : <LiveGame key={game.id} game={game} />}
     </RecorderGate>
   )
 }
 
 function LiveGame({ game }: { game: Game }) {
   const navigate = useNavigate()
-  const { tick, addEvent, undoEvent, finishGame, reopenGame, toggleOnCourt, removeGame } = useData()
+  const { tick, addEvent, undoEvent, finishGame, reopenGame, removeGame, editLineup } = useData()
+  const [subbing, setSubbing] = useState<{ side: Side; inId: Id | null } | null>(null)
   const settings = useData((s) => s.settings)
   const map = usePlayerMap()
   const toast = useToast((s) => s.show)
@@ -246,6 +249,14 @@ function LiveGame({ game }: { game: Game }) {
           ))}
         </div>
 
+        {tab === 'record' && !final && game.events.length === 0 && game.elapsedSec === 0 && (
+          <p className="mb-3 text-center text-sm text-muted">
+            ההרכבים מוכנים.{' '}
+            <button type="button" className="font-semibold text-ball underline-offset-4 hover:underline" onClick={() => editLineup(game.id)}>
+              שינוי הרכבים
+            </button>
+          </p>
+        )}
         {tab === 'record' && !final && (
           <div className="grid gap-4 md:grid-cols-2">
             {(['home', 'away'] as const).map((side) => (
@@ -262,30 +273,32 @@ function LiveGame({ game }: { game: Game }) {
                   </button>
                 </div>
                 <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  {game[side].playerIds.map((pid) => {
-                    const line = box.players.get(pid)
-                    const fouledOut = (line?.fouls ?? 0) >= settings.foulLimit
-                    const isSel = selected?.playerId === pid
-                    const benched = !game.onCourt.includes(pid)
-                    return (
-                      <li key={pid}>
-                        <button
-                          type="button"
-                          aria-pressed={isSel}
-                          onClick={() => setSelected(isSel ? null : { side, playerId: pid })}
-                          className={`relative flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${isSel ? `scale-105 border-ball ${TEAM_BG[game[side].color]} ${TEAM_ON[game[side].color]}` : 'border-line bg-panel-2'} ${benched ? 'opacity-50' : ''}`}
-                        >
-                          <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} color={game[side].color} />
-                          <span className="w-full truncate text-center text-sm font-semibold">{map.get(pid)?.name ?? 'לשעבר'}</span>
-                          <span className="text-xs tabular-nums opacity-80">
-                            {line?.pts ?? 0} נק' · {line?.fouls ?? 0} עב'
-                          </span>
-                          {fouledOut && <span className="absolute -top-2 rounded-full bg-bad px-1.5 text-[11px] font-bold text-ink">בחוץ</span>}
-                        </button>
-                      </li>
-                    )
-                  })}
+                  {game[side].playerIds
+                    .filter((pid) => game.onCourt.includes(pid))
+                    .map((pid) => {
+                      const line = box.players.get(pid)
+                      const fouledOut = (line?.fouls ?? 0) >= settings.foulLimit
+                      const isSel = selected?.playerId === pid
+                      return (
+                        <li key={pid}>
+                          <button
+                            type="button"
+                            aria-pressed={isSel}
+                            onClick={() => setSelected(isSel ? null : { side, playerId: pid })}
+                            className={`relative flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${isSel ? `scale-105 border-ball ${TEAM_BG[game[side].color]} ${TEAM_ON[game[side].color]}` : 'border-line bg-panel-2'}`}
+                          >
+                            <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} color={game[side].color} />
+                            <span className="w-full truncate text-center text-sm font-semibold">{map.get(pid)?.name ?? 'לשעבר'}</span>
+                            <span className="text-xs tabular-nums opacity-80">
+                              {line?.pts ?? 0} נק' · {line?.fouls ?? 0} עב'
+                            </span>
+                            {fouledOut && <span className="absolute -top-2 rounded-full bg-bad px-1.5 text-[11px] font-bold text-ink">בחוץ</span>}
+                          </button>
+                        </li>
+                      )
+                    })}
                 </ul>
+                <Bench game={game} side={side} names={map} onSub={(inId) => setSubbing({ side, inId })} />
               </section>
             ))}
           </div>
@@ -332,7 +345,7 @@ function LiveGame({ game }: { game: Game }) {
           </section>
         )}
 
-        {tab === 'box' && <BoxScoreTable game={game} onToggleCourt={(pid) => toggleOnCourt(game.id, pid)} />}
+        {tab === 'box' && <BoxScoreTable game={game} />}
         {tab === 'stopwatch' && (
           <section className="card p-6">
             <Stopwatch />
@@ -381,6 +394,8 @@ function LiveGame({ game }: { game: Game }) {
         </div>
       )}
 
+      {subbing && <SubDialog game={game} side={subbing.side} initialIn={subbing.inId} onClose={() => setSubbing(null)} />}
+
       <Modal
         open={endPrompt !== null}
         title={endPrompt ?? ''}
@@ -407,7 +422,7 @@ function LiveGame({ game }: { game: Game }) {
   )
 }
 
-function BoxScoreTable({ game, onToggleCourt }: { game: Game; onToggleCourt: (pid: Id) => void }) {
+function BoxScoreTable({ game }: { game: Game }) {
   const map = usePlayerMap()
   const box = boxScore(game)
   const final = game.status === 'final'
@@ -433,17 +448,20 @@ function BoxScoreTable({ game, onToggleCourt }: { game: Game; onToggleCourt: (pi
                   <th className="font-medium">חס'</th>
                   <th className="font-medium">איב'</th>
                   <th className="font-medium">עב'</th>
-                  {!final && <th className="font-medium">במגרש</th>}
                 </tr>
               </thead>
               <tbody>
                 {game[side].playerIds.map((pid) => {
                   const l = box.players.get(pid)
                   if (!l) return null
-                  const on = game.onCourt.includes(pid)
                   return (
                     <tr key={pid} className="border-t border-line text-center">
-                      <td className="px-3 py-2 text-start font-medium whitespace-nowrap">{map.get(pid)?.name ?? 'לשעבר'}</td>
+                      <td className="px-3 py-2 text-start font-medium whitespace-nowrap">
+                        {map.get(pid)?.name ?? 'לשעבר'}
+                        {!final && game.onCourt.includes(pid) && (
+                          <span className="ms-1.5 inline-block size-1.5 rounded-full bg-good align-middle" aria-label="במגרש" />
+                        )}
+                      </td>
                       <td>{minutes(l.seconds)}</td>
                       <td className="font-black">{l.pts}</td>
                       <td>
@@ -458,19 +476,6 @@ function BoxScoreTable({ game, onToggleCourt }: { game: Game; onToggleCourt: (pi
                       <td>{l.blk}</td>
                       <td>{l.tov}</td>
                       <td>{l.fouls}</td>
-                      {!final && (
-                        <td>
-                          <button
-                            type="button"
-                            aria-pressed={on}
-                            className="chip min-h-8 text-xs"
-                            onClick={() => onToggleCourt(pid)}
-                            aria-label={`${map.get(pid)?.name ?? ''} במגרש`}
-                          >
-                            {on ? 'כן' : 'ספסל'}
-                          </button>
-                        </td>
-                      )}
                     </tr>
                   )
                 })}
@@ -479,7 +484,96 @@ function BoxScoreTable({ game, onToggleCourt }: { game: Game; onToggleCourt: (pi
           </div>
         </section>
       ))}
-      {!final && <p className="text-sm text-muted">דקות נספרות רק לשחקנים שבמגרש בזמן שהשעון רץ. מחליפים? סמנו "ספסל".</p>}
+      {!final && <p className="text-sm text-muted">דקות נספרות לשחקנים שבמגרש (נקודה ירוקה) בזמן שהשעון רץ. חילופים עושים במסך הרישום.</p>}
     </div>
+  )
+}
+
+/** The players of a side who are not on court, with a substitution button. */
+function Bench({ game, side, names, onSub }: { game: Game; side: Side; names: Map<Id, { name: string }>; onSub: (inId: Id | null) => void }) {
+  const bench = game[side].playerIds.filter((pid) => !game.onCourt.includes(pid))
+  const onCourt = game[side].playerIds.length - bench.length
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs text-muted">
+          במגרש {onCourt}/{playersPerSide(game.format)} · ספסל {bench.length}
+        </span>
+        {bench.length > 0 && (
+          <button type="button" className="chip min-h-10 text-xs" onClick={() => onSub(null)}>
+            <Icon name="shuffle" size={14} /> חילוף
+          </button>
+        )}
+      </div>
+      {bench.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="ספסל">
+          {bench.map((pid) => (
+            <li key={pid}>
+              <button type="button" className="chip min-h-10 text-xs opacity-80" onClick={() => onSub(pid)}>
+                {names.get(pid)?.name ?? 'לשעבר'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Who comes on and who goes off. Going off is optional when the side has a free spot on court. */
+function SubDialog({ game, side, initialIn, onClose }: { game: Game; side: Side; initialIn: Id | null; onClose: () => void }) {
+  const substitute = useData((s) => s.substitute)
+  const map = usePlayerMap()
+  const toast = useToast((s) => s.show)
+  const bench = game[side].playerIds.filter((pid) => !game.onCourt.includes(pid))
+  const court = game[side].playerIds.filter((pid) => game.onCourt.includes(pid))
+  const full = court.length >= playersPerSide(game.format)
+  const [inId, setIn] = useState<Id | null>(initialIn)
+  const [outId, setOut] = useState<Id | null>(null)
+  const ready = inId !== null && (outId !== null || !full)
+  const name = (pid: Id) => map.get(pid)?.name ?? 'לשעבר'
+  const list = (ids: Id[], value: Id | null, set: (id: Id) => void, label: string) => (
+    <fieldset>
+      <legend className="label">{label}</legend>
+      <div className="flex flex-wrap gap-2">
+        {ids.map((pid) => (
+          <button key={pid} type="button" className="chip min-h-11" aria-pressed={value === pid} onClick={() => set(pid)}>
+            {name(pid)}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  )
+  return (
+    <Modal
+      open
+      title={`חילוף · ${game[side].name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            ביטול
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!ready}
+            onClick={() => {
+              if (inId && substitute(game.id, inId, outId)) {
+                toast(outId ? `${name(inId)} נכנס, ${name(outId)} יצא` : `${name(inId)} נכנס`)
+                onClose()
+              }
+            }}
+          >
+            ביצוע החילוף
+          </button>
+        </>
+      }
+    >
+      <div className="grid gap-5">
+        {list(bench, inId, setIn, 'נכנס')}
+        {court.length > 0 && list(court, outId, setOut, full ? 'יוצא' : 'יוצא (לא חובה, יש מקום פנוי)')}
+      </div>
+    </Modal>
   )
 }
