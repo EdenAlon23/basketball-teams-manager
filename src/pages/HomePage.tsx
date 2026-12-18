@@ -1,0 +1,164 @@
+import { useMemo } from 'react'
+import { Link } from 'react-router'
+import { Avatar } from '../components/Avatar'
+import { Ball } from '../components/Ball'
+import { Icon } from '../components/Icon'
+import { TeamName } from '../components/TeamBadge'
+import { mvp, playerTotals, standings } from '../domain/stats'
+import { usePlayerMap } from '../store/selectors'
+import { useData } from '../store/useData'
+import { dateLabel, oneDecimal } from '../utils/format'
+
+export function HomePage() {
+  const players = useData((s) => s.players)
+  const nights = useData((s) => s.nights)
+  const games = useData((s) => s.games)
+  const teams = useData((s) => s.teams)
+  const map = usePlayerMap()
+
+  const open = nights.find((n) => n.status === 'open')
+  const last = nights.find((n) => n.status === 'closed' && games.some((g) => g.nightId === n.id && g.status === 'final'))
+  const lastGames = useMemo(() => games.filter((g) => g.nightId === last?.id), [games, last])
+  const lastTop = standings(lastGames)[0]
+  const lastTeam = teams.find((t) => t.id === lastTop?.teamId)
+  const lastMvp = mvp(lastGames)
+
+  const leaders = useMemo(
+    () =>
+      [...playerTotals(games).values()]
+        .filter((t) => t.games >= 2)
+        .sort((a, b) => b.line.pts / b.games - a.line.pts / a.games)
+        .slice(0, 5),
+    [games],
+  )
+  const finals = games.filter((g) => g.status === 'final').length
+
+  return (
+    <>
+      {/* hero: the court is the picture */}
+      <section className="relative -mx-4 mb-8 overflow-hidden px-4 pt-6 pb-10 md:mx-0 md:rounded-brand md:border md:border-line md:px-10">
+        <div className="hardwood absolute inset-0 opacity-90" />
+        <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/40 to-transparent" />
+        <svg viewBox="0 0 600 300" className="absolute inset-x-0 bottom-0 mx-auto w-full max-w-4xl opacity-50" aria-hidden="true">
+          <g fill="none" stroke="var(--color-ink)" strokeWidth="3">
+            <path d="M180 300 V150 H420 V300" />
+            <circle cx="300" cy="150" r="60" />
+            <path d="M40 300 C40 40 560 40 560 300" />
+          </g>
+        </svg>
+        <div className="relative grid items-center gap-6 md:grid-cols-[1.3fr_1fr]">
+          <div>
+            <h1 className="text-5xl leading-[1.05] font-black md:text-6xl">
+              כל ערב כדורסל,
+              <br />
+              <span className="text-ball">עם סטטיסטיקות של NBA.</span>
+            </h1>
+            <p className="mt-3 max-w-md text-lg text-ink/85">חלוקת קבוצות הוגנת, שעון משחק, ניקוד לכל שחקן, MVP וסיכום לשיתוף בקבוצה.</p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              {open ? (
+                <Link to={`/nights/${open.id}`} className="btn btn-primary text-lg">
+                  <Icon name="play" size={18} /> המשך ל{open.title}
+                </Link>
+              ) : (
+                <Link to="/nights/new" className="btn btn-primary text-lg">
+                  <Icon name="plus" size={18} /> פתיחת ערב חדש
+                </Link>
+              )}
+              <Link to="/timer" className="btn bg-bg/60 backdrop-blur">
+                <Icon name="timer" size={18} /> שעון ושעון עצר
+              </Link>
+            </div>
+          </div>
+          <div className="relative hidden h-64 md:block" aria-hidden="true">
+            <div className="absolute start-1/2 bottom-4 h-4 w-28 -translate-x-1/2 rounded-full bg-black/50 blur-md" />
+            <div className="animate-bounce-ball absolute start-1/2 bottom-6 -translate-x-1/2">
+              <Ball size={150} />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="stagger mb-8 grid grid-cols-3 gap-3">
+        {[
+          ['שחקנים', players.length, '/players'],
+          ['ערבים', nights.length, '/nights'],
+          ['משחקים', finals, '/stats'],
+        ].map(([label, value, to]) => (
+          <Link key={String(label)} to={String(to)} className="card p-4 text-center transition hover:border-ball">
+            <p className="text-4xl font-black text-ball">{value}</p>
+            <p className="text-sm text-muted">{label}</p>
+          </Link>
+        ))}
+      </section>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {last && (
+          <Link to={`/nights/${last.id}/summary`} className="card group p-5 transition hover:border-ball">
+            <p className="text-sm text-muted">הערב האחרון · {dateLabel(last.date)}</p>
+            <h2 className="mb-4 text-2xl font-black">{last.title}</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-panel-2 p-3">
+                <p className="mb-1 flex items-center gap-1 text-sm font-bold text-led">
+                  <Icon name="trophy" size={16} /> מנצחת
+                </p>
+                {lastTeam && lastTop ? (
+                  <>
+                    <TeamName name={lastTeam.name} color={lastTeam.color} />
+                    <p className="text-sm text-muted">
+                      {lastTop.wins}-{lastTop.losses}
+                    </p>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </div>
+              <div className="flex items-center gap-3 rounded-xl bg-panel-2 p-3">
+                {lastMvp && <Avatar playerId={lastMvp.playerId} name={map.get(lastMvp.playerId)?.name ?? '?'} />}
+                <div>
+                  <p className="text-sm font-bold text-led">MVP</p>
+                  <p className="font-bold">{lastMvp ? (map.get(lastMvp.playerId)?.name ?? 'לשעבר') : '—'}</p>
+                </div>
+              </div>
+            </div>
+            <p className="mt-3 text-sm text-ball group-hover:underline">לסיכום המלא ←</p>
+          </Link>
+        )}
+
+        <section className="card p-5">
+          <h2 className="mb-3 text-xl font-bold">קלעים מובילים (ממוצע)</h2>
+          {leaders.length === 0 ? (
+            <p className="text-muted">יופיע אחרי שני משחקים לשחקן.</p>
+          ) : (
+            <ol className="grid gap-2">
+              {leaders.map((t, i) => (
+                <li key={t.playerId}>
+                  <Link to={`/players/${t.playerId}`} className="flex items-center gap-3 rounded-xl p-1 hover:bg-panel-2">
+                    <span className={`w-5 text-center font-black ${i === 0 ? 'text-ball' : 'text-muted'}`}>{i + 1}</span>
+                    <Avatar playerId={t.playerId} name={map.get(t.playerId)?.name ?? '?'} size="sm" />
+                    <span className="flex-1 font-medium">{map.get(t.playerId)?.name ?? 'לשעבר'}</span>
+                    <span className="font-black tabular-nums">{oneDecimal(t.line.pts / t.games)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
+
+      {players.length === 0 && (
+        <section className="card mt-6 p-6 text-center">
+          <p className="text-lg font-bold">מתחילים מאפס?</p>
+          <p className="mb-4 text-muted">אפשר להוסיף שחקנים, או לטעון נתוני דוגמה כדי לראות איך הכל נראה.</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to="/players" className="btn btn-primary">
+              הוספת שחקנים
+            </Link>
+            <Link to="/admin" className="btn">
+              נתוני דוגמה בעמוד הניהול
+            </Link>
+          </div>
+        </section>
+      )}
+    </>
+  )
+}

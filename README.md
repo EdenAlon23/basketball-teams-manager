@@ -1,0 +1,43 @@
+# ערב כדורסל · Basketball Night
+
+A mobile-first, Hebrew (RTL) web app for running amateur basketball nights: player database with photos,
+fair team shuffles, live game clock and scoring per player, fouls, night standings, winner of the night,
+MVP, shareable summaries, and career stats including "who plays most like whom".
+
+Data is local-first: everything lives in the browser of the scorekeeper's phone (works offline in the gym,
+no sign-up). Backup/restore moves data between devices. Cloud accounts are a planned next version.
+
+## Features
+- **Formats**: 1 על 1, 2 על 2, 3X3, 4 על 4, 5X5, with per-format defaults (minutes, target score, 1/2 or 2/3 scoring).
+- **Players**: photo (resized to 256px JPEG on device), position, jersey, height, skill 1–10.
+- **Shuffle**: balanced by skill (LPT greedy + variance-reducing swaps), by position (guards/forwards/bigs spread evenly), or random; fixed team size with bench, or everyone plays.
+- **Live game**: countdown or count-up clock, shot clock, per-player stats (1/2/3, misses, reb, ast, stl, blk, tov, fouls), undo, foul-out warning, target-score and buzzer prompts, on-court/bench for minutes, screen wake lock.
+- **Night**: "winner stays" next-matchup suggestion, standings, games list, summary with winning team and MVP, share as image or WhatsApp text.
+- **Stats**: leaderboards per game / per 10 minutes / totals, team records, per-minute similarity between players (z-scored cosine).
+- **Admin**: defaults, foul limit, shot clock, sounds, PIN lock (SHA-256), backup/restore with schema validation, sample data, reset.
+- **Motion**: entry animation (court lines, ball into the hoop, net swish), page transitions, score pops, shuffle animation, confetti. All disabled under `prefers-reduced-motion`.
+
+## Stack
+Vite + React 19 + strict TypeScript, Tailwind CSS v4 (design tokens in `src/index.css`), Zustand (persisted state),
+Zod (backup validation), React Router (hash routing, so any static host works), Vitest.
+
+```
+src/models     domain types (map 1:1 to future backend DTOs)
+src/domain     pure logic: shuffle, stats, MVP, similarity, rotation (no I/O, fully unit-tested)
+src/store      Zustand stores + selectors (event-sourced games: undo = drop last event)
+src/services   backup validation, sample data, share image/text
+src/components reusable UI
+src/pages      screens
+src/hooks      clock ticker, wake lock
+src/utils      formatting, labels, image resize, sound, hashing
+tests/         Vitest
+```
+
+## Develop
+```
+npm install
+npm run dev        # http://localhost:5173
+npm test
+npm run check      # typecheck + tests + production build
+```
+Deploys as static files (`dist/`) to any host (Vercel, Netlify, GitHub Pages).

@@ -1,0 +1,128 @@
+import { z } from 'zod'
+import { GAME_FORMATS, POSITIONS, STAT_KINDS, TEAM_COLORS, type AppData } from '../models'
+
+// A backup file comes from outside the app (another phone, an edited file), so it is untrusted input:
+// validate its full shape before it can replace local data. Strings are length-capped so a crafted file
+// can't blow up storage; React escapes all text on render, so no HTML from a file is ever executed.
+
+const id = z.string().min(1).max(64)
+const name = z.string().max(60)
+const side = z.object({
+  teamId: id,
+  name,
+  color: z.enum(TEAM_COLORS),
+  playerIds: z.array(id).max(30),
+})
+
+const schema = z.object({
+  version: z.literal(1),
+  players: z
+    .array(
+      z.object({
+        id,
+        name: name.min(1),
+        nickname: name,
+        jerseyNumber: z.number().int().min(0).max(99).nullable(),
+        position: z.enum(POSITIONS),
+        skill: z.number().min(1).max(10),
+        heightCm: z.number().min(100).max(250).nullable(),
+        createdAt: z.number(),
+      }),
+    )
+    .max(500),
+  teams: z
+    .array(
+      z.object({
+        id,
+        name,
+        color: z.enum(TEAM_COLORS),
+        playerIds: z.array(id).max(30),
+        saved: z.boolean(),
+        createdAt: z.number(),
+      }),
+    )
+    .max(2000),
+  nights: z
+    .array(
+      z.object({
+        id,
+        title: z.string().max(80),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        location: z.string().max(80),
+        format: z.enum(GAME_FORMATS),
+        scoring: z.enum(['classic', 'street']),
+        gameMinutes: z.number().min(0).max(60),
+        targetScore: z.number().int().min(1).max(200).nullable(),
+        shuffleMode: z.enum(['random', 'balanced', 'positions']),
+        attendeeIds: z.array(id).max(200),
+        teamIds: z.array(id).max(50),
+        gameIds: z.array(id).max(500),
+        status: z.enum(['open', 'closed']),
+        createdAt: z.number(),
+      }),
+    )
+    .max(2000),
+  games: z
+    .array(
+      z.object({
+        id,
+        nightId: id.nullable(),
+        format: z.enum(GAME_FORMATS),
+        scoring: z.enum(['classic', 'street']),
+        home: side,
+        away: side,
+        durationSec: z.number().min(0).max(3600),
+        targetScore: z.number().int().min(1).max(200).nullable(),
+        elapsedSec: z.number().min(0).max(36000),
+        secondsPlayed: z.record(id, z.number().min(0)),
+        onCourt: z.array(id).max(30),
+        events: z
+          .array(
+            z.object({
+              id,
+              side: z.enum(['home', 'away']),
+              playerId: id.nullable(),
+              kind: z.enum(STAT_KINDS),
+              atSec: z.number().min(0),
+              createdAt: z.number(),
+            }),
+          )
+          .max(2000),
+        status: z.enum(['ready', 'live', 'final']),
+        startedAt: z.number().nullable(),
+        endedAt: z.number().nullable(),
+        createdAt: z.number(),
+      }),
+    )
+    .max(10000),
+  settings: z.object({
+    defaultFormat: z.enum(GAME_FORMATS),
+    defaultScoring: z.enum(['classic', 'street']),
+    defaultGameMinutes: z.number().min(0).max(60),
+    defaultTargetScore: z.number().int().min(1).max(200).nullable(),
+    foulLimit: z.number().int().min(1).max(20),
+    shotClockSec: z.number().int().min(0).max(60),
+    sound: z.boolean(),
+    adminPinHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    introSeen: z.boolean(),
+  }),
+  photos: z.record(id, z.string().startsWith('data:image/jpeg;base64,').max(200_000)),
+})
+
+export type ParseResult = { ok: true; data: AppData } | { ok: false; error: string }
+
+export function parseBackup(text: string): ParseResult {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { ok: false, error: 'הקובץ אינו JSON תקין' }
+  }
+  const r = schema.safeParse(raw)
+  if (!r.success) return { ok: false, error: `הקובץ לא במבנה הנכון (${r.error.issues[0]?.path.join('.') ?? ''})` }
+  return { ok: true, data: r.data }
+}
+
+export function serializeBackup(data: AppData): string {
+  return JSON.stringify(data)
+}
