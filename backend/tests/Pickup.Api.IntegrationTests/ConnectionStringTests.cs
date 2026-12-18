@@ -43,4 +43,12 @@ public sealed class ConnectionStringTests
         Assert.Equal("localhost", result.Host);
         Assert.Equal("p", result.Password);
     }
+
+    [Fact]
+    public void Describe_never_contains_the_password()
+    {
+        var shape = ConnectionStrings.Describe("Host=ep-x.neon.tech;Database=neondb;Username=u;Password=SuperSecret123");
+        Assert.DoesNotContain("SuperSecret123", shape, StringComparison.Ordinal);
+        Assert.Contains("Password", shape, StringComparison.Ordinal);
+    }
 }

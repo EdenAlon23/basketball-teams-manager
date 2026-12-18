@@ -21,7 +21,8 @@ public static class ConnectionStrings
             catch (ArgumentException)
             {
                 throw new InvalidOperationException(
-                    "ConnectionStrings:Default is not a valid connection string. Paste either the postgresql:// URL or Host=...;Database=...;Username=...;Password=... without quotes.");
+                    "ConnectionStrings:Default is not a valid connection string. Paste either the postgresql:// URL or Host=...;Database=...;Username=...;Password=... without quotes. "
+                    + Describe(value));
             }
         }
 
@@ -68,6 +69,23 @@ public static class ConnectionStrings
         }
 
         return s;
+    }
+
+    /// <summary>
+    /// A shape of the value that is safe to log: its length, line count, how it starts (only when it starts with a
+    /// known non-secret prefix) and the key names it holds. Never any value text, so the password cannot leak.
+    /// </summary>
+    public static string Describe(string value)
+    {
+        var lines = value.Split('\n').Length;
+        var trimmed = value.Trim();
+        string[] knownPrefixes = ["postgres://", "postgresql://", "host=", "server=", "psql", "\"", "'", "data source="];
+        var prefix = knownPrefixes.FirstOrDefault(p => trimmed.StartsWith(p, StringComparison.OrdinalIgnoreCase)) ?? "(other)";
+        var keys = trimmed.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(kv => kv.Length == 2 && kv[0].Trim().Length is > 0 and <= 24 && kv[0].Trim().All(c => char.IsLetter(c) || c == ' '))
+            .Select(kv => kv[0].Trim());
+        return $"Shape: length={value.Length}, lines={lines}, starts with {prefix}, keys=[{string.Join(",", keys)}].";
     }
 
     private static SslMode? SslModeFrom(string query)
