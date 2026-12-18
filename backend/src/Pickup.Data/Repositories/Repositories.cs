@@ -75,6 +75,9 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
     public Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
         db.Memberships.FirstOrDefaultAsync(m => m.OrganizationId == organizationId && m.UserId == userId, ct);
 
+    public async Task<IReadOnlyList<MemberPlayerView>> ListMembersWithPlayerAsync(Guid organizationId, CancellationToken ct) =>
+        await db.Memberships.AsNoTracking().Where(m => m.OrganizationId == organizationId).Select(m => new MemberPlayerView(m.UserId, m.PlayerRef)).ToListAsync(ct);
+
     public async Task<IReadOnlyList<MemberView>> ListMembersAsync(Guid organizationId, CancellationToken ct) =>
         await db.Memberships.AsNoTracking()
             .Where(m => m.OrganizationId == organizationId)
@@ -101,4 +104,26 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
     public void Remove(Membership membership) => db.Memberships.Remove(membership);
 
     public void Add(Invitation invitation) => db.Invitations.Add(invitation);
+}
+
+internal sealed class RsvpRepository(PickupDbContext db) : IRsvpRepository
+{
+    public Task<NightRsvpLink?> GetLinkByHashAsync(string tokenHash, CancellationToken ct) =>
+        db.NightRsvpLinks.FirstOrDefaultAsync(l => l.TokenHash == tokenHash, ct);
+
+    public Task<NightRsvpLink?> GetLatestLinkAsync(Guid organizationId, string nightRef, CancellationToken ct) =>
+        db.NightRsvpLinks.Where(l => l.OrganizationId == organizationId && l.NightRef == nightRef).OrderByDescending(l => l.CreatedAt).FirstOrDefaultAsync(ct);
+
+    public async Task<IReadOnlyList<NightRsvpLink>> ListUsableLinksAsync(Guid organizationId, string nightRef, DateTimeOffset now, CancellationToken ct) =>
+        await db.NightRsvpLinks.Where(l => l.OrganizationId == organizationId && l.NightRef == nightRef && l.RevokedAt == null && l.ExpiresAt > now).ToListAsync(ct);
+
+    public Task<NightRsvp?> GetAsync(Guid organizationId, string nightRef, Guid userId, CancellationToken ct) =>
+        db.NightRsvps.FirstOrDefaultAsync(r => r.OrganizationId == organizationId && r.NightRef == nightRef && r.UserId == userId, ct);
+
+    public async Task<IReadOnlyList<NightRsvp>> ListAsync(Guid organizationId, string nightRef, CancellationToken ct) =>
+        await db.NightRsvps.AsNoTracking().Where(r => r.OrganizationId == organizationId && r.NightRef == nightRef).OrderBy(r => r.RespondedAt).ToListAsync(ct);
+
+    public void Add(NightRsvpLink link) => db.NightRsvpLinks.Add(link);
+
+    public void Add(NightRsvp rsvp) => db.NightRsvps.Add(rsvp);
 }

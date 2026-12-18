@@ -85,6 +85,37 @@ internal sealed class GameRecorderConfiguration : IEntityTypeConfiguration<GameR
     }
 }
 
+internal sealed class NightRsvpLinkConfiguration : IEntityTypeConfiguration<NightRsvpLink>
+{
+    public void Configure(EntityTypeBuilder<NightRsvpLink> b)
+    {
+        b.ToTable("night_rsvp_links");
+        b.HasKey(l => l.Id);
+        b.Property(l => l.NightRef).HasMaxLength(GameRecorder.MaxGameIdLength).IsRequired();
+        b.Property(l => l.Title).HasMaxLength(NightRsvpLink.MaxTitleLength).IsRequired();
+        b.Property(l => l.Location).HasMaxLength(NightRsvpLink.MaxLocationLength);
+        b.Property(l => l.TokenHash).HasMaxLength(64).IsRequired();
+        b.HasIndex(l => l.TokenHash).IsUnique();
+        b.HasIndex(l => new { l.OrganizationId, l.NightRef });
+        b.HasOne<Organization>().WithMany().HasForeignKey(l => l.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(l => l.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class NightRsvpConfiguration : IEntityTypeConfiguration<NightRsvp>
+{
+    public void Configure(EntityTypeBuilder<NightRsvp> b)
+    {
+        b.ToTable("night_rsvps");
+        b.HasKey(r => new { r.OrganizationId, r.NightRef, r.UserId });
+        b.Property(r => r.NightRef).HasMaxLength(GameRecorder.MaxGameIdLength);
+        b.Property(r => r.DisplayName).HasMaxLength(200).IsRequired();
+        b.Property(r => r.Status).HasConversion<string>().HasMaxLength(16);
+        b.HasOne<Organization>().WithMany().HasForeignKey(r => r.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class TeamWorkspaceConfiguration : IEntityTypeConfiguration<TeamWorkspace>
 {
     public void Configure(EntityTypeBuilder<TeamWorkspace> b)

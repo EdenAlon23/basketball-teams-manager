@@ -13,6 +13,8 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<Membership> Memberships => Set<Membership>();
 
     public DbSet<GameRecorder> GameRecorders => Set<GameRecorder>();
+    public DbSet<NightRsvpLink> NightRsvpLinks => Set<NightRsvpLink>();
+    public DbSet<NightRsvp> NightRsvps => Set<NightRsvp>();
     public DbSet<Invitation> Invitations => Set<Invitation>();
     public DbSet<Player> Players => Set<Player>();
     public DbSet<Club> Clubs => Set<Club>();

@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<IWorkspaceService, WorkspaceService>();
         services.AddScoped<IGameRecorderService, GameRecorderService>();
         services.AddScoped<Profiles.IProfileService, Profiles.ProfileService>();
+        services.AddScoped<Rsvps.IRsvpService, Rsvps.RsvpService>();
         return services;
     }
 }

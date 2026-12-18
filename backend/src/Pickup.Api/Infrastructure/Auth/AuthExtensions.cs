@@ -44,4 +44,8 @@ internal static class AuthExtensions
         Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var id)
             ? id
             : throw new InvalidOperationException("Authenticated principal has no valid 'sub' claim.");
+
+    /// <summary>The signed-in user on an endpoint that also serves anonymous callers, else null.</summary>
+    public static Guid? TryGetUserId(this ClaimsPrincipal principal) =>
+        principal.Identity?.IsAuthenticated == true && Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub), out var id) ? id : null;
 }

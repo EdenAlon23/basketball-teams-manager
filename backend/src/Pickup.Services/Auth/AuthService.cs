@@ -21,6 +21,9 @@ public interface IAuthService
     /// <summary>Creates a personal player profile from an invite link, joins that team, and signs in.</summary>
     Task<AuthResult> RegisterWithInviteAsync(InviteRegisterRequest request, string? ipAddress, CancellationToken ct);
 
+    /// <summary>A new profile from a session's "are you coming" link: creates it and joins that team.</summary>
+    Task<AuthResult> RegisterWithRsvpAsync(RsvpRegisterRequest request, string? ipAddress, CancellationToken ct);
+
     Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct);
 
     Task LogoutAsync(string? rawRefreshToken, CancellationToken ct);
@@ -41,7 +44,9 @@ internal sealed class AuthService(
     IValidator<TeamRegisterRequest> teamRegisterValidator,
     IValidator<TeamLoginRequest> teamLoginValidator,
     IValidator<InviteRegisterRequest> inviteRegisterValidator,
+    IValidator<RsvpRegisterRequest> rsvpRegisterValidator,
     Organizations.IOrganizationService organizationService,
+    Rsvps.IRsvpService rsvpService,
     IClock clock) : IAuthService
 {
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
@@ -123,7 +128,23 @@ internal sealed class AuthService(
         await inviteRegisterValidator.EnsureValidAsync(request, ct);
         // Check the link before creating anything, so a wrong or expired code leaves no account behind.
         await organizationService.PreviewInvitationAsync(request.Token, ct);
-        var username = NormalizeUsername(request.Username.Trim());
+        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, ipAddress, ct);
+        await organizationService.AcceptInvitationAsync(user.Id, new AcceptInvitationRequest(request.Token), ct);
+        return result;
+    }
+
+    public async Task<AuthResult> RegisterWithRsvpAsync(RsvpRegisterRequest request, string? ipAddress, CancellationToken ct)
+    {
+        await rsvpRegisterValidator.EnsureValidAsync(request, ct);
+        await rsvpService.EnsureUsableAsync(request.Token, ct);
+        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, ipAddress, ct);
+        await rsvpService.JoinAsync(user.Id, request.Token, ct);
+        return result;
+    }
+
+    private async Task<(User User, AuthResult Result)> CreateProfileAsync(string displayName, string rawUsername, string password, string? ipAddress, CancellationToken ct)
+    {
+        var username = NormalizeUsername(rawUsername.Trim());
         if (await users.UsernameExistsAsync(username, ct))
         {
             throw new ConflictException("This username is already taken.");
@@ -134,16 +155,15 @@ internal sealed class AuthService(
         {
             Id = Guid.CreateVersion7(),
             Username = username,
-            FullName = request.DisplayName.Trim(),
-            PasswordHash = passwordHasher.Hash(request.Password),
+            FullName = displayName.Trim(),
+            PasswordHash = passwordHasher.Hash(password),
             CreatedAt = now,
             LastLoginAt = now,
         };
         users.Add(user);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
-        await organizationService.AcceptInvitationAsync(user.Id, new AcceptInvitationRequest(request.Token), ct);
-        return result;
+        return (user, result);
     }
 
     public async Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct)

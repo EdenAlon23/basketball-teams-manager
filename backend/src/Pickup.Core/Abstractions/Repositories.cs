@@ -28,6 +28,8 @@ public interface IRefreshTokenRepository
 
 public sealed record MembershipView(Guid OrganizationId, string OrganizationName, string Slug, Enums.OrgRole Role, string? PlayerRef);
 
+public sealed record MemberPlayerView(Guid UserId, string? PlayerRef);
+
 public sealed record MemberView(Guid UserId, string FullName, string? Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
 
 public interface IGameRecorderRepository
@@ -41,6 +43,24 @@ public interface IGameRecorderRepository
     void Remove(GameRecorder recorder);
 }
 
+public interface IRsvpRepository
+{
+    Task<NightRsvpLink?> GetLinkByHashAsync(string tokenHash, CancellationToken ct);
+
+    /// <summary>The newest link of a session (revoked or not), or null.</summary>
+    Task<NightRsvpLink?> GetLatestLinkAsync(Guid organizationId, string nightRef, CancellationToken ct);
+
+    Task<IReadOnlyList<NightRsvpLink>> ListUsableLinksAsync(Guid organizationId, string nightRef, DateTimeOffset now, CancellationToken ct);
+
+    Task<NightRsvp?> GetAsync(Guid organizationId, string nightRef, Guid userId, CancellationToken ct);
+
+    Task<IReadOnlyList<NightRsvp>> ListAsync(Guid organizationId, string nightRef, CancellationToken ct);
+
+    void Add(NightRsvpLink link);
+
+    void Add(NightRsvp rsvp);
+}
+
 public interface IOrganizationRepository
 {
     Task<Organization?> GetByIdAsync(Guid id, CancellationToken ct);
@@ -52,6 +72,8 @@ public interface IOrganizationRepository
     Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct);
 
     Task<IReadOnlyList<MemberView>> ListMembersAsync(Guid organizationId, CancellationToken ct);
+
+    Task<IReadOnlyList<MemberPlayerView>> ListMembersWithPlayerAsync(Guid organizationId, CancellationToken ct);
 
     Task<int> CountOwnersAsync(Guid organizationId, CancellationToken ct);
 
