@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { SkillMeter } from '../components/SkillMeter'
@@ -9,7 +9,7 @@ import { PlayerEditor } from '../components/PlayerEditor'
 import { MIN_MINUTES_FOR_SIMILARITY, similarPlayers } from '../domain/similarity'
 import { impactScore, pct, per10, playerGameLog, playerTotals } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
-import { usePermissions } from '../store/useAccount'
+import { refreshLinks, usePermissions, usePlayerAccess } from '../store/useAccount'
 import { usePhotos, useData } from '../store/useData'
 import { minutes, oneDecimal, pctText } from '../utils/format'
 import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
@@ -18,6 +18,11 @@ export function PlayerPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const perms = usePermissions()
+  const access = usePlayerAccess(id)
+  // Who owns this player can change (a manager approves a claim); fetch it fresh when the page opens.
+  useEffect(() => {
+    void refreshLinks()
+  }, [id])
   const player = useData((s) => s.players.find((p) => p.id === id))
   const games = useData((s) => s.games)
   const removePlayer = useData((s) => s.removePlayer)
@@ -82,10 +87,12 @@ export function PlayerPage() {
             )}
           </div>
           <div className="flex gap-2">
-            <button type="button" className="btn" onClick={() => setEditing(true)}>
-              עריכה
-            </button>
-            {perms.managePlayers && (
+            {access.canEdit && (
+              <button type="button" className="btn" onClick={() => setEditing(true)}>
+                עריכה
+              </button>
+            )}
+            {perms.managePlayers && (!access.owner || perms.manageTeam) && (
               <ConfirmButton
                 label="מחיקה"
                 title="למחוק את השחקן?"

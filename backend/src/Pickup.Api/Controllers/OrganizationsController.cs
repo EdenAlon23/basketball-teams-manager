@@ -79,6 +79,25 @@ public sealed class OrganizationsController(IOrganizationService organizations) 
     public Task<MyOrganizationDto> SetMyPlayer(Guid organizationId, SetMyPlayerRequest request, CancellationToken ct) =>
         organizations.SetMyPlayerAsync(User.GetUserId(), organizationId, request, ct);
 
+    /// <summary>Who claimed which player, approved or not. Any member.</summary>
+    [HttpGet("{organizationId:guid}/player-links")]
+    public Task<IReadOnlyList<PlayerLinkDto>> PlayerLinks(Guid organizationId, CancellationToken ct) =>
+        organizations.ListPlayerLinksAsync(User.GetUserId(), organizationId, ct);
+
+    /// <summary>Team managers and up: confirms that the member really is the player they picked.</summary>
+    [HttpPost("{organizationId:guid}/player-links/{memberUserId:guid}/approve")]
+    public Task<PlayerLinkDto> ApprovePlayerLink(Guid organizationId, Guid memberUserId, CancellationToken ct) =>
+        organizations.ApprovePlayerLinkAsync(User.GetUserId(), organizationId, memberUserId, ct);
+
+    /// <summary>Team managers and up: rejects a claim or unlinks a member from their player.</summary>
+    [HttpDelete("{organizationId:guid}/player-links/{memberUserId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> RemovePlayerLink(Guid organizationId, Guid memberUserId, CancellationToken ct)
+    {
+        await organizations.RemovePlayerLinkAsync(User.GetUserId(), organizationId, memberUserId, ct);
+        return NoContent();
+    }
+
     /// <summary>Joins the organization of a team link, or of an invite sent to the caller's e-mail.</summary>
     [HttpPost("invitations/accept")]
     public Task<MyOrganizationDto> Accept(AcceptInvitationRequest request, CancellationToken ct) =>

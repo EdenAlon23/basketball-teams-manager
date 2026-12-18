@@ -103,7 +103,7 @@ internal sealed class RsvpService(
         await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
         var now = clock.UtcNow;
         var link = await rsvps.GetLatestLinkAsync(organizationId, nightRef, ct);
-        var players = (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).ToDictionary(m => m.UserId, m => m.PlayerRef);
+        var players = (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).ToDictionary(m => m.UserId, m => m.PlayerApproved ? m.PlayerRef : null);
         var answers = await rsvps.ListAsync(organizationId, nightRef, ct);
         return new RsvpBoardDto(
             link is null ? null : new RsvpLinkDto(link.ExpiresAt, link.IsUsable(now), link.JoinCount),

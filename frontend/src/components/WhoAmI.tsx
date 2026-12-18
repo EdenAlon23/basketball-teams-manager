@@ -14,6 +14,7 @@ export function WhoAmI({ onDone }: { onDone?: () => void }) {
   const user = useAccount((s) => s.user)
   const players = useData((s) => s.players)
   const upsertPlayer = useData((s) => s.upsertPlayer)
+  const links = useAccount((s) => s.links)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!team || !user) return null
@@ -44,17 +45,20 @@ export function WhoAmI({ onDone }: { onDone?: () => void }) {
         <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
           {players.map((p) => {
             const mine = team.playerRef === p.id
+            // A player belongs to one profile: someone else's (even waiting for approval) cannot be picked.
+            const takenBy = links.find((l) => l.playerRef === p.id && l.userId !== user.id)?.displayName
             return (
               <li key={p.id}>
                 <button
                   type="button"
                   aria-pressed={mine}
-                  disabled={busy}
+                  disabled={busy || !!takenBy}
                   onClick={() => void pick(p.id)}
-                  className={`flex min-h-11 w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${mine ? 'border-ball bg-ball/15' : 'border-line hover:border-ball'}`}
+                  className={`flex min-h-11 w-full flex-col items-center gap-1 rounded-xl border p-2 transition disabled:opacity-40 ${mine ? 'border-ball bg-ball/15' : 'border-line hover:border-ball'}`}
                 >
                   <Avatar playerId={p.id} name={p.name} size="sm" />
                   <span className="w-full truncate text-center text-sm">{p.name}</span>
+                  {takenBy && <span className="w-full truncate text-center text-[10px] text-muted">של {takenBy}</span>}
                 </button>
               </li>
             )
@@ -75,6 +79,7 @@ export function WhoAmI({ onDone }: { onDone?: () => void }) {
           </button>
         )}
       </div>
+      <p className="text-xs text-muted">מנהל הקבוצה מאשר את הבחירה, ורק אז היא נכנסת לפרופיל שלך.</p>
       {!canAdd && <p className="text-xs text-muted">לא מוצאים את עצמכם? בקשו ממנהל הקבוצה להוסיף אתכם, ואז חזרו לבחור.</p>}
       {error && (
         <p role="alert" className="text-sm text-bad">

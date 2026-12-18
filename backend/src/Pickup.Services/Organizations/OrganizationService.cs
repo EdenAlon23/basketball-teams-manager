@@ -35,6 +35,12 @@ public interface IOrganizationService
     Task<InvitationPreviewDto> PreviewInvitationAsync(string token, CancellationToken ct);
 
     Task<MyOrganizationDto> SetMyPlayerAsync(Guid userId, Guid organizationId, SetMyPlayerRequest request, CancellationToken ct);
+
+    Task<IReadOnlyList<PlayerLinkDto>> ListPlayerLinksAsync(Guid userId, Guid organizationId, CancellationToken ct);
+
+    Task<PlayerLinkDto> ApprovePlayerLinkAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct);
+
+    Task RemovePlayerLinkAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct);
 }
 
 internal sealed class OrganizationService(
@@ -82,7 +88,7 @@ internal sealed class OrganizationService(
     }
 
     public async Task<IReadOnlyList<MyOrganizationDto>> ListMineAsync(Guid userId, CancellationToken ct) =>
-        [.. (await organizations.ListForUserAsync(userId, ct)).Select(m => new MyOrganizationDto(m.OrganizationId, m.OrganizationName, m.Slug, m.Role, m.PlayerRef))];
+        [.. (await organizations.ListForUserAsync(userId, ct)).Select(m => new MyOrganizationDto(m.OrganizationId, m.OrganizationName, m.Slug, m.Role, m.PlayerRef, m.PlayerApproved))];
 
     public async Task<OrganizationDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct)
     {
@@ -215,7 +221,7 @@ internal sealed class OrganizationService(
         }
 
         await unitOfWork.SaveChangesAsync(ct);
-        return new MyOrganizationDto(org.Id, org.Name, org.Slug, existing is null ? invitation.Role : existing.Role, existing?.PlayerRef);
+        return new MyOrganizationDto(org.Id, org.Name, org.Slug, existing is null ? invitation.Role : existing.Role, existing?.PlayerRef, existing?.PlayerApproved ?? false);
     }
 
     public async Task<MyOrganizationDto> SetMyPlayerAsync(Guid userId, Guid organizationId, SetMyPlayerRequest request, CancellationToken ct)
@@ -227,12 +233,65 @@ internal sealed class OrganizationService(
             throw new RequestValidationException(new Dictionary<string, string[]> { ["playerRef"] = ["Not a valid player id."] });
         }
 
-        // Any member may say which player is them; it changes nothing in the team's data.
+        // Any member may say which player is them, but a player belongs to one profile only, and the claim gives
+        // no rights until a team manager approves it (a manager's own claim needs no one else).
         var membership = await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
+        if (playerRef is not null && playerRef != membership.PlayerRef)
+        {
+            var taken = (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).Any(m => m.UserId != userId && m.PlayerRef == playerRef);
+            if (taken)
+            {
+                throw new ConflictException("This player is already linked to another profile.");
+            }
+
+            membership.PlayerApproved = membership.Role >= PlayerLinkApproverRole;
+        }
+        else if (playerRef is null)
+        {
+            membership.PlayerApproved = false;
+        }
+
         membership.PlayerRef = playerRef;
         await unitOfWork.SaveChangesAsync(ct);
         var org = await organizations.GetByIdAsync(organizationId, ct) ?? throw new NotFoundException(nameof(Organization), organizationId);
-        return new MyOrganizationDto(org.Id, org.Name, org.Slug, membership.Role, membership.PlayerRef);
+        return new MyOrganizationDto(org.Id, org.Name, org.Slug, membership.Role, membership.PlayerRef, membership.PlayerApproved);
+    }
+
+    /// <summary>Team managers and up confirm (or reject) that a member really is the player they picked.</summary>
+    public const OrgRole PlayerLinkApproverRole = OrgRole.TeamManager;
+
+    public async Task<IReadOnlyList<PlayerLinkDto>> ListPlayerLinksAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        // Members see who is which player, so the app knows whose profile each player is.
+        await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
+        return [.. (await organizations.ListMembersWithPlayerAsync(organizationId, ct))
+            .Where(m => m.PlayerRef is not null)
+            .Select(m => new PlayerLinkDto(m.UserId, m.FullName, m.PlayerRef!, m.PlayerApproved))];
+    }
+
+    public async Task<PlayerLinkDto> ApprovePlayerLinkAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, PlayerLinkApproverRole, ct);
+        var member = await organizations.GetMembershipAsync(organizationId, memberUserId, ct);
+        if (member?.PlayerRef is null)
+        {
+            throw new NotFoundException("PlayerLink", memberUserId);
+        }
+
+        member.PlayerApproved = true;
+        await unitOfWork.SaveChangesAsync(ct);
+        var user = await users.GetByIdAsync(memberUserId, ct);
+        return new PlayerLinkDto(memberUserId, user?.FullName ?? string.Empty, member.PlayerRef, true);
+    }
+
+    /// <summary>Rejects a pending claim or removes an approved one; the member can pick again.</summary>
+    public async Task RemovePlayerLinkAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, PlayerLinkApproverRole, ct);
+        var member = await organizations.GetMembershipAsync(organizationId, memberUserId, ct) ?? throw new NotFoundException("PlayerLink", memberUserId);
+        member.PlayerRef = null;
+        member.PlayerApproved = false;
+        await unitOfWork.SaveChangesAsync(ct);
     }
 
     public async Task<InvitationPreviewDto> PreviewInvitationAsync(string token, CancellationToken ct)

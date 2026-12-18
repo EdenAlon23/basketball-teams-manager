@@ -9,7 +9,10 @@ public sealed record UpdateOrganizationRequest(string Name, bool PublicPagesEnab
 
 public sealed record OrganizationDto(Guid Id, string Name, string Slug, bool PublicPagesEnabled, OrgRole MyRole);
 
-public sealed record MyOrganizationDto(Guid Id, string Name, string Slug, OrgRole Role, string? PlayerRef = null);
+public sealed record MyOrganizationDto(Guid Id, string Name, string Slug, OrgRole Role, string? PlayerRef = null, bool PlayerApproved = false);
+
+/// <summary>Who said which player is them, and whether a team manager confirmed it.</summary>
+public sealed record PlayerLinkDto(Guid UserId, string DisplayName, string PlayerRef, bool Approved);
 
 /// <summary>Links the caller to their player in the team's data; null unlinks.</summary>
 public sealed record SetMyPlayerRequest(string? PlayerRef);

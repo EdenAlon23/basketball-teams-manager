@@ -1,4 +1,7 @@
-import { useMemo } from 'react'
+import { PlayerLinkRequests } from '../components/PlayerLinkRequests'
+import { roleAtLeast } from '../services/api'
+import { activeTeam, refreshLinks, useAccount } from '../store/useAccount'
+import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { Ball } from '../components/Ball'
@@ -31,10 +34,26 @@ export function HomePage() {
         .slice(0, 5),
     [games],
   )
+  const pendingLinks = useAccount((s) => {
+    const team = activeTeam(s)
+    return team && roleAtLeast(team.role, 'TeamManager') ? s.links.filter((l) => !l.approved).length : 0
+  })
+  // Managers see new "this is me" requests as soon as they open the app.
+  useEffect(() => {
+    void refreshLinks()
+  }, [])
   const finals = games.filter((g) => g.status === 'final').length
 
   return (
     <>
+      {pendingLinks > 0 && (
+        <section className="card mb-6 border-led p-4" aria-labelledby="pending-links">
+          <h2 id="pending-links" className="mb-2 font-bold">
+            {pendingLinks === 1 ? 'בקשה אחת לקישור שחקן מחכה לך' : `${pendingLinks} בקשות לקישור שחקן מחכות לך`}
+          </h2>
+          <PlayerLinkRequests pendingOnly />
+        </section>
+      )}
       {/* hero: the court is the picture */}
       <section className="relative -mx-4 mb-8 overflow-hidden px-4 pt-6 pb-10 md:mx-0 md:rounded-brand md:border md:border-line md:px-10">
         <div className="hardwood absolute inset-0 opacity-90" />

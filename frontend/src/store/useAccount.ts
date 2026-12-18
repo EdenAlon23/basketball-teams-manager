@@ -26,6 +26,8 @@ interface AccountState {
   lastSyncedAt: number | null
   /** Team data that is waiting for the person to choose: replace this device, or merge both. */
   pendingChoice: { teamId: string; version: number; data: AppData } | null
+  /** Who claimed which player in the active team (approved or waiting for a manager). */
+  links: api.PlayerLink[]
 }
 
 const DEBOUNCE_MS = 1500
@@ -43,6 +45,7 @@ export const useAccount = create<AccountState>()(
       sync: 'idle',
       lastSyncedAt: null,
       pendingChoice: null,
+      links: [],
     }),
     {
       name: 'pickup:account',
@@ -162,9 +165,22 @@ function schedulePush(): void {
 // ---- loading ----
 
 /** Gets newer team data from the server when this device has nothing unsaved. */
+/** Reloads who claimed which player. Failures keep the last list: it only shapes what the app offers. */
+export async function refreshLinks(): Promise<void> {
+  const teamId = get().activeTeamId
+  if (!get().user || !teamId) return
+  try {
+    const links = await api.listPlayerLinks(teamId)
+    if (get().activeTeamId === teamId) set({ links })
+  } catch {
+    /* offline or an older server */
+  }
+}
+
 export async function pull(): Promise<void> {
   const { activeTeamId, user, dirty, version } = get()
   if (!user || !activeTeamId) return
+  void refreshLinks()
   if (dirty && canWrite()) return pushNow()
   try {
     const remote = await api.getWorkspace(activeTeamId)
@@ -185,7 +201,8 @@ export async function pull(): Promise<void> {
  * from before the account (Eden's players): an empty team takes it as is, a team with data asks first.
  */
 async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
-  set({ activeTeamId: teamId, pendingChoice: null, sync: 'saving' })
+  set({ activeTeamId: teamId, pendingChoice: null, sync: 'saving', links: [] })
+  void refreshLinks()
   const remote = await api.getWorkspace(teamId)
   const data = parseRemote(remote)
   const local = exportAll()
@@ -248,10 +265,41 @@ export async function createAndOpenTeam(name: string): Promise<void> {
   await openTeam(team.id, false)
 }
 
-/** Records which player in the active team is the signed-in person. */
-export async function linkMyPlayer(teamId: string, playerRef: string | null): Promise<void> {
+/** Records which player in the active team is the signed-in person (waits for a manager unless they are one). */
+export async function linkMyPlayer(teamId: string, playerRef: string | null): Promise<api.MyTeam> {
   const updated = await api.setMyPlayer(teamId, playerRef)
-  set({ teams: get().teams.map((t) => (t.id === teamId ? { ...t, playerRef: updated.playerRef ?? null } : t)) })
+  set({
+    teams: get().teams.map((t) => (t.id === teamId ? { ...t, playerRef: updated.playerRef ?? null, playerApproved: updated.playerApproved ?? false } : t)),
+  })
+  void refreshLinks()
+  return updated
+}
+
+export interface PlayerAccess {
+  /** May change this player's details and photo. */
+  canEdit: boolean
+  /** The member whose approved profile this player is (not the viewer), if any. */
+  owner: string | null
+  /** Someone claimed this player and is waiting for a manager. */
+  pendingBy: string | null
+}
+
+/**
+ * Who may edit a player: the person whose approved profile it is, only them; a player nobody owns yet, coaches
+ * and up. Without an account (this device only) everything is allowed. The server enforces the same rule.
+ */
+export function playerAccess(s: AccountState, playerId: string): PlayerAccess {
+  const team = activeTeam(s)
+  if (s.status !== 'signedIn' || !team) return { canEdit: true, owner: null, pendingBy: null }
+  const link = s.links.find((l) => l.playerRef === playerId)
+  const mine = !!s.user && link?.userId === s.user.id
+  if (link?.approved) return { canEdit: mine, owner: mine ? null : link.displayName, pendingBy: null }
+  return { canEdit: api.roleAtLeast(team.role, 'Coach'), owner: null, pendingBy: link && !mine ? link.displayName : null }
+}
+
+export const usePlayerAccess = (playerId: string): PlayerAccess => {
+  const s = useAccount()
+  return playerAccess(s, playerId)
 }
 
 export async function joinWithLink(token: string): Promise<api.MyTeam> {
@@ -276,7 +324,7 @@ export async function signOutAndClear(): Promise<boolean> {
   if (get().dirty) return false
   await api.signOut()
   clearDevice()
-  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null })
+  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
   return true
 }
 

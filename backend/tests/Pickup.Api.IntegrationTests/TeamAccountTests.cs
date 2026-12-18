@@ -154,6 +154,11 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal("p1", (await linked.Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!.PlayerRef);
         Assert.Equal(HttpStatusCode.BadRequest, (await guest.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("bad id!"), Json)).StatusCode);
 
+        // The claim waits for a team manager: until then the public profile shows nothing.
+        Assert.Equal(HttpStatusCode.NotFound, (await NewClient().GetAsync($"/api/v1/profiles/{username}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await guest.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{auth.User.Id}/approve", null)).StatusCode);
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{auth.User.Id}/approve", null)).EnsureSuccessStatusCode();
+
         // The public profile holds this player and their games, never the other player.
         var profileJson = await NewClient().GetStringAsync($"/api/v1/profiles/{username.ToUpperInvariant()}");
         Assert.DoesNotContain("p2", profileJson, StringComparison.Ordinal);
@@ -175,6 +180,60 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.Conflict, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "אחר", username, Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest("not-a-real-code", "דני", "danny123", Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, " ", "danny124", Password), Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnApprovedPlayerBelongsToThatPersonOnly()
+    {
+        var (owner, team) = await SignUpTeamAsync();
+        var players = """{"players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}],"photos":{"p1":"data:a"},"games":[]}""";
+        var url = $"/api/v1/organizations/{team.Id}/workspace";
+        (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, JsonDocument.Parse(players).RootElement), Json)).EnsureSuccessStatusCode();
+        var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+        var (a, aId) = await RegisterAsync(link.Token, "אבי");
+        var (b, _) = await RegisterAsync(link.Token, "בני");
+
+        // One profile per player; a player's claim waits, a manager's own does not.
+        var claim = (await (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!;
+        Assert.False(claim.PlayerApproved);
+        Assert.Equal(HttpStatusCode.Conflict, (await b.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).StatusCode);
+        var mine = (await (await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p2"), Json)).Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!;
+        Assert.True(mine.PlayerApproved);
+        var links = (await b.GetFromJsonAsync<List<PlayerLinkDto>>($"/api/v1/organizations/{team.Id}/player-links", Json))!;
+        Assert.Equal(2, links.Count);
+
+        // While pending, others may still edit p1; once approved, only A may.
+        var v = (await b.GetFromJsonAsync<WorkspaceDto>(url, Json))!.Version;
+        var renamed = players.Replace("\"name\":\"A\"", "\"name\":\"AA\"", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamed).RootElement), Json)).StatusCode);
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+        v++;
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(players).RootElement), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamed.Replace("data:a", "data:x", StringComparison.Ordinal)).RootElement), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(players).RootElement), Json)).StatusCode);
+        v++;
+
+        // Other parts of the data stay open to everyone; removing A's player takes a team manager.
+        var withGame = players.Replace("\"games\":[]", "\"games\":[{\"id\":\"g1\"}]", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withGame).RootElement), Json)).StatusCode);
+        v++;
+        var withoutA = """{"players":[{"id":"p2","name":"B"}],"photos":{},"games":[]}""";
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withoutA).RootElement), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(withoutA).RootElement), Json)).StatusCode);
+
+        // A manager can unlink a member, who can then pick again.
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}")).StatusCode);
+        Assert.Single((await b.GetFromJsonAsync<List<PlayerLinkDto>>($"/api/v1/organizations/{team.Id}/player-links", Json))!);
+    }
+
+    private async Task<(HttpClient Client, Guid UserId)> RegisterAsync(string token, string name)
+    {
+        var client = NewClient();
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(token, name, $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (client, auth.User.Id);
     }
 
     [Fact]

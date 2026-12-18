@@ -136,6 +136,16 @@ export interface MyTeam {
   role: Role
   /** The member's own player in this team's data ("this is me"), or null. */
   playerRef?: string | null
+  /** A team manager confirmed the link; until then it gives no rights. */
+  playerApproved?: boolean
+}
+
+/** Who said which player is them, and whether a team manager confirmed it. */
+export interface PlayerLink {
+  userId: string
+  displayName: string
+  playerRef: string
+  approved: boolean
 }
 
 export interface InvitationCreated {
@@ -164,6 +174,18 @@ export const listMyTeams = () => request<MyTeam[]>('/organizations/mine')
 /** Links the signed-in member to their player in this team ("this is me"); null unlinks. */
 export const setMyPlayer = (teamId: string, playerRef: string | null) =>
   request<MyTeam>(`/organizations/${encodeURIComponent(teamId)}/me/player`, { method: 'PUT', ...json({ playerRef }) })
+
+export const listPlayerLinks = (teamId: string) => request<PlayerLink[]>(`/organizations/${encodeURIComponent(teamId)}/player-links`)
+
+/** Team managers and up confirm that a member really is the player they picked. */
+export const approvePlayerLink = (teamId: string, userId: string) =>
+  request<PlayerLink>(`/organizations/${encodeURIComponent(teamId)}/player-links/${encodeURIComponent(userId)}/approve`, { method: 'POST' })
+
+/** Team managers and up reject a claim or unlink a member. */
+export async function removePlayerLink(teamId: string, userId: string): Promise<void> {
+  const res = await send(`/organizations/${encodeURIComponent(teamId)}/player-links/${encodeURIComponent(userId)}`, { method: 'DELETE' })
+  if (!res.ok) throw await readError(res)
+}
 
 export interface ProfileTeam {
   teamName: string

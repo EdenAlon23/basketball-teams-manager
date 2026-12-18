@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
 import { ConfirmButton } from '../components/ConfirmButton'
+import { PlayerLinkRequests } from '../components/PlayerLinkRequests'
 import { WhoAmI } from '../components/WhoAmI'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -131,6 +132,7 @@ function SignedIn() {
 
         {team && user?.username && <ProfileCard team={team} username={user.username} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <InviteCard team={team} />}
+        {team && api.roleAtLeast(team.role, 'TeamManager') && <PlayerLinksCard />}
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
       </div>
     </>
@@ -155,7 +157,8 @@ function ProfileCard({ team, username }: { team: api.MyTeam; username: string })
         {team.playerRef ? 'זה את/ה בקבוצה הזאת. אפשר להחליף או לשתף את הפרופיל.' : `מי את/ה ב${team.name}? בוחרים, והסטטיסטיקות שלך נכנסות לפרופיל.`}
       </p>
       <WhoAmI />
-      {team.playerRef && (
+      {team.playerRef && !team.playerApproved && <p className="mt-3 text-sm text-led">ממתין לאישור של מנהל הקבוצה. עד אז הסטטיסטיקות לא מופיעות בפרופיל.</p>}
+      {team.playerRef && team.playerApproved && (
         <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
           <Link to={path} className="btn">
             <Icon name="user" size={18} /> לפרופיל
@@ -165,6 +168,20 @@ function ProfileCard({ team, username }: { team: api.MyTeam; username: string })
           </button>
         </div>
       )}
+    </section>
+  )
+}
+
+function PlayerLinksCard() {
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="links-title">
+      <h2 id="links-title" className="mb-1 text-lg font-bold">
+        מי זה מי
+      </h2>
+      <p className="mb-3 text-sm text-muted">
+        כל מי שבחר &quot;זה אני&quot; מחכה לאישור שלך. רק אחרי אישור הוא יכול לערוך את השחקן שלו, והסטטיסטיקות נכנסות לפרופיל שלו.
+      </p>
+      <PlayerLinkRequests />
     </section>
   )
 }

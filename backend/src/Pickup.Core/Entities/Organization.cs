@@ -26,6 +26,12 @@ public sealed class Membership
     /// <summary>The member's own player in the team's data ("this is me"), linking a profile to its stats.</summary>
     public string? PlayerRef { get; set; }
 
+    /// <summary>
+    /// A team manager confirmed that this person really is that player. Until then the link gives no rights: no
+    /// public stats, no editing that player. A manager's own link is approved at once.
+    /// </summary>
+    public bool PlayerApproved { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public const int MaxPlayerRefLength = 64;

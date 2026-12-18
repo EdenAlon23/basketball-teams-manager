@@ -20,7 +20,7 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
     public async Task<PublicProfileDto> GetPublicAsync(string username, CancellationToken ct)
     {
         var user = string.IsNullOrWhiteSpace(username) || username.Length > 64 ? null : await users.GetByUsernameAsync(AuthService.NormalizeUsername(username.Trim()), ct);
-        var linked = user is null ? [] : (await organizations.ListForUserAsync(user.Id, ct)).Where(m => m.PlayerRef is not null).ToList();
+        var linked = user is null ? [] : (await organizations.ListForUserAsync(user.Id, ct)).Where(m => m.PlayerRef is not null && m.PlayerApproved).ToList();
         // A login that never said "this is me" in any team has nothing to show: answer as if it did not exist.
         if (user is null || linked.Count == 0)
         {
