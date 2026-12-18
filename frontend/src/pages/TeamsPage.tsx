@@ -8,6 +8,7 @@ import { TeamDot } from '../components/TeamBadge'
 import { standings } from '../domain/stats'
 import { TEAM_COLORS, type Team, type TeamColor } from '../models'
 import { usePlayerMap } from '../store/selectors'
+import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { COLOR_LABEL, TEAM_BG, TEAM_BORDER } from '../utils/labels'
 
@@ -18,6 +19,7 @@ export function TeamsPage() {
   const games = useData((s) => s.games)
   const { upsertTeam, removeTeam } = useData()
   const map = usePlayerMap()
+  const perms = usePermissions()
   const [editing, setEditing] = useState<Team | 'new' | null>(null)
   const records = useMemo(() => new Map(standings(games).map((r) => [r.teamId, r])), [games])
 
@@ -60,14 +62,16 @@ export function TeamsPage() {
                   <button type="button" className="btn" onClick={() => setEditing(t)}>
                     עריכה
                   </button>
-                  <ConfirmButton
-                    label="מחיקה"
-                    title="למחוק את הקבוצה?"
-                    body="הקבוצה תימחק. משחקים קודמים נשמרים."
-                    confirmLabel="מחיקה"
-                    className="btn btn-ghost text-bad"
-                    onConfirm={() => removeTeam(t.id)}
-                  />
+                  {perms.managePlayers && (
+                    <ConfirmButton
+                      label="מחיקה"
+                      title="למחוק את הקבוצה?"
+                      body="הקבוצה תימחק. משחקים קודמים נשמרים."
+                      confirmLabel="מחיקה"
+                      className="btn btn-ghost text-bad"
+                      onConfirm={() => removeTeam(t.id)}
+                    />
+                  )}
                 </div>
               </li>
             )

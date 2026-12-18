@@ -1,6 +1,7 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
+import { ConfirmButton } from '../components/ConfirmButton'
 import { WhoAmI } from '../components/WhoAmI'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -10,13 +11,7 @@ import { shareText } from '../services/share'
 import { activeTeam, createAndOpenTeam, pushNow, signOutAndClear, switchTeam, useAccount, type SyncState } from '../store/useAccount'
 import { friendlyError, teamNameError } from '../utils/accountValidation'
 
-const ROLE_LABEL: Record<api.Role, string> = {
-  Player: 'צופה',
-  Scorekeeper: 'רושם משחקים',
-  TeamManager: 'מנהל קבוצה',
-  Admin: 'מנהל',
-  Owner: 'בעלים',
-}
+const ROLE_LABEL = api.ROLE_LABEL
 
 const SYNC_LABEL: Record<SyncState, string> = {
   idle: 'הכל שמור בחשבון',
@@ -26,7 +21,7 @@ const SYNC_LABEL: Record<SyncState, string> = {
   readonly: 'צפייה בלבד',
 }
 
-const INVITE_ROLES: api.Role[] = ['Player', 'Scorekeeper', 'Admin']
+const INVITE_ROLES: api.Role[] = ['Player', 'Coach', 'TeamManager', 'LeagueManager', 'Admin']
 
 const errorText = (e: unknown) => (e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'משהו השתבש. נסו שוב.')
 
@@ -100,7 +95,7 @@ function SignedIn() {
             {dirty && sync === 'idle' ? 'יש שינויים שממתינים לשמירה' : SYNC_LABEL[sync]}
           </p>
           {lastSyncedAt && <p className="mt-1 text-sm text-muted">נשמר לאחרונה: {new Date(lastSyncedAt).toLocaleString('he-IL')}</p>}
-          {team && api.roleAtLeast(team.role, 'Scorekeeper') && (
+          {team && (
             <button type="button" className="btn mt-3" onClick={() => run(pushNow)} disabled={busy}>
               שמירה עכשיו
             </button>
@@ -135,7 +130,8 @@ function SignedIn() {
         </section>
 
         {team && user?.username && <ProfileCard team={team} username={user.username} />}
-        {team && api.roleAtLeast(team.role, 'Admin') && <InviteCard team={team} />}
+        {team && api.roleAtLeast(team.role, 'TeamManager') && <InviteCard team={team} />}
+        {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
       </div>
     </>
   )
@@ -206,8 +202,107 @@ function NewTeamForm({ disabled, onCreate }: { disabled: boolean; onCreate: (nam
   )
 }
 
+/** Members and their roles. Admins change roles below their own; the owner changes anyone. */
+function MembersCard({ team }: { team: api.MyTeam }) {
+  const me = useAccount((s) => s.user)
+  const toast = useToast((s) => s.show)
+  const [members, setMembers] = useState<api.Member[] | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api
+      .listMembers(team.id)
+      .then((m) => live && setMembers(m))
+      .catch((e: unknown) => live && toast(errorText(e)))
+    return () => {
+      live = false
+    }
+  }, [team.id, toast])
+
+  const change = async (userId: string, role: api.Role) => {
+    setBusy(true)
+    try {
+      const updated = await api.changeMemberRole(team.id, userId, role)
+      setMembers((list) => list?.map((m) => (m.userId === userId ? { ...m, role: updated.role } : m)) ?? null)
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (userId: string) => {
+    setBusy(true)
+    try {
+      await api.removeMember(team.id, userId)
+      setMembers((list) => list?.filter((m) => m.userId !== userId) ?? null)
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const grantable = api.ROLES.filter((r) => api.roleAtLeast(team.role, r))
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="members-title">
+      <h2 id="members-title" className="mb-3 text-lg font-bold">
+        חברי הקבוצה ותפקידים
+      </h2>
+      {!members ? (
+        <p className="text-muted">טוען...</p>
+      ) : (
+        <ul className="grid gap-2">
+          {members.map((m) => {
+            const self = m.userId === me?.id
+            const editable = !self && (team.role === 'Owner' || !api.roleAtLeast(m.role, team.role))
+            return (
+              <li key={m.userId} className="flex flex-wrap items-center gap-2 rounded-xl bg-panel-2 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate font-semibold">
+                  {m.fullName} {self && <span className="text-sm text-muted">(את/ה)</span>}
+                </span>
+                {editable ? (
+                  <>
+                    <label className="sr-only" htmlFor={`role-${m.userId}`}>
+                      תפקיד של {m.fullName}
+                    </label>
+                    <select
+                      id={`role-${m.userId}`}
+                      className="input min-h-11 w-auto py-1"
+                      value={m.role}
+                      disabled={busy}
+                      onChange={(e) => void change(m.userId, e.target.value as api.Role)}
+                    >
+                      {grantable.map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                    <ConfirmButton
+                      label="הסרה"
+                      title={`להסיר את ${m.fullName} מהקבוצה?`}
+                      body="הנתונים של הקבוצה נשארים. אפשר להזמין שוב בקישור."
+                      confirmLabel="הסרה"
+                      className="btn btn-ghost min-h-11 text-bad"
+                      onConfirm={() => void remove(m.userId)}
+                    />
+                  </>
+                ) : (
+                  <span className="chip">{ROLE_LABEL[m.role]}</span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function InviteCard({ team }: { team: api.MyTeam }) {
-  const [role, setRole] = useState<api.Role>('Scorekeeper')
+  const [role, setRole] = useState<api.Role>('Player')
   const [link, setLink] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const toast = useToast((s) => s.show)
@@ -234,7 +329,9 @@ function InviteCard({ team }: { team: api.MyTeam }) {
       <h2 id="invite-title" className="mb-1 text-lg font-bold">
         הזמנת אנשים לקבוצה
       </h2>
-      <p className="mb-3 text-sm text-muted">יוצרים קישור ושולחים בוואטסאפ. מי שפותח אותו כותב את השם שלו ונכנס לקבוצה, בלי סיסמה. הקישור תקף לשבוע.</p>
+      <p className="mb-3 text-sm text-muted">
+        יוצרים קישור ושולחים בוואטסאפ. מי שפותח אותו בוחר שם משתמש וסיסמה ונכנס ישר לקבוצה. הקישור תקף לשבוע ולעד 100 אנשים.
+      </p>
       <fieldset className="mb-3 flex flex-wrap gap-2">
         <legend className="label">מה מי שמצטרף יכול לעשות</legend>
         {allowed.map((r) => (
@@ -243,7 +340,10 @@ function InviteCard({ team }: { team: api.MyTeam }) {
           </button>
         ))}
       </fieldset>
-      <p className="mb-3 text-xs text-muted">צופה רואה הכל. רושם משחקים יכול גם להוסיף שחקנים, מפגשים ותוצאות. מנהל יכול גם להזמין אחרים.</p>
+      <p className="mb-3 text-xs text-muted">
+        כל אחד יכול לרשום סטטיסטיקות של משחק. מאמן גם עורך ומוחק שחקנים וקבוצות. מנהל קבוצה גם מזמין אנשים. מנהל ליגה גם פותח ליגות וטורנירים. אדמין גם משנה
+        תפקידים.
+      </p>
       <button type="button" className="btn btn-primary" onClick={create} disabled={busy}>
         <Icon name="link" size={18} /> יצירת קישור הזמנה
       </button>

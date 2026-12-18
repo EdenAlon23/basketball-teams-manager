@@ -17,7 +17,8 @@ export function WhoAmI({ onDone }: { onDone?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!team || !user) return null
-  const canAdd = api.roleAtLeast(team.role, 'Scorekeeper')
+  // Any member may add themselves: every member can edit the team's data.
+  const canAdd = true
 
   const pick = async (playerRef: string | null) => {
     setBusy(true)

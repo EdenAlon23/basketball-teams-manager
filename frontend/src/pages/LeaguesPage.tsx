@@ -7,6 +7,7 @@ import { TeamDot } from '../components/TeamBadge'
 import { champion, fixtureGame } from '../domain/league'
 import { FORMAT_DEFAULTS } from '../domain/rules'
 import { GAME_FORMATS, PLAYOFF_SIZES, type GameFormat, type Id, type PlayoffSize, type ScoringSystem } from '../models'
+import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { FORMAT_LABEL, SCORING_LABEL } from '../utils/labels'
 import { TeamEditor } from './TeamsPage'
@@ -20,6 +21,7 @@ export function LeaguesPage() {
   const games = useData((s) => s.games)
   const teams = useData((s) => s.teams)
   const [creating, setCreating] = useState(false)
+  const perms = usePermissions()
   const gameMap = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams])
   const sorted = useMemo(() => [...leagues].sort((a, b) => b.createdAt - a.createdAt), [leagues])
@@ -30,9 +32,11 @@ export function LeaguesPage() {
         title="ליגות"
         subtitle="בוחרים קבוצות, מקבלים לוח משחקים, טבלה ופלייאוף"
         actions={
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={18} /> ליגה חדשה
-          </button>
+          perms.manageLeagues && (
+            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={18} /> ליגה חדשה
+            </button>
+          )
         }
       />
       {sorted.length === 0 ? (

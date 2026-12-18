@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router'
-import { activeTeam, useAccount } from '../store/useAccount'
+import { activeTeam, useAccount, usePermissions } from '../store/useAccount'
 import { Ball } from './Ball'
 import { Icon, type IconName } from './Icon'
 import { TeamDataChoice } from './TeamDataChoice'
@@ -27,6 +27,7 @@ export function Layout() {
   const team = useAccount(activeTeam)
   const signedIn = useAccount((s) => s.status === 'signedIn')
   const syncing = useAccount((s) => s.sync === 'saving' || s.dirty)
+  const perms = usePermissions()
 
   return (
     <div className="min-h-dvh">
@@ -38,7 +39,7 @@ export function Layout() {
               פיקאפ <span className="text-ball">כדורסל</span>
             </NavLink>
             <nav className="hidden gap-1 md:flex" aria-label="ניווט ראשי">
-              {[...NAV, ...DESKTOP_EXTRA].map((n) => (
+              {[...NAV, ...DESKTOP_EXTRA.filter((n) => n.to !== '/admin' || perms.manageTeam)].map((n) => (
                 <NavLink
                   key={n.to}
                   to={n.to}
@@ -64,9 +65,11 @@ export function Layout() {
               <NavLink to="/timer" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="שעון ושעון עצר">
                 <Icon name="timer" />
               </NavLink>
-              <NavLink to="/admin" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="ניהול והגדרות">
-                <Icon name="admin" />
-              </NavLink>
+              {perms.manageTeam && (
+                <NavLink to="/admin" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="ניהול והגדרות">
+                  <Icon name="admin" />
+                </NavLink>
+              )}
             </div>
           </div>
         </header>

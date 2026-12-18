@@ -58,9 +58,32 @@ const get = useAccount.getState
 
 export const activeTeam = (s: AccountState): api.MyTeam | null => s.teams.find((t) => t.id === s.activeTeamId) ?? null
 
-const canWrite = (): boolean => {
-  const team = activeTeam(get())
-  return team !== null && api.roleAtLeast(team.role, 'Scorekeeper')
+// Every member saves the team's data: any player can record a game. The recorder lock keeps it to one per game.
+const canWrite = (): boolean => activeTeam(get()) !== null
+
+export interface Permissions {
+  /** Edit and delete players and saved teams. */
+  managePlayers: boolean
+  /** Invite people and open the admin page. */
+  manageTeam: boolean
+  /** Create, edit and delete leagues and tournaments. */
+  manageLeagues: boolean
+  /** Change members' roles and remove members. */
+  manageMembers: boolean
+  role: api.Role | null
+}
+
+/** What the signed-in member may do in the active team. Without an account (device only) everything is allowed. */
+export function permissionsOf(s: AccountState): Permissions {
+  const team = activeTeam(s)
+  if (s.status !== 'signedIn' || !team) return { managePlayers: true, manageTeam: true, manageLeagues: true, manageMembers: true, role: null }
+  const at = (r: api.Role) => api.roleAtLeast(team.role, r)
+  return { managePlayers: at('Coach'), manageTeam: at('TeamManager'), manageLeagues: at('LeagueManager'), manageMembers: at('Admin'), role: team.role }
+}
+
+export const usePermissions = (): Permissions => {
+  const s = useAccount()
+  return permissionsOf(s)
 }
 
 // ---- applying data to the device without it counting as a local change ----

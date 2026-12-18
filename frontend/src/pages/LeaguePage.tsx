@@ -9,6 +9,7 @@ import { useToast } from '../components/Toast'
 import { champion, leagueStarted, leagueTable, nextPlayoffFixtures, regularDone } from '../domain/league'
 import { boxScore } from '../domain/stats'
 import type { Game, Id, League, LeagueFixture, Team } from '../models'
+import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { FORMAT_LABEL } from '../utils/labels'
 import { LEGS_LABEL, PLAYOFF_LABEL, playoffError, TeamPicker } from './LeaguesPage'
@@ -23,6 +24,7 @@ export function LeaguePage() {
   const { addPlayoffFixtures, removeLeague } = useData()
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
+  const perms = usePermissions()
   const gameMap = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams])
 
@@ -50,24 +52,26 @@ export function LeaguePage() {
         title={league.name}
         subtitle={`${FORMAT_LABEL[league.format]} · ${league.teamIds.length} קבוצות · ${LEGS_LABEL[league.legs]} · ${PLAYOFF_LABEL[league.playoffSize]}`}
         actions={
-          <>
-            {!started && (
-              <button type="button" className="btn" onClick={() => setEditing(true)}>
-                עריכת קבוצות
-              </button>
-            )}
-            <ConfirmButton
-              label="מחיקה"
-              title="למחוק את הליגה?"
-              body="הטבלה ולוח המשחקים יימחקו. משחקים ששוחקו נשמרים בסטטיסטיקות של השחקנים."
-              confirmLabel="מחיקה"
-              className="btn btn-ghost text-bad"
-              onConfirm={() => {
-                removeLeague(league.id)
-                navigate('/leagues')
-              }}
-            />
-          </>
+          perms.manageLeagues && (
+            <>
+              {!started && (
+                <button type="button" className="btn" onClick={() => setEditing(true)}>
+                  עריכת קבוצות
+                </button>
+              )}
+              <ConfirmButton
+                label="מחיקה"
+                title="למחוק את הליגה?"
+                body="הטבלה ולוח המשחקים יימחקו. משחקים ששוחקו נשמרים בסטטיסטיקות של השחקנים."
+                confirmLabel="מחיקה"
+                className="btn btn-ghost text-bad"
+                onConfirm={() => {
+                  removeLeague(league.id)
+                  navigate('/leagues')
+                }}
+              />
+            </>
+          )
         }
       />
 
@@ -142,7 +146,7 @@ export function LeaguePage() {
                 פלייאוף
               </h2>
               {playoff.length > 0 && <FixtureList fixtures={playoff} league={league} gameMap={gameMap} teamMap={teamMap} />}
-              {nextPlayoff.length > 0 ? (
+              {nextPlayoff.length > 0 && perms.manageLeagues ? (
                 <button type="button" className="btn btn-primary mt-3 w-full sm:w-auto" onClick={() => addPlayoffFixtures(league.id)}>
                   <Icon name="trophy" size={18} /> {nextPlayoff[0]?.stage === 'final' ? 'קביעת הגמר' : 'קביעת חצאי הגמר'}
                 </button>

@@ -70,6 +70,10 @@ export const signInTeam = (username: string, password: string) => authenticate('
 /** Creates a shared team login; the server creates its team too, owned by that login. */
 export const registerTeam = (username: string, password: string) => authenticate('/auth/team/register', { username, password })
 
+/** Opens a new team owned by the manager's own profile (their name, username and password). */
+export const registerManager = (displayName: string, teamName: string, username: string, password: string) =>
+  authenticate('/auth/team/register', { username, password, teamName, displayName })
+
 /** Creates a player profile from an invite link (name, username, password) and joins that team. */
 export const registerWithInvite = (token: string, displayName: string, username: string, password: string) =>
   authenticate('/auth/invite/register', { token, displayName, username, password })
@@ -110,10 +114,19 @@ export async function signOut(): Promise<void> {
 
 // ---- teams (organizations on the server) ----
 
-export const ROLES = ['Player', 'Scorekeeper', 'TeamManager', 'Admin', 'Owner'] as const
+export const ROLES = ['Player', 'Coach', 'TeamManager', 'LeagueManager', 'Admin', 'Owner'] as const
 export type Role = (typeof ROLES)[number]
 
-/** Roles compare by rank: Owner > Admin > TeamManager > Scorekeeper > Player. */
+export const ROLE_LABEL: Record<Role, string> = {
+  Player: 'שחקן',
+  Coach: 'מאמן',
+  TeamManager: 'מנהל קבוצה',
+  LeagueManager: 'מנהל ליגה',
+  Admin: 'אדמין',
+  Owner: 'מנהל ראשי',
+}
+
+/** Roles compare by rank: Owner > Admin > LeagueManager > TeamManager > Coach > Player. */
 export const roleAtLeast = (role: Role, atLeast: Role): boolean => ROLES.indexOf(role) >= ROLES.indexOf(atLeast)
 
 export interface MyTeam {
@@ -170,6 +183,42 @@ export async function getProfile(username: string): Promise<PublicProfile> {
   const res = await send(`/profiles/${encodeURIComponent(username)}`, {}, false)
   if (!res.ok) throw await readError(res)
   return (await res.json()) as PublicProfile
+}
+
+export interface Member {
+  userId: string
+  fullName: string
+  role: Role
+  joinedAt: string
+}
+
+export const listMembers = (teamId: string) => request<Member[]>(`/organizations/${encodeURIComponent(teamId)}/members`)
+
+export const changeMemberRole = (teamId: string, userId: string, role: Role) =>
+  request<Member>(`/organizations/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}/role`, { method: 'PUT', ...json({ role }) })
+
+export async function removeMember(teamId: string, userId: string): Promise<void> {
+  const res = await send(`/organizations/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' })
+  if (!res.ok) throw await readError(res)
+}
+
+export interface GameRecorder {
+  gameId: string
+  userId: string
+  displayName: string
+  heartbeatAt: string
+  active: boolean
+}
+
+export const listRecorders = (teamId: string) => request<GameRecorder[]>(`/organizations/${encodeURIComponent(teamId)}/recorders`)
+
+/** Takes the game for recording (or keeps it: call again as a heartbeat). 409 names who records it now. */
+export const claimRecorder = (teamId: string, gameId: string, force = false) =>
+  request<GameRecorder>(`/organizations/${encodeURIComponent(teamId)}/recorders/${encodeURIComponent(gameId)}`, { method: 'POST', ...json({ force }) })
+
+export async function releaseRecorder(teamId: string, gameId: string): Promise<void> {
+  const res = await send(`/organizations/${encodeURIComponent(teamId)}/recorders/${encodeURIComponent(gameId)}`, { method: 'DELETE' })
+  if (!res.ok && res.status !== 404) throw await readError(res)
 }
 
 export const createTeam = (name: string) =>

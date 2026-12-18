@@ -9,6 +9,7 @@ import { TeamName } from '../components/TeamBadge'
 import { MIN_MINUTES_FOR_SIMILARITY, similarPlayers } from '../domain/similarity'
 import { boxScore, impactScore, pct, per10, playerTotals, sideOf } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
+import { usePermissions } from '../store/useAccount'
 import { usePhotos, useData } from '../store/useData'
 import { dateLabel, minutes, oneDecimal, pctText } from '../utils/format'
 import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
@@ -16,6 +17,7 @@ import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../ut
 export function PlayerPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
+  const perms = usePermissions()
   const player = useData((s) => s.players.find((p) => p.id === id))
   const games = useData((s) => s.games)
   const nights = useData((s) => s.nights)
@@ -91,17 +93,19 @@ export function PlayerPage() {
             <button type="button" className="btn" onClick={() => setEditing(true)}>
               עריכה
             </button>
-            <ConfirmButton
-              label="מחיקה"
-              title="למחוק את השחקן?"
-              body="השחקן יוסר מהמאגר ומהקבוצות. משחקים שכבר שוחקו נשארים בהיסטוריה."
-              confirmLabel="מחיקה"
-              onConfirm={() => {
-                setPhoto(player.id, null)
-                removePlayer(player.id)
-                navigate('/players')
-              }}
-            />
+            {perms.managePlayers && (
+              <ConfirmButton
+                label="מחיקה"
+                title="למחוק את השחקן?"
+                body="השחקן יוסר מהמאגר ומהקבוצות. משחקים שכבר שוחקו נשארים בהיסטוריה."
+                confirmLabel="מחיקה"
+                onConfirm={() => {
+                  setPhoto(player.id, null)
+                  removePlayer(player.id)
+                  navigate('/players')
+                }}
+              />
+            )}
           </div>
         </div>
       </section>

@@ -4,7 +4,9 @@ import { AuthForms } from '../components/AuthForms'
 import { PageHeader } from '../components/PageHeader'
 import { WhoAmI } from '../components/WhoAmI'
 import * as api from '../services/api'
-import { joinWithLink, useAccount } from '../store/useAccount'
+import { useToast } from '../components/Toast'
+import { joinWithLink, linkMyPlayer, useAccount } from '../store/useAccount'
+import { useData } from '../store/useData'
 import { friendlyError } from '../utils/accountValidation'
 
 /**
@@ -20,6 +22,23 @@ export function JoinPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [joined, setJoined] = useState(false)
+  const toast = useToast((s) => s.show)
+
+  // Joined: link the profile to the player with the same name, if there is exactly one. Otherwise ask.
+  useEffect(() => {
+    if (!joined) return
+    const { user: me, activeTeamId } = useAccount.getState()
+    const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
+    const matches = me ? useData.getState().players.filter((p) => norm(p.name) === norm(me.fullName)) : []
+    const only = matches.length === 1 ? matches[0] : undefined
+    if (!only || !activeTeamId) return
+    linkMyPlayer(activeTeamId, only.id)
+      .then(() => {
+        toast(`ברוכים הבאים, ${only.name}!`)
+        navigate('/')
+      })
+      .catch(() => undefined)
+  }, [joined, navigate, toast])
 
   useEffect(() => {
     api
@@ -45,10 +64,10 @@ export function JoinPage() {
       <>
         <PageHeader title="מי את/ה ברשימה?" subtitle="בוחרים את השחקן שלך, והסטטיסטיקות שלו יופיעו בפרופיל שלך." />
         <div className="card mb-4 p-5">
-          <WhoAmI onDone={() => navigate('/account')} />
+          <WhoAmI onDone={() => navigate('/')} />
         </div>
         <Link to="/" className="btn btn-ghost">
-          אחר כך
+          דלג, אבחר אחר כך
         </Link>
       </>
     )

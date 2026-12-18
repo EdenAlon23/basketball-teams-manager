@@ -2,11 +2,12 @@ import { useState, type FormEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { Icon } from '../components/Icon'
-import { PageHeader } from '../components/PageHeader'
+import { Empty, PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import { GAME_FORMATS, type GameFormat, type Settings } from '../models'
 import { parseBackup, serializeBackup } from '../services/backup'
 import { buildDemoData } from '../services/demo'
+import { usePermissions } from '../store/useAccount'
 import { exportAll, usePhotos, useData } from '../store/useData'
 import { sha256Hex } from '../utils/crypto'
 import { todayLocal } from '../utils/format'
@@ -16,6 +17,17 @@ import { FORMAT_LABEL, SCORING_LABEL } from '../utils/labels'
 let unlockedThisSession = false
 
 export function AdminPage() {
+  const perms = usePermissions()
+  if (!perms.manageTeam)
+    return (
+      <Empty title="הניהול פתוח למנהלי הקבוצה">
+        <p className="text-muted">אפשר לבקש ממנהל הקבוצה תפקיד של מנהל קבוצה בעמוד החשבון.</p>
+      </Empty>
+    )
+  return <AdminArea />
+}
+
+function AdminArea() {
   const pinHash = useData((s) => s.settings.adminPinHash)
   const [unlocked, setUnlocked] = useState(unlockedThisSession || pinHash === null)
   if (!unlocked && pinHash)

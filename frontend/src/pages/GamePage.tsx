@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
+import { RecorderGate } from '../components/RecorderGate'
 import { Confetti } from '../components/Confetti'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
@@ -26,8 +27,14 @@ const OTHER_KINDS: StatKind[] = ['miss2', 'miss3', 'reb', 'ast', 'stl', 'blk', '
 export function GamePage() {
   const { id = '' } = useParams()
   const game = useData((s) => s.games.find((g) => g.id === id))
+  const leagueId = useData((s) => s.leagues.find((l) => l.fixtures.some((f) => f.gameId === id))?.id)
   if (!game) return <Empty title="המשחק לא נמצא" />
-  return <LiveGame key={game.id} game={game} />
+  const backTo = game.nightId ? `/nights/${game.nightId}` : leagueId ? `/leagues/${leagueId}` : '/'
+  return (
+    <RecorderGate game={game} backTo={backTo}>
+      <LiveGame key={game.id} game={game} />
+    </RecorderGate>
+  )
 }
 
 function LiveGame({ game }: { game: Game }) {

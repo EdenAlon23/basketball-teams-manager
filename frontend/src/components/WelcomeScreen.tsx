@@ -16,7 +16,7 @@ export function WelcomeScreen({ onSkip }: { onSkip: () => void }) {
           <h1 className="text-4xl font-black sm:text-5xl">
             פיקאפ <span className="text-ball">כדורסל</span>
           </h1>
-          <p className="text-muted">נכנסים עם הקבוצה, או פותחים קבוצה חדשה בדקה.</p>
+          <p className="text-muted">נכנסים, או פותחים קבוצה חדשה בדקה ומזמינים את השחקנים.</p>
         </div>
         {unavailable && (
           <p className="card w-full p-3 text-center text-sm text-muted" role="status">
