@@ -46,7 +46,17 @@ public static class ConnectionStrings
     /// </summary>
     private static string Clean(string value)
     {
-        var s = value.Trim();
+        // A value wrapped over several lines (or pasted from a multi-line snippet) is one string.
+        var s = string.Concat(value.Split('\n').Select(line => line.Trim()));
+
+        // A whole code line such as: var connString = "Host=...;...";  -> keep what is inside the quotes.
+        var firstQuote = s.IndexOf('"', StringComparison.Ordinal);
+        var lastQuote = s.LastIndexOf('"');
+        if (firstQuote >= 0 && lastQuote > firstQuote && !s.StartsWith('"'))
+        {
+            s = s[(firstQuote + 1)..lastQuote];
+        }
+
         if (s.StartsWith("psql ", StringComparison.OrdinalIgnoreCase))
         {
             s = s[5..].Trim();

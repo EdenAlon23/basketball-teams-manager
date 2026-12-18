@@ -18,6 +18,8 @@ public sealed class ConnectionStringTests
     [Theory]
     [InlineData("\"Host=ep-x-pooler.neon.tech;Database=neondb;Username=u;Password=p;SSL Mode=VerifyFull;Channel Binding=Require;\"")]
     [InlineData("'postgresql://u:p@ep-x-pooler.neon.tech/neondb?sslmode=require&channel_binding=require'")]
+    [InlineData("var connString = \"Host=ep-x-pooler.neon.tech;Database=neondb;Username=u;Password=p;SSL Mode=VerifyFull;Channel Binding=Require;\";")]
+    [InlineData("Host=ep-x-pooler.neon.tech;\r\n  Database=neondb;\n  Username=u;\n  Password=p;\n  SSL Mode=VerifyFull;\n  Channel Binding=Require;\n")]
     [InlineData("psql 'postgresql://u:p@ep-x-pooler.neon.tech/neondb?sslmode=require'\n")]
     public void PastedValuesWithQuotesOrPrefixesAreCleaned(string pasted)
     {
