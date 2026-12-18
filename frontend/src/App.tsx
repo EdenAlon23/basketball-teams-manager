@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { HashRouter, Route, Routes } from 'react-router'
+import { HashRouter, Route, Routes, useLocation } from 'react-router'
 import { Intro } from './components/Intro'
 import { Layout } from './components/Layout'
+import { WelcomeScreen } from './components/WelcomeScreen'
 import { useToast } from './components/Toast'
 import { AccountPage } from './pages/AccountPage'
 import { AdminPage } from './pages/AdminPage'
@@ -17,7 +18,7 @@ import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { TimerPage } from './pages/TimerPage'
-import { startSync } from './store/useAccount'
+import { startSync, useAccount } from './store/useAccount'
 import { STORAGE_ERROR_EVENT } from './store/useData'
 
 const INTRO_KEY = 'hoops-night:intro-played'
@@ -57,25 +58,56 @@ export default function App() {
     // HashRouter: deep links work on any static host with no server rewrite rules.
     <HashRouter>
       {showIntro && <Intro onDone={endIntro} />}
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<HomePage />} />
-          <Route path="players" element={<PlayersPage />} />
-          <Route path="account" element={<AccountPage />} />
-          <Route path="join/:token" element={<JoinPage />} />
-          <Route path="players/:id" element={<PlayerPage />} />
-          <Route path="teams" element={<TeamsPage />} />
-          <Route path="nights" element={<NightsPage />} />
-          <Route path="nights/new" element={<NewNightPage />} />
-          <Route path="nights/:id" element={<NightPage />} />
-          <Route path="nights/:id/summary" element={<SummaryPage />} />
-          <Route path="game/:id" element={<GamePage />} />
-          <Route path="stats" element={<StatsPage />} />
-          <Route path="timer" element={<TimerPage />} />
-          <Route path="admin" element={<AdminPage />} />
-          <Route path="*" element={<HomePage />} />
-        </Route>
-      </Routes>
+      <Gate>
+        <AppRoutes />
+      </Gate>
     </HashRouter>
+  )
+}
+
+/**
+ * Signed-out visitors land on the welcome screen (sign in or create a team) before the app.
+ * Invite links pass through: the join page signs people in itself.
+ */
+function Gate({ children }: { children: React.ReactNode }) {
+  const status = useAccount((s) => s.status)
+  const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
+  const [skipped, setSkipped] = useState(false)
+  const { pathname } = useLocation()
+  if (pathname.startsWith('/join/')) return children
+  // A device that was signed in opens straight into its (locally saved) team while the session is checked.
+  if (status === 'unknown')
+    return knownOnDevice ? (
+      children
+    ) : (
+      <div className="court-glow grid min-h-dvh place-items-center text-muted" role="status">
+        מתחבר...
+      </div>
+    )
+  if (status === 'anonymous' || (status === 'unavailable' && !skipped)) return <WelcomeScreen onSkip={() => setSkipped(true)} />
+  return children
+}
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<HomePage />} />
+        <Route path="players" element={<PlayersPage />} />
+        <Route path="account" element={<AccountPage />} />
+        <Route path="join/:token" element={<JoinPage />} />
+        <Route path="players/:id" element={<PlayerPage />} />
+        <Route path="teams" element={<TeamsPage />} />
+        <Route path="nights" element={<NightsPage />} />
+        <Route path="nights/new" element={<NewNightPage />} />
+        <Route path="nights/:id" element={<NightPage />} />
+        <Route path="nights/:id/summary" element={<SummaryPage />} />
+        <Route path="game/:id" element={<GamePage />} />
+        <Route path="stats" element={<StatsPage />} />
+        <Route path="timer" element={<TimerPage />} />
+        <Route path="admin" element={<AdminPage />} />
+        <Route path="*" element={<HomePage />} />
+      </Route>
+    </Routes>
   )
 }

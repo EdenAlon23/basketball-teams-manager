@@ -51,7 +51,7 @@ export function JoinPage() {
           </button>
         </div>
       ) : (
-        <div className="max-w-xl">
+        <div className="mx-auto max-w-md">
           <p className="mb-3 text-muted">קודם נכנסים או נרשמים, ואז מצטרפים.</p>
           <AuthForms initialMode="newPersonal" onDone={join} />
         </div>

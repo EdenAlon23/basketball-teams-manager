@@ -17,9 +17,7 @@ export function Avatar({ playerId, name, size = 'md', color, className = '' }: A
   const photo = usePhotos((s) => s.photos[playerId])
   const ring = color ? `border-2 ${TEAM_BORDER[color]}` : 'border border-line'
   return (
-    <span
-      className={`inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-panel-2 font-bold text-wood ${SIZES[size]} ${ring} ${className}`}
-    >
+    <span className={`inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-panel-2 font-bold text-wood ${SIZES[size]} ${ring} ${className}`}>
       {photo ? <img src={photo} alt="" className="size-full object-cover" /> : <span aria-hidden="true">{initials(name)}</span>}
       <span className="sr-only">{name}</span>
     </span>

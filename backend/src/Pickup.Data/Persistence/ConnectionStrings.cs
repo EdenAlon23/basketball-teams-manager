@@ -25,9 +25,24 @@ public static class ConnectionStrings
             Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
             Username = Uri.UnescapeDataString(userInfo[0]),
             Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : null,
-            // Neon only accepts TLS; never fall back to plain text even if the URL omits sslmode.
-            SslMode = SslMode.Require,
+            // Neon only accepts TLS: require it unless the URL explicitly says otherwise (a local database).
+            SslMode = SslModeFrom(uri.Query) ?? SslMode.Require,
         };
         return builder.ConnectionString;
+    }
+
+    private static SslMode? SslModeFrom(string query)
+    {
+        foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = pair.Split('=', 2);
+            if (parts.Length == 2 && parts[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase)
+                && Enum.TryParse<SslMode>(parts[1].Replace("-", string.Empty, StringComparison.Ordinal), ignoreCase: true, out var mode))
+            {
+                return mode;
+            }
+        }
+
+        return null;
     }
 }

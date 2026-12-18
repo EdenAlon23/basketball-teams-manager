@@ -31,6 +31,12 @@ export function friendlyError(status: number, fallback: string): string {
       return 'אין לך הרשאה לפעולה הזאת'
     case 409:
       return fallback.includes('team name') ? 'השם הזה כבר תפוס' : 'כבר קיים חשבון כזה'
+    case 404:
+    case 405:
+    case 502:
+    case 503:
+    case 504:
+      return 'השרת עדיין לא מחובר לאתר. נסו שוב בעוד כמה דקות.'
     case 422:
       return 'הקישור לא תקף או שפג תוקפו'
     case 423:

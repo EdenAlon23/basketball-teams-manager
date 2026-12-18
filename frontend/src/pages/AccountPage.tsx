@@ -35,17 +35,18 @@ export function AccountPage() {
   if (status === 'unknown') return <p className="text-muted">בודק חיבור...</p>
   if (!user)
     return (
-      <>
-        <PageHeader title="חשבון" subtitle="כניסה כדי לשמור את כל הנתונים של הקבוצה ולעבוד עליהם מכמה טלפונים" />
+      <div className="mx-auto flex w-full max-w-md flex-col items-center gap-4 text-center">
+        <h1 className="text-3xl font-black md:text-4xl">חשבון</h1>
+        <p className="text-muted">כניסה כדי לשמור את כל הנתונים של הקבוצה ולעבוד עליהם מכמה טלפונים</p>
         {status === 'unavailable' && (
-          <p className="card mb-4 p-4 text-sm text-muted" role="status">
+          <p className="card w-full p-3 text-sm text-muted" role="status">
             השרת עדיין לא מחובר לאתר, אז אי אפשר להתחבר כרגע. כל מה שאתם עושים נשמר בינתיים במכשיר.
           </p>
         )}
-        <div className="max-w-xl">
+        <div className="w-full text-start">
           <AuthForms />
         </div>
-      </>
+      </div>
     )
   return <SignedIn />
 }

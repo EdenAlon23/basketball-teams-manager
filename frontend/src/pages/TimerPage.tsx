@@ -55,7 +55,7 @@ export function TimerPage() {
             </svg>
             <span className={`led text-6xl ${left < 60 ? 'text-bad' : ''}`}>{clock(left, true)}</span>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap justify-center gap-3">
             <button type="button" className="btn btn-primary min-w-32 text-lg" onClick={() => setRunning((r) => !r)} disabled={left <= 0}>
               <Icon name={running ? 'pause' : 'play'} /> {running ? 'עצירה' : 'התחלה'}
             </button>

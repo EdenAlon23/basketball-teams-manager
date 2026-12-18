@@ -21,7 +21,7 @@ export function Stopwatch() {
       <p className="led text-6xl md:text-7xl" aria-live="off">
         {fmt(elapsed)}
       </p>
-      <div className="flex gap-3">
+      <div className="flex flex-wrap justify-center gap-3">
         <button type="button" className="btn btn-primary min-w-28" onClick={() => setRunning((r) => !r)}>
           <Icon name={running ? 'pause' : 'play'} size={18} /> {running ? 'עצירה' : 'התחלה'}
         </button>
