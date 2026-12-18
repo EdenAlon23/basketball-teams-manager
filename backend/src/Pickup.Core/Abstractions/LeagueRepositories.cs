@@ -1,0 +1,72 @@
+using Pickup.Core.Entities;
+
+namespace Pickup.Core.Abstractions;
+
+/// <summary>
+/// Every lookup takes the organization id and filters by it, so a row of another tenant is "not found"
+/// even when its id is known (defense in depth on top of the membership check).
+/// </summary>
+public interface IPeopleRepository
+{
+    Task<IReadOnlyList<Player>> ListPlayersAsync(Guid organizationId, CancellationToken ct);
+
+    Task<Player?> GetPlayerAsync(Guid organizationId, Guid playerId, CancellationToken ct);
+
+    Task<int> CountPlayersAsync(Guid organizationId, IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
+
+    Task<IReadOnlyList<Club>> ListClubsAsync(Guid organizationId, CancellationToken ct);
+
+    Task<Club?> GetClubAsync(Guid organizationId, Guid clubId, CancellationToken ct);
+
+    Task<bool> ClubNameExistsAsync(Guid organizationId, string name, Guid? exceptClubId, CancellationToken ct);
+
+    Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct);
+
+    void Add(Player player);
+
+    void Add(Club club);
+}
+
+public interface ISeasonRepository
+{
+    Task<IReadOnlyList<Season>> ListAsync(Guid organizationId, CancellationToken ct);
+
+    Task<Season?> GetAsync(Guid organizationId, Guid seasonId, CancellationToken ct);
+
+    /// <summary>Teams with club and roster (players) loaded.</summary>
+    Task<IReadOnlyList<SeasonTeam>> ListTeamsAsync(Guid seasonId, CancellationToken ct);
+
+    Task<SeasonTeam?> GetTeamAsync(Guid seasonId, Guid seasonTeamId, CancellationToken ct);
+
+    Task<bool> HasGeneratedScheduleAsync(Guid seasonId, CancellationToken ct);
+
+    /// <summary>Players of <paramref name="playerIds"/> already on another team of this season.</summary>
+    Task<IReadOnlyList<Guid>> PlayersOnOtherTeamsAsync(Guid seasonId, Guid exceptSeasonTeamId, IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
+
+    void Add(Season season);
+
+    void Add(SeasonTeam team);
+
+    void Remove(SeasonTeam team);
+
+    void RemoveRoster(IEnumerable<RosterEntry> entries);
+
+    void Add(RosterEntry entry);
+}
+
+public interface ICompetitionRepository
+{
+    /// <summary>With season and stages loaded.</summary>
+    Task<Competition?> GetAsync(Guid organizationId, Guid competitionId, CancellationToken ct);
+
+    Task<IReadOnlyList<Competition>> ListForSeasonAsync(Guid seasonId, CancellationToken ct);
+
+    Task<IReadOnlyList<Fixture>> ListFixturesAsync(Guid competitionId, CancellationToken ct);
+
+    /// <summary>With stage → competition → season loaded.</summary>
+    Task<Fixture?> GetFixtureAsync(Guid organizationId, Guid fixtureId, CancellationToken ct);
+
+    void Add(Competition competition);
+
+    void AddRange(IEnumerable<Fixture> fixtures);
+}

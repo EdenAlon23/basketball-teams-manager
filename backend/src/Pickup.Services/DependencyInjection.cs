@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Pickup.Core.Abstractions;
 using Pickup.Services.Auth;
+using Pickup.Services.League;
 using Pickup.Services.Organizations;
 using Pickup.Services.Security;
 using Pickup.Services.Time;
@@ -23,6 +24,9 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IOrgAccess, OrgAccess>();
         services.AddScoped<IOrganizationService, OrganizationService>();
+        services.AddScoped<IPeopleService, PeopleService>();
+        services.AddScoped<ISeasonService, SeasonService>();
+        services.AddScoped<ICompetitionService, CompetitionService>();
         return services;
     }
 }
