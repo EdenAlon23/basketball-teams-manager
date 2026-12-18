@@ -20,7 +20,7 @@ export function WelcomeScreen({ onSkip }: { onSkip: () => void }) {
         </div>
         {unavailable && (
           <p className="card w-full p-3 text-center text-sm text-muted" role="status">
-            השרת עדיין לא מחובר, אז אי אפשר להתחבר כרגע.
+            השרת מתעורר (זה לוקח עד דקה). מנסים שוב לבד, אפשר כבר להקליד.
           </p>
         )}
         <AuthForms />

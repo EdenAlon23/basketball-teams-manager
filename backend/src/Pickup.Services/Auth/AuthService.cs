@@ -51,6 +51,13 @@ internal sealed class AuthService(
 {
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
 
+    /// <summary>
+    /// A rotated token presented again this soon is a race, not theft: two requests refreshed at once, or the
+    /// answer to the first refresh was lost (a sleeping host woke up after the proxy gave up). Within this window
+    /// it gets a fresh session instead of ending every session of the user.
+    /// </summary>
+    public static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(120);
+
     // Verifying against a real hash when the e-mail is unknown keeps the response time equal to a wrong
     // password, so the login endpoint cannot be used to discover which e-mails are registered.
     private static readonly Lazy<string> DummyHash = new(() => new Security.Argon2PasswordHasher().Hash(Guid.NewGuid().ToString()));
@@ -172,7 +179,11 @@ internal sealed class AuthService(
         var stored = await refreshTokens.GetByHashAsync(tokenFactory.Hash(rawRefreshToken), ct)
             ?? throw new AuthenticationFailedException("Session expired.");
 
-        if (stored.RevokedAt is not null)
+        var rotatedJustNow = stored.RevokedAt is { } revokedAt
+            && stored.ReplacedByTokenId is not null
+            && now - revokedAt <= RotationGrace
+            && stored.ExpiresAt > now;
+        if (stored.RevokedAt is not null && !rotatedJustNow)
         {
             // A rotated token used again means it was probably stolen: end every session of this user.
             await refreshTokens.RevokeAllForUserAsync(stored.UserId, now, ct);
@@ -181,14 +192,17 @@ internal sealed class AuthService(
         }
 
         var user = stored.User;
-        if (!stored.IsActive(now) || user is null || !user.IsActive)
+        if ((!rotatedJustNow && !stored.IsActive(now)) || user is null || !user.IsActive)
         {
             throw new AuthenticationFailedException("Session expired.");
         }
 
         var result = IssueTokens(user, ipAddress, now, out var replacement);
-        stored.RevokedAt = now;
-        stored.ReplacedByTokenId = replacement.Id;
+        if (!rotatedJustNow)
+        {
+            stored.RevokedAt = now;
+            stored.ReplacedByTokenId = replacement.Id;
+        }
         await unitOfWork.SaveChangesAsync(ct);
         return result;
     }

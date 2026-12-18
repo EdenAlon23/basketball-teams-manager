@@ -38,7 +38,7 @@ export function AccountPage() {
         <p className="text-muted">כניסה כדי לשמור את כל הנתונים של הקבוצה ולעבוד עליהם מכמה טלפונים</p>
         {status === 'unavailable' && (
           <p className="card w-full p-3 text-sm text-muted" role="status">
-            השרת עדיין לא מחובר לאתר, אז אי אפשר להתחבר כרגע. כל מה שאתם עושים נשמר בינתיים במכשיר.
+            השרת מתעורר (זה לוקח עד דקה) ומנסים שוב לבד. כל מה שאתם עושים נשמר בינתיים במכשיר.
           </p>
         )}
         <div className="w-full text-start">

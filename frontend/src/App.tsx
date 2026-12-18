@@ -89,6 +89,20 @@ function Gate({ children }: { children: React.ReactNode }) {
         מתחבר...
       </div>
     )
+  // A device that was signed in is never sent out because the server is asleep: it keeps working on its saved
+  // data and reconnects by itself.
+  if (status === 'unavailable' && knownOnDevice)
+    return (
+      <>
+        <p
+          className="fixed inset-x-0 top-0 z-50 mx-auto w-fit rounded-b-xl border border-t-0 border-line bg-panel/95 px-4 py-1.5 text-center text-xs text-muted shadow"
+          role="status"
+        >
+          מתחבר לשרת... הכל נשמר במכשיר בינתיים
+        </p>
+        {children}
+      </>
+    )
   if (status === 'anonymous' || (status === 'unavailable' && !skipped)) return <WelcomeScreen onSkip={() => setSkipped(true)} />
   return children
 }

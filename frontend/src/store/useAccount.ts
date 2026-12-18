@@ -338,7 +338,14 @@ export async function startSync(): Promise<void> {
   started = true
 
   const markDirty = () => {
-    if (applying || get().status !== 'signedIn' || !canWrite()) return
+    if (applying) return
+    const { status, activeTeamId } = get()
+    // While the server is still waking up, a signed-in device keeps recording; it is saved once connected.
+    if ((status === 'unknown' || status === 'unavailable') && activeTeamId !== null) {
+      set({ dirty: true })
+      return
+    }
+    if (status !== 'signedIn' || !canWrite()) return
     set({ dirty: true })
     schedulePush()
   }
@@ -346,14 +353,30 @@ export async function startSync(): Promise<void> {
   usePhotos.subscribe(markDirty)
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void pull()
-    else if (get().dirty) void pushNow()
+    if (document.visibilityState === 'visible') {
+      reconnect()
+      void pull()
+    } else if (get().dirty) void pushNow()
   })
-  window.addEventListener('online', () => void pull())
+  window.addEventListener('online', () => {
+    reconnect()
+    void pull()
+  })
   window.setInterval(() => {
     if (document.visibilityState === 'visible') void pull()
   }, PULL_EVERY_MS)
 
+  await connect()
+}
+
+let retryTimer: number | undefined
+
+/**
+ * Checks the session. A server that cannot be reached (the free host sleeps and needs about a minute to wake up)
+ * is not a sign-out: the device keeps working on its saved data and tries again, sooner at first.
+ */
+async function connect(attempt = 0): Promise<void> {
+  window.clearTimeout(retryTimer)
   try {
     const user = await api.restoreSession()
     if (!user) {
@@ -361,8 +384,28 @@ export async function startSync(): Promise<void> {
       return
     }
     set({ user, status: 'signedIn' })
-    await loadTeams(null, false)
   } catch (e) {
-    set({ status: e instanceof api.ApiError && e.status === 0 ? 'unavailable' : 'anonymous' })
+    if (!(e instanceof api.ApiError && e.status === 0)) {
+      set({ status: 'anonymous' })
+      return
+    }
+    set({ status: 'unavailable' })
+    retryLater(attempt)
+    return
   }
+  try {
+    await loadTeams(null, false)
+  } catch {
+    set({ sync: 'offline' })
+    retryLater(attempt)
+  }
+}
+
+function retryLater(attempt: number): void {
+  retryTimer = window.setTimeout(() => void connect(attempt + 1), Math.min(5000 * 2 ** attempt, 30_000))
+}
+
+/** Tries the server again now (for example when the phone comes back online). */
+export function reconnect(): void {
+  if (get().status === 'unavailable') void connect()
 }

@@ -52,7 +52,12 @@ async function readError(res: Response): Promise<ApiError> {
 /** Calls an authorized endpoint; on 401 it refreshes the session once through the cookie and retries. */
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init)
-  if (res.status === 401 && (await refreshSession())) res = await send(path, init)
+  if (res.status === 401) {
+    const refreshed = await refreshSession()
+    // A server that is waking up is not a signed-out user: report it as "no connection", never as 401.
+    if (refreshed === 'down') throw new ApiError(0, 'השרת לא זמין')
+    if (refreshed === 'ok') res = await send(path, init)
+  }
   if (!res.ok) throw await readError(res)
   return (await res.json()) as T
 }
@@ -83,7 +88,18 @@ export const signInPersonal = (email: string, password: string) => authenticate(
 export const registerPersonal = (fullName: string, email: string, password: string) => authenticate('/auth/register', { fullName, email, password })
 
 /** Restores a session from the HttpOnly refresh cookie. Returns the user, or null when there is no session. */
-export async function restoreSession(): Promise<AccountUser | null> {
+export function restoreSession(): Promise<AccountUser | null> {
+  // One refresh at a time: calls that need it together share it. Sending the same refresh cookie twice would
+  // look like a replayed (stolen) token to the server.
+  inFlight ??= refreshOnce().finally(() => {
+    inFlight = null
+  })
+  return inFlight
+}
+
+let inFlight: Promise<AccountUser | null> | null = null
+
+async function refreshOnce(): Promise<AccountUser | null> {
   const res = await send('/auth/refresh', { method: 'POST' }, false)
   if (res.status === 401) {
     accessToken = null
@@ -96,12 +112,11 @@ export async function restoreSession(): Promise<AccountUser | null> {
   return data.user
 }
 
-async function refreshSession(): Promise<boolean> {
-  try {
-    return (await restoreSession()) !== null
-  } catch {
-    return false
-  }
+function refreshSession(): Promise<'ok' | 'expired' | 'down'> {
+  return restoreSession().then(
+    (user) => (user ? 'ok' : 'expired'),
+    () => 'down',
+  )
 }
 
 export async function signOut(): Promise<void> {

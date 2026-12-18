@@ -69,4 +69,36 @@ public sealed class AuthEndpointsTests(PickupApiFactory factory) : IClassFixture
         Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
     }
+    [Fact]
+    public async Task ARefreshRaceKeepsTheSessionButALoggedOutTokenIsDead()
+    {
+        var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
+        var register = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", $"r-{Guid.NewGuid():N}@example.com", "a-strong-password-1"), Json);
+        var cookie = CookieOf(register);
+
+        // Two requests refresh with the same cookie at once (or the first answer was lost): both keep the session.
+        var first = await Refresh(client, cookie);
+        var second = await Refresh(client, cookie);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var latest = CookieOf(second);
+        Assert.Equal(HttpStatusCode.OK, (await Refresh(client, latest)).StatusCode);
+
+        // A token ended by logging out never comes back, grace window or not.
+        var current = CookieOf(await Refresh(client, CookieOf(first)));
+        var logout = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
+        logout.Headers.Add("Cookie", current);
+        await client.SendAsync(logout);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, current)).StatusCode);
+    }
+
+    private static string CookieOf(HttpResponseMessage response) =>
+        response.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
+
+    private static Task<HttpResponseMessage> Refresh(HttpClient client, string cookie)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        request.Headers.Add("Cookie", cookie);
+        return client.SendAsync(request);
+    }
 }
