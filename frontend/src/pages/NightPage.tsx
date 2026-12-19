@@ -4,6 +4,7 @@ import { Avatar } from '../components/Avatar'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
+import { NightDetailsEditor } from '../components/NightDetailsEditor'
 import { Empty } from '../components/PageHeader'
 import { RsvpCard } from '../components/RsvpCard'
 import { TeamDot, TeamName } from '../components/TeamBadge'
@@ -15,6 +16,8 @@ import { shuffleTeams, skillSpread, suggestTeamCount } from '../domain/shuffle'
 import { boxScore, standings } from '../domain/stats'
 import { TEAM_COLORS, type Id, type ShuffleMode, type Team } from '../models'
 import { usePlayerMap } from '../store/selectors'
+import * as api from '../services/api'
+import { useAccount } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { dateLabel } from '../utils/format'
 import { FORMAT_LABEL, SCORING_LABEL, SHUFFLE_LABEL, TEAM_BORDER, TEAM_NAME_BY_COLOR } from '../utils/labels'
@@ -42,6 +45,8 @@ export function NightPage() {
   const [rolling, setRolling] = useState(false)
   const [attendeesOpen, setAttendeesOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const teamId = useAccount((s) => (s.status === 'signedIn' ? s.activeTeamId : null))
 
   const suggestion = useMemo(
     () =>
@@ -129,6 +134,9 @@ export function NightPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn" onClick={() => setDetailsOpen(true)}>
+              פרטי המפגש
+            </button>
             <Link to={`/nights/${night.id}/summary`} className="btn btn-primary">
               <Icon name="trophy" size={18} /> סיכום המפגש
             </Link>
@@ -400,10 +408,14 @@ export function NightPage() {
         confirmLabel="מחיקה"
         className="btn btn-ghost text-bad"
         onConfirm={() => {
+          // A deleted session must not keep collecting answers through its link.
+          if (night.rsvpToken && teamId) void api.revokeRsvpLink(teamId, night.id).catch(() => undefined)
           removeNight(night.id)
           navigate('/nights')
         }}
       />
+
+      {detailsOpen && <NightDetailsEditor night={night} open onClose={() => setDetailsOpen(false)} />}
 
       <Modal open={attendeesOpen} title="מי הגיע" onClose={() => setAttendeesOpen(false)}>
         <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">

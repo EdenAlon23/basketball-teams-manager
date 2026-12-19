@@ -114,6 +114,12 @@ export function boxScore(game: Game): BoxScore {
 
 export type Outcome = 'win' | 'loss' | 'tie'
 
+/** The score is level (whatever the game's status). */
+export const isTied = (game: Game): boolean => {
+  const { score } = boxScore(game)
+  return score.home === score.away
+}
+
 export function winnerSide(game: Game): Side | null {
   if (game.status !== 'final') return null
   const { score } = boxScore(game)

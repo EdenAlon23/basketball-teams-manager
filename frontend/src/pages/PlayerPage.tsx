@@ -9,7 +9,7 @@ import { PlayerEditor } from '../components/PlayerEditor'
 import { MIN_MINUTES_FOR_SIMILARITY, similarPlayers } from '../domain/similarity'
 import { impactScore, pct, per10, playerGameLog, playerTotals } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
-import { refreshLinks, usePermissions, usePlayerAccess } from '../store/useAccount'
+import { refreshLinks, usePlayerAccess } from '../store/useAccount'
 import { usePhotos, useData } from '../store/useData'
 import { minutes, oneDecimal, pctText } from '../utils/format'
 import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
@@ -17,7 +17,6 @@ import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../ut
 export function PlayerPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
-  const perms = usePermissions()
   const access = usePlayerAccess(id)
   // Who owns this player can change (a manager approves a claim); fetch it fresh when the page opens.
   useEffect(() => {
@@ -87,12 +86,12 @@ export function PlayerPage() {
             )}
           </div>
           <div className="flex gap-2">
-            {access.canEdit && (
+            {(access.canEdit || access.canEditSkill) && (
               <button type="button" className="btn" onClick={() => setEditing(true)}>
-                עריכה
+                {access.canEdit ? 'עריכה' : 'קביעת רמה'}
               </button>
             )}
-            {perms.managePlayers && (!access.owner || perms.manageTeam) && (
+            {access.canRemove && (
               <ConfirmButton
                 label="מחיקה"
                 title="למחוק את השחקן?"

@@ -326,6 +326,13 @@ export const createRsvpLink = (teamId: string, nightId: string, night: { title: 
     ...json({ title: night.title, date: night.date, location: night.location.trim() || null }),
   })
 
+/** The session moved or was renamed: its shared link keeps the code and follows the new details. */
+export const updateRsvpLink = (teamId: string, nightId: string, night: { title: string; date: string; location: string }) =>
+  request<NonNullable<RsvpBoard['link']>>(`${nightPath(teamId, nightId)}/rsvp-link`, {
+    method: 'PUT',
+    ...json({ title: night.title, date: night.date, location: night.location.trim() || null }),
+  })
+
 export async function revokeRsvpLink(teamId: string, nightId: string): Promise<void> {
   const res = await send(`${nightPath(teamId, nightId)}/rsvp-link`, { method: 'DELETE' })
   if (!res.ok) throw await readError(res)
