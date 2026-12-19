@@ -99,7 +99,21 @@ export function restoreSession(): Promise<AccountUser | null> {
 
 let inFlight: Promise<AccountUser | null> | null = null
 
+/**
+ * The refresh token is spent only on a server that is awake. A refresh sent to a sleeping host can be carried out
+ * after the proxy has given up on it: the token is rotated but the answer (and the new cookie) never arrives. So a
+ * cheap health check goes first, and while the host wakes up the device just reports "no connection".
+ */
+async function serverAwake(): Promise<boolean> {
+  try {
+    return (await send('/health', {}, false)).ok
+  } catch {
+    return false
+  }
+}
+
 async function refreshOnce(): Promise<AccountUser | null> {
+  if (!(await serverAwake())) throw new ApiError(0, 'השרת לא זמין')
   const res = await send('/auth/refresh', { method: 'POST' }, false)
   if (res.status === 401) {
     accessToken = null

@@ -50,6 +50,12 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
         time.Offset = TimeSpan.FromMinutes(20);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, phoneA)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Refresh(client, phoneB)).StatusCode);
+
+        // A copied old token whose successor sits unused is not a key for days: past the window it is refused.
+        var copied = CookieOf(await client.PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(username, Password), Json));
+        Assert.Equal(HttpStatusCode.OK, (await Refresh(client, copied)).StatusCode);
+        time.Offset += TimeSpan.FromMinutes(16);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Refresh(client, copied)).StatusCode);
     }
 
     [Fact]

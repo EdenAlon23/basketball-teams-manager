@@ -53,9 +53,16 @@ internal sealed class AuthService(
 
     /// <summary>
     /// A rotated token presented again this soon is a race, not theft (two requests refreshed at once), even when
-    /// its successor was already rotated once more. Past this window, only a never-used successor keeps it alive.
+    /// its successor was already rotated once more.
     /// </summary>
     public static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(120);
+
+    /// <summary>
+    /// How long a rotated token still works when its successor was never used: the answer to its refresh was lost
+    /// (the host was waking up) and the phone retries once it is unlocked. Bounded, so a copied old token can't be
+    /// cashed in for days; the web app also checks the host is awake before it refreshes, so such losses are rare.
+    /// </summary>
+    public static readonly TimeSpan LostAnswerWindow = TimeSpan.FromMinutes(15);
 
     // Verifying against a real hash when the e-mail is unknown keeps the response time equal to a wrong
     // password, so the login endpoint cannot be used to discover which e-mails are registered.
@@ -208,9 +215,10 @@ internal sealed class AuthService(
         }
 
         // The device never got (or never used) the token that replaced this one: the answer to its last refresh
-        // was lost, say while the host was waking up. That holds however long the phone was locked since, so the
-        // session goes on. Two refreshes racing are the same case. Either way the chain keeps one live token.
-        if (tip is not null && tip.IsActive(now) && (successorNeverUsed || now - revokedAt <= RotationGrace))
+        // was lost, say while the host was waking up, and the phone retries within the window. Two refreshes
+        // racing are the same case. Either way the session goes on and the chain keeps one live token.
+        var since = now - revokedAt;
+        if (tip is not null && tip.IsActive(now) && (since <= RotationGrace || (successorNeverUsed && since <= LostAnswerWindow)))
         {
             var result = IssueTokens(user, ipAddress, now, out var replacement);
             tip.RevokedAt = now;

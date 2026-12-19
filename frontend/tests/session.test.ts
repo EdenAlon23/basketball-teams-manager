@@ -13,6 +13,7 @@ describe('session refresh', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
+        if (url.endsWith('/health')) return json(200)
         if (url.endsWith('/auth/refresh')) {
           refreshes++
           await new Promise((r) => setTimeout(r, 10))
@@ -38,8 +39,21 @@ describe('session refresh', () => {
   it('still signs out when the server says the session is over', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => json(401)),
+      vi.fn(async (url: string) => (url.endsWith('/health') ? json(200) : json(401))),
     )
     await expect(api.request('/a')).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('never spends the refresh token on a server that is still waking up', async () => {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(url)
+        return url.endsWith('/health') ? json(504) : json(401)
+      }),
+    )
+    await expect(api.request('/a')).rejects.toMatchObject({ status: 0 })
+    expect(calls.some((u) => u.endsWith('/auth/refresh'))).toBe(false)
   })
 })
