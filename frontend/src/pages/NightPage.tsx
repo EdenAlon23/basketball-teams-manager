@@ -408,10 +408,22 @@ export function NightPage() {
         confirmLabel="מחיקה"
         className="btn btn-ghost text-bad"
         onConfirm={() => {
-          // A deleted session must not keep collecting answers through its link.
-          if (night.rsvpToken && teamId) void api.revokeRsvpLink(teamId, night.id).catch(() => undefined)
-          removeNight(night.id)
-          navigate('/nights')
+          const remove = () => {
+            removeNight(night.id)
+            navigate('/nights')
+          }
+          if (!night.rsvpToken || !teamId) return remove()
+          // A deleted session must not keep collecting answers through its link, and once it is gone nothing is
+          // left to cancel the link from: so the link goes first, and the session stays if that fails.
+          api
+            .revokeRsvpLink(teamId, night.id)
+            .then(remove, (e: unknown) =>
+              toast(
+                e instanceof api.ApiError && e.status === 403
+                  ? 'למפגש יש קישור אישור הגעה פעיל: רק מנהל קבוצה יכול למחוק אותו.'
+                  : 'לא הצלחתי לבטל את קישור אישור ההגעה, אז המפגש לא נמחק. נסו שוב כשיש חיבור.',
+              ),
+            )
         }}
       />
 

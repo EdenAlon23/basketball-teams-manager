@@ -24,10 +24,14 @@ export interface MergeRules {
   canEditPhoto?: (playerId: Id) => boolean
 }
 
-/** Of two games started for one fixture (two phones at once), the one to keep: more recorded, then older. */
+/** Nothing happened in it yet: no stat, no second on the clock. Only such a duplicate is safe to drop. */
+const untouched = (g: Game | undefined): boolean => !g || (g.events.length === 0 && g.elapsedSec === 0 && Object.keys(g.secondsPlayed).length === 0)
+
+/** Of two games started for one fixture (two phones at once), the one to keep: more recorded, more played, then older. */
 function keptGame(a: Game | undefined, b: Game | undefined): Game | undefined {
   if (!a || !b) return a ?? b
   if (a.events.length !== b.events.length) return a.events.length > b.events.length ? a : b
+  if (a.elapsedSec !== b.elapsedSec) return a.elapsedSec > b.elapsedSec ? a : b
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? a : b
   return a.id < b.id ? a : b
 }
@@ -57,14 +61,16 @@ export function mergeData(local: AppData, remote: AppData, rules: MergeRules = {
       if (!lf.gameId || !rf.gameId || lf.gameId === rf.gameId) return { ...lf, gameId: lf.gameId ?? rf.gameId }
       const keep = keptGame(gameMap.get(lf.gameId), gameMap.get(rf.gameId))
       const other = keep?.id === lf.gameId ? rf.gameId : lf.gameId
-      if ((gameMap.get(other)?.events.length ?? 0) === 0) dropped.add(other)
+      if (untouched(gameMap.get(other))) dropped.add(other)
       return { ...lf, gameId: keep?.id ?? lf.gameId }
     }),
   }))
   const canEditPhoto = rules.canEditPhoto ?? (() => true)
   const photos = { ...remote.photos }
+  const savedPlayers = new Set(remote.players.map((p) => p.id))
   for (const [id, photo] of Object.entries(local.photos)) {
-    if (canEditPhoto(id) || !(id in remote.photos)) photos[id] = photo
+    // A saved player's photo this device may not change stays exactly as saved, a removal included.
+    if (canEditPhoto(id) || !savedPlayers.has(id)) photos[id] = photo
   }
   return {
     version: 1,

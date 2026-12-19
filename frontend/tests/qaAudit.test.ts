@@ -58,6 +58,20 @@ describe('merging keeps what this device may not change as the server has it', (
   })
 })
 
+describe('photos this device may not change', () => {
+  const base = buildDemoData()
+  const [a] = base.players
+  const owner = { userId: 'other', displayName: 'אבי', playerRef: a!.id, approved: true }
+
+  it("an owner's removed photo stays removed, a new player's photo stays", () => {
+    const local: AppData = { ...base, players: [...base.players, { ...a!, id: 'new' }], photos: { [a!.id]: 'data:stale', new: 'data:mine' } }
+    const remote: AppData = { ...base, photos: {} }
+    const merged = mergeData(local, remote, mergeRulesOf(member('Player', null, [owner])))
+    expect(merged.photos[a!.id]).toBeUndefined()
+    expect(merged.photos['new']).toBe('data:mine')
+  })
+})
+
 describe('who may do what with a player', () => {
   it('only coaches set levels, and only managers remove players that are not yours to edit', () => {
     const owned = [{ userId: 'other', displayName: 'אבי', playerRef: 'p1', approved: true }]
@@ -73,13 +87,31 @@ describe('two phones started the same league game', () => {
     const base = buildDemoData()
     const league = { id: 'l', fixtures: [{ id: 'f', stage: 'regular', round: 1, homeTeamId: 'x', awayTeamId: 'y', gameId: null }] } as unknown as League
     const played = { ...game('g-local', 'x', 'y', 4, 2), createdAt: 2 }
-    const empty = { ...game('g-remote', 'x', 'y', 0, 0), status: 'ready' as const, createdAt: 1 }
+    const empty = { ...game('g-remote', 'x', 'y', 0, 0), status: 'ready' as const, elapsedSec: 0, createdAt: 1 }
     const local: AppData = { ...base, games: [...base.games, played], leagues: [{ ...league, fixtures: [{ ...league.fixtures[0]!, gameId: 'g-local' }] }] }
     const remote: AppData = { ...base, games: [...base.games, empty], leagues: [{ ...league, fixtures: [{ ...league.fixtures[0]!, gameId: 'g-remote' }] }] }
     for (const merged of [mergeData(local, remote), mergeData(remote, local)]) {
       expect(merged.leagues?.[0]?.fixtures[0]?.gameId).toBe('g-local')
       expect(merged.games.some((g) => g.id === 'g-remote')).toBe(false)
     }
+  })
+})
+
+describe('a duplicate league game with time on its clock', () => {
+  it('is kept, not dropped as empty', () => {
+    const base = buildDemoData()
+    const fixture = { id: 'f', stage: 'regular', round: 1, homeTeamId: 'x', awayTeamId: 'y', gameId: null }
+    const league = (gameId: string) => ({ id: 'l', fixtures: [{ ...fixture, gameId }] }) as unknown as League
+    const running = { ...game('g-a', 'x', 'y', 0, 0), status: 'live' as const, elapsedSec: 90, createdAt: 2 }
+    const fresh = { ...game('g-b', 'x', 'y', 0, 0), status: 'ready' as const, elapsedSec: 0, createdAt: 1 }
+    const merged = mergeData({ ...base, games: [running], leagues: [league('g-a')] }, { ...base, games: [fresh], leagues: [league('g-b')] })
+    expect(merged.leagues?.[0]?.fixtures[0]?.gameId).toBe('g-a')
+    expect(merged.games.some((g) => g.id === 'g-b')).toBe(false)
+    const both = mergeData(
+      { ...base, games: [running], leagues: [league('g-a')] },
+      { ...base, games: [{ ...fresh, elapsedSec: 30 }], leagues: [league('g-b')] },
+    )
+    expect(both.games.map((g) => g.id).sort()).toEqual(['g-a', 'g-b'])
   })
 })
 
