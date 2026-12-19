@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { isEmptyData, mergeData } from '../domain/merge'
+import { isEmptyData, mergeData, type MergeRules } from '../domain/merge'
 import type { AppData } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
@@ -145,12 +145,20 @@ async function doPush(attempt = 0): Promise<void> {
     if (get().activeTeamId !== activeTeamId) return
     set({ version: saved.version, dirty: false, sync: 'idle', lastSyncedAt: Date.now() })
   } catch (e) {
-    if (e instanceof api.ApiError && e.status === 409 && attempt < 3) {
-      // Another phone saved first: take its copy, merge ours on top, and save again on its version.
-      const remote = await api.getWorkspace(activeTeamId)
-      const data = parseRemote(remote)
-      if (data) applyToDevice(mergeData(exportAll(), data))
-      set({ version: remote.version })
+    // 409: another phone saved first. 403: this copy holds a player this member may not change (an old copy of
+    // someone's own player, say). Either way: take the saved copy, merge ours on top by the same rules as the
+    // server, and save again on its version.
+    if (e instanceof api.ApiError && (e.status === 409 || e.status === 403) && attempt < 3) {
+      try {
+        if (e.status === 403) await refreshLinks()
+        const remote = await api.getWorkspace(activeTeamId)
+        const data = parseRemote(remote)
+        if (data) applyToDevice(mergeData(exportAll(), data, mergeRules()))
+        set({ version: remote.version })
+      } catch (again) {
+        onNetworkError(again)
+        return
+      }
       return doPush(attempt + 1)
     }
     onNetworkError(e)
@@ -224,7 +232,7 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
 export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> {
   const pending = get().pendingChoice
   if (!pending) return
-  applyToDevice(choice === 'merge' ? mergeData(exportAll(), pending.data) : pending.data)
+  applyToDevice(choice === 'merge' ? mergeData(exportAll(), pending.data, mergeRules()) : pending.data)
   set({ pendingChoice: null, version: pending.version, dirty: choice === 'merge' })
   if (choice === 'merge') await pushNow()
 }
@@ -278,6 +286,10 @@ export async function linkMyPlayer(teamId: string, playerRef: string | null): Pr
 export interface PlayerAccess {
   /** May change this player's details and photo. */
   canEdit: boolean
+  /** May change this player's level (it steers the balanced split): coaches and up, for every player. */
+  canEditSkill: boolean
+  /** May delete this player. */
+  canRemove: boolean
   /** The member whose approved profile this player is (not the viewer), if any. */
   owner: string | null
   /** Someone claimed this player and is waiting for a manager. */
@@ -286,18 +298,43 @@ export interface PlayerAccess {
 
 /**
  * Who may edit a player: the person whose approved profile it is, only them; a player nobody owns yet, coaches
- * and up who have no approved player of their own. Without an account (this device only) everything is allowed. The server enforces the same rule.
+ * and up who have no approved player of their own. The level is the coaches'. Removing a player someone owns,
+ * or (for a member with an approved player) anyone else's, takes a team manager. Without an account (this device
+ * only) everything is allowed. The server enforces the same rules.
  */
 export function playerAccess(s: AccountState, playerId: string): PlayerAccess {
   const team = activeTeam(s)
-  if (s.status !== 'signedIn' || !team) return { canEdit: true, owner: null, pendingBy: null }
+  if (s.status !== 'signedIn' || !team) return { canEdit: true, canEditSkill: true, canRemove: true, owner: null, pendingBy: null }
+  const at = (r: api.Role) => api.roleAtLeast(team.role, r)
   const link = s.links.find((l) => l.playerRef === playerId)
-  const mine = !!s.user && link?.userId === s.user.id
-  if (link?.approved) return { canEdit: mine, owner: mine ? null : link.displayName, pendingBy: null }
+  const mine = !!s.user && link?.userId === s.user.id && !!link.approved
   // Once your own player is approved, that is the only one you edit (Eden's rule), whatever your role.
   const ownOnly = !!team.playerRef && !!team.playerApproved
-  return { canEdit: !ownOnly && api.roleAtLeast(team.role, 'Coach'), owner: null, pendingBy: link && !mine ? link.displayName : null }
+  const guarded = (!!link?.approved && !mine) || (ownOnly && team.playerRef !== playerId)
+  const canRemove = guarded ? at('TeamManager') : at('Coach')
+  if (link?.approved) return { canEdit: mine, canEditSkill: at('Coach'), canRemove, owner: mine ? null : link.displayName, pendingBy: null }
+  return {
+    canEdit: !ownOnly && at('Coach'),
+    canEditSkill: at('Coach'),
+    canRemove,
+    owner: null,
+    pendingBy: link && link.userId !== s.user?.id ? link.displayName : null,
+  }
 }
+
+/** The merge keeps the saved copy of whatever this device may not change, so its next save is accepted. */
+export function mergeRulesOf(s: AccountState): MergeRules {
+  return {
+    player: (r, l) => {
+      const access = playerAccess(s, r.id)
+      if (!access.canEdit) return access.canEditSkill ? { ...r, skill: l.skill } : r
+      return access.canEditSkill ? l : { ...l, skill: r.skill }
+    },
+    canEditPhoto: (id) => playerAccess(s, id).canEdit,
+  }
+}
+
+const mergeRules = (): MergeRules => mergeRulesOf(get())
 
 export const usePlayerAccess = (playerId: string): PlayerAccess => {
   const s = useAccount()

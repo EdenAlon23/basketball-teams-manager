@@ -23,6 +23,7 @@ import type {
 } from '../models'
 import {
   initialFixtures,
+  isKnockoutGame,
   knockoutStarted,
   normalizeLeague,
   type LegacyLeague,
@@ -32,6 +33,7 @@ import {
   type FixtureDraft,
 } from '../domain/league'
 import { durationFor } from '../domain/clock'
+import { isTied } from '../domain/stats'
 import { newId } from '../utils/id'
 import { substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
 
@@ -142,7 +144,8 @@ interface Actions {
   editLineup: (gameId: Id) => void
   /** A substitution; returns false when it is not allowed. */
   substitute: (gameId: Id, inId: Id, outId: Id | null) => boolean
-  finishGame: (gameId: Id) => void
+  /** Ends the game. Refused (returns false) for a tied knockout game: it is played on until someone scores. */
+  finishGame: (gameId: Id) => boolean
   reopenGame: (gameId: Id) => void
   removeGame: (id: Id) => void
   updateSettings: (patch: Partial<Settings>) => void
@@ -409,11 +412,17 @@ export const useData = create<Data & Actions>()(
           })),
         })),
       // A result moves the brackets: the next knockout games appear on their own.
-      finishGame: (gameId) =>
-        set((s) => {
-          const games = mapGame(s.games, gameId, (g) => ({ ...g, status: 'final', endedAt: Date.now() }))
-          return { games, leagues: syncLeagues(s.leagues, games) }
-        }),
+      finishGame: (gameId) => {
+        const s = get()
+        const game = s.games.find((g) => g.id === gameId)
+        if (!game) return false
+        if (isTied(game) && isKnockoutGame(s.leagues, gameId)) return false
+        set((st) => {
+          const games = mapGame(st.games, gameId, (g) => ({ ...g, status: 'final', endedAt: Date.now() }))
+          return { games, leagues: syncLeagues(st.leagues, games) }
+        })
+        return true
+      },
       reopenGame: (gameId) =>
         set((s) => {
           const games = mapGame(s.games, gameId, (g) => ({ ...g, status: 'live', endedAt: null }))

@@ -4,6 +4,9 @@ namespace Pickup.Core.Dtos;
 
 public sealed record CreateRsvpLinkRequest(string Title, DateOnly Date, string? Location);
 
+/// <summary>The session moved or was renamed: the same link (and code) now shows and expires by the new details.</summary>
+public sealed record UpdateRsvpLinkRequest(string Title, DateOnly Date, string? Location);
+
 public sealed record RsvpLinkCreatedDto(string Token, DateTimeOffset ExpiresAt);
 
 public sealed record RsvpLinkDto(DateTimeOffset ExpiresAt, bool Active, int JoinCount);

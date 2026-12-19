@@ -11,9 +11,11 @@ import { Stopwatch } from '../components/Stopwatch'
 import { TeamDot } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
 import { useTicker, useWakeLock } from '../hooks/useTicker'
-import { atPeriodBreak, currentPeriod, nextStop, periodName, periodsOf } from '../domain/clock'
+import { atPeriodBreak, currentPeriod, nextStop, periodName, periodsOf, shotClockOff } from '../domain/clock'
+import { readShot, saveShot } from '../utils/shotClock'
 import { needsLineup, playersPerSide } from '../domain/lineup'
 import { pointsFor } from '../domain/rules'
+import { isKnockoutGame } from '../domain/league'
 import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stats'
 import type { Game, Id, Side, StatKind } from '../models'
 import { usePlayerMap } from '../store/selectors'
@@ -53,7 +55,9 @@ function LiveGame({ game }: { game: Game }) {
   // The game's own rules (copied from its session or league when it started); older games fall back to the device.
   const shotLen = game.shotClockSec ?? settings.shotClockSec
   const periods = periodsOf(game)
-  const [shot, setShot] = useState(shotLen)
+  const [shot, setShot] = useState(() => readShot(game.id, shotLen) ?? shotLen)
+  // The shot clock before each recorded event, so undoing the event also undoes the reset it caused.
+  const shotBefore = useRef<number[]>([])
   const [shotOut, setShotOut] = useState(false)
   const [breakAt, setBreakAt] = useState<number | null>(null)
   const [selected, setSelected] = useState<{ side: Side; playerId: Id | null } | null>(null)
@@ -70,6 +74,11 @@ function LiveGame({ game }: { game: Game }) {
   const remaining = Math.max(0, game.durationSec - elapsed)
   // With halves or quarters the board shows the time left in the current period, as on a real scoreboard.
   const periodLeft = Math.max(0, Math.min(remaining, nextStop(game, elapsed) - elapsed))
+  const shotOff = shotLen > 0 && shotClockOff(periodLeft, shot, hasClock)
+
+  useEffect(() => {
+    if (shotLen > 0) saveShot(game.id, shot)
+  }, [game.id, shot, shotLen])
 
   useWakeLock(running)
 
@@ -91,11 +100,11 @@ function LiveGame({ game }: { game: Game }) {
 
   // Shot clock expired: the game clock stops with it until someone resets the shot clock.
   useEffect(() => {
-    if (shotLen <= 0 || shot > 0 || !running) return
+    if (shotLen <= 0 || shot > 0 || !running || shotOff) return
     setRunning(false)
     setShotOut(true)
     if (settings.sound) sounds.buzzer()
-  }, [shot, running, shotLen, settings.sound])
+  }, [shot, running, shotLen, shotOff, settings.sound])
 
   // End of a half or quarter: stop, announce the break, and the next tap starts the next period.
   useEffect(() => {
@@ -123,6 +132,7 @@ function LiveGame({ game }: { game: Game }) {
 
   const record = (side: Side, playerId: Id | null, kind: StatKind) => {
     if (final) return
+    shotBefore.current = [...shotBefore.current.slice(-199), shot]
     addEvent(game.id, side, playerId, kind)
     const pts = pointsFor(kind, game.scoring)
     if (pts > 0) {
@@ -147,12 +157,25 @@ function LiveGame({ game }: { game: Game }) {
 
   const doUndo = () => {
     const e = undoEvent(game.id)
+    const before = shotBefore.current.at(-1)
+    if (e && before !== undefined) {
+      shotBefore.current = shotBefore.current.slice(0, -1)
+      setShot(before)
+      setShotOut(before <= 0)
+    }
     if (e) toast(`בוטל: ${STAT_LABEL[e.kind]}${e.playerId ? ` · ${map.get(e.playerId)?.name ?? ''}` : ''}`)
   }
 
+  // A knockout game needs a winner: level at the end, it goes on until the next basket.
+  const knockout = useData((s) => isKnockoutGame(s.leagues, game.id))
+  const mustPlayOn = knockout && box.score.home === box.score.away
+
   const doFinish = () => {
+    if (!finishGame(game.id)) {
+      toast('בנוקאאוט אין תיקו: ממשיכים עד הסל הבא')
+      return
+    }
     setRunning(false)
-    finishGame(game.id)
     setEndPrompt(null)
     setCelebrate(true)
   }
@@ -222,10 +245,10 @@ function LiveGame({ game }: { game: Game }) {
                 <button
                   type="button"
                   onClick={resetShot}
-                  className={`rounded-md border border-line px-2 text-xl font-bold tabular-nums ${shot <= 5 ? 'text-bad' : 'text-led'}`}
-                  aria-label={`שעון זריקה ${Math.ceil(shot)}, לחיצה לאיפוס`}
+                  className={`rounded-md border border-line px-2 text-xl font-bold tabular-nums ${shotOff ? 'text-muted opacity-60' : shot <= 5 ? 'text-bad' : 'text-led'}`}
+                  aria-label={shotOff ? 'שעון זריקה כבוי עד סוף התקופה' : `שעון זריקה ${Math.ceil(shot)}, לחיצה לאיפוס`}
                 >
-                  {Math.ceil(shot)}
+                  {shotOff ? '--' : Math.ceil(shot)}
                 </button>
               )}
             </div>
@@ -454,12 +477,17 @@ function LiveGame({ game }: { game: Game }) {
             <button type="button" className="btn" onClick={() => setEndPrompt(null)}>
               ממשיכים לשחק
             </button>
-            <button type="button" className="btn btn-primary" onClick={doFinish}>
+            <button type="button" className="btn btn-primary" onClick={doFinish} disabled={mustPlayOn}>
               סיום משחק
             </button>
           </>
         }
       >
+        {mustPlayOn && (
+          <p role="status" className="mb-3 rounded-brand border border-led/40 bg-led/10 p-3 text-center text-sm font-semibold">
+            תיקו במשחק נוקאאוט: ממשיכים לשחק, הסל הבא מכריע.
+          </p>
+        )}
         <p className="text-center text-4xl font-black">
           <span className="led">{box.score.home}</span> <span className="text-muted">-</span> <span className="led">{box.score.away}</span>
         </p>
