@@ -23,6 +23,13 @@ public sealed class NightRsvpController(IRsvpService rsvps) : ControllerBase
     public Task<RsvpLinkCreatedDto> CreateLink(Guid organizationId, string nightRef, CreateRsvpLinkRequest request, CancellationToken ct) =>
         rsvps.CreateLinkAsync(User.GetUserId(), organizationId, nightRef, request, ct);
 
+    /// <summary>The session moved or was renamed: the shared link keeps its code and follows the new details.</summary>
+    [HttpPut("rsvp-link")]
+    [ProducesResponseType<RsvpLinkDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public Task<RsvpLinkDto> UpdateLink(Guid organizationId, string nightRef, UpdateRsvpLinkRequest request, CancellationToken ct) =>
+        rsvps.UpdateLinkAsync(User.GetUserId(), organizationId, nightRef, request, ct);
+
     [HttpDelete("rsvp-link")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> RevokeLink(Guid organizationId, string nightRef, CancellationToken ct)

@@ -194,14 +194,15 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var (a, aId) = await RegisterAsync(link.Token, "אבי");
         var (b, _) = await RegisterAsync(link.Token, "בני");
 
-        // One profile per player; a player's claim waits, a manager's own does not.
+        // A player's claim waits, a manager's own does not. A waiting claim blocks nobody (no squatting on
+        // someone else's player): the manager approves one, and the other claims on that player are dropped.
         var claim = (await (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!;
         Assert.False(claim.PlayerApproved);
-        Assert.Equal(HttpStatusCode.Conflict, (await b.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).StatusCode);
         var mine = (await (await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p2"), Json)).Content.ReadFromJsonAsync<MyOrganizationDto>(Json))!;
         Assert.True(mine.PlayerApproved);
         var links = (await b.GetFromJsonAsync<List<PlayerLinkDto>>($"/api/v1/organizations/{team.Id}/player-links", Json))!;
-        Assert.Equal(2, links.Count);
+        Assert.Equal(3, links.Count);
 
         // While pending, others may still edit p1; once approved, only A may.
         var v = (await b.GetFromJsonAsync<WorkspaceDto>(url, Json))!.Version;
@@ -209,6 +210,10 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamed).RootElement), Json)).StatusCode);
         (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
         v++;
+        links = (await b.GetFromJsonAsync<List<PlayerLinkDto>>($"/api/v1/organizations/{team.Id}/player-links", Json))!;
+        Assert.Equal(2, links.Count);
+        Assert.DoesNotContain(links, l => l.PlayerRef == "p1" && l.UserId != aId);
+        Assert.Equal(HttpStatusCode.Conflict, (await b.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(players).RootElement), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(renamed.Replace("data:a", "data:x", StringComparison.Ordinal)).RootElement), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonDocument.Parse(players).RootElement), Json)).StatusCode);

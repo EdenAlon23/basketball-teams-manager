@@ -11,6 +11,7 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<Membership> Memberships => Set<Membership>();
+    public DbSet<MemberRemoval> MemberRemovals => Set<MemberRemoval>();
 
     public DbSet<GameRecorder> GameRecorders => Set<GameRecorder>();
     public DbSet<NightRsvpLink> NightRsvpLinks => Set<NightRsvpLink>();

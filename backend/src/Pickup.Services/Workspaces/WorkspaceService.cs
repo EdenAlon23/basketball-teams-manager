@@ -84,17 +84,26 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
     public const OrgRole RemoveLinkedPlayerRole = OrgRole.TeamManager;
 
     /// <summary>
-    /// A player whose profile a manager approved belongs to that person: nobody else may change it or its photo.
-    /// The rest of the document stays free for every member (games, sessions, leagues).
+    /// A player's level ("skill") steers the balanced split, so coaches set it, for every player: an owner rating
+    /// themselves would tilt the teams.
+    /// </summary>
+    public const OrgRole SetSkillRole = OrgRole.Coach;
+
+    private const string SkillProperty = "skill";
+
+    /// <summary>
+    /// A player whose profile a manager approved belongs to that person: nobody else may change it or its photo,
+    /// except its level, which is the coaches'. Someone whose own player is approved edits only that player, and
+    /// removing anyone else's player takes a team manager. The rest of the document stays free for every member.
     /// </summary>
     private async Task EnsureOwnPlayersUntouchedAsync(Membership caller, string oldJson, JsonElement next, CancellationToken ct)
     {
         var owned = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
             .Where(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId)
             .ToDictionary(m => m.PlayerRef!, m => m.FullName, StringComparer.Ordinal);
-        // Someone whose own player is approved edits that player only: never anyone else's, claimed or not.
         var ownOnly = caller.PlayerApproved && caller.PlayerRef is not null;
-        if (owned.Count == 0 && !ownOnly)
+        var canSetSkill = caller.Role >= SetSkillRole;
+        if (owned.Count == 0 && !ownOnly && canSetSkill)
         {
             return;
         }
@@ -106,26 +115,54 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
         {
             var ownerName = owned.GetValueOrDefault(playerRef);
             var guarded = ownerName is not null || (ownOnly && playerRef != caller.PlayerRef);
-            if (!guarded)
-            {
-                continue;
-            }
-
             if (!after.TryGetValue(playerRef, out var now))
             {
-                if (ownerName is not null && caller.Role < RemoveLinkedPlayerRole)
+                if (guarded && caller.Role < RemoveLinkedPlayerRole)
                 {
-                    throw new ForbiddenException($"Only a team manager can remove {ownerName}'s player.");
+                    throw new ForbiddenException(ownerName is not null ? $"Only a team manager can remove {ownerName}'s player." : "Only a team manager can remove other players.");
                 }
 
                 continue;
             }
 
-            if (!JsonElement.DeepEquals(was, now) || !string.Equals(Photo(old.RootElement, playerRef), Photo(next, playerRef), StringComparison.Ordinal))
+            var detailsChanged = !EqualIgnoring(was, now, SkillProperty)
+                || !string.Equals(Photo(old.RootElement, playerRef), Photo(next, playerRef), StringComparison.Ordinal);
+            if (guarded && detailsChanged)
             {
                 throw new ForbiddenException(ownerName is not null ? $"Only {ownerName} can edit their own player." : "You can edit only your own player.");
             }
+
+            if (!canSetSkill && !SameProperty(was, now, SkillProperty))
+            {
+                throw new ForbiddenException("Only a coach can change a player's level.");
+            }
         }
+    }
+
+    private static bool SameProperty(JsonElement a, JsonElement b, string name)
+    {
+        var hasA = a.TryGetProperty(name, out var va);
+        var hasB = b.TryGetProperty(name, out var vb);
+        return hasA == hasB && (!hasA || JsonElement.DeepEquals(va, vb));
+    }
+
+    /// <summary>Deep equality of two player objects, leaving one property out.</summary>
+    private static bool EqualIgnoring(JsonElement a, JsonElement b, string ignored)
+    {
+        var left = a.EnumerateObject().Where(p => p.Name != ignored).ToList();
+        var right = b.EnumerateObject().Where(p => p.Name != ignored).ToList();
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        var byName = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var p in right)
+        {
+            byName[p.Name] = p.Value;
+        }
+
+        return left.All(p => byName.TryGetValue(p.Name, out var other) && JsonElement.DeepEquals(p.Value, other));
     }
 
     private static Dictionary<string, JsonElement> PlayersById(JsonElement root)
