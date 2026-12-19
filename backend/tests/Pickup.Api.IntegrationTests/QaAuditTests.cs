@@ -126,7 +126,7 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
     }
 
     private static async Task SaveAsync(HttpClient client, string url, int baseVersion, string json, HttpStatusCode expected) =>
-        Assert.Equal(expected, (await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(baseVersion, JsonDocument.Parse(json).RootElement), Json)).StatusCode);
+        Assert.Equal(expected, (await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(baseVersion, JsonElement.Parse(json)), Json)).StatusCode);
 
     private static string CookieOf(HttpResponseMessage response) =>
         response.Headers.GetValues("Set-Cookie").Single().Split(';')[0];
