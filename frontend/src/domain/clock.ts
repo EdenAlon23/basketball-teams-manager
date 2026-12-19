@@ -40,3 +40,9 @@ export function atPeriodBreak(game: Pick<Game, 'periods' | 'durationSec'>, elaps
 
 /** Total game seconds from the minutes of one period. */
 export const durationFor = (periods: PeriodCount, minutesPerPeriod: number): number => Math.round(minutesPerPeriod * 60) * periods
+
+/**
+ * The shot clock is switched off when less time is left in the period than on the shot clock, as on a real
+ * scoreboard: it can't expire before the period does, so it would only stop the game for nothing.
+ */
+export const shotClockOff = (periodLeft: number, shot: number, hasClock: boolean): boolean => hasClock && periodLeft <= shot

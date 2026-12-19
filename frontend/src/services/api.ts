@@ -99,7 +99,21 @@ export function restoreSession(): Promise<AccountUser | null> {
 
 let inFlight: Promise<AccountUser | null> | null = null
 
+/**
+ * The refresh token is spent only on a server that is awake. A refresh sent to a sleeping host can be carried out
+ * after the proxy has given up on it: the token is rotated but the answer (and the new cookie) never arrives. So a
+ * cheap health check goes first, and while the host wakes up the device just reports "no connection".
+ */
+async function serverAwake(): Promise<boolean> {
+  try {
+    return (await send('/health', {}, false)).ok
+  } catch {
+    return false
+  }
+}
+
 async function refreshOnce(): Promise<AccountUser | null> {
+  if (!(await serverAwake())) throw new ApiError(0, 'השרת לא זמין')
   const res = await send('/auth/refresh', { method: 'POST' }, false)
   if (res.status === 401) {
     accessToken = null
@@ -323,6 +337,13 @@ const nightPath = (teamId: string, nightId: string) => `/organizations/${encodeU
 export const createRsvpLink = (teamId: string, nightId: string, night: { title: string; date: string; location: string }) =>
   request<RsvpLinkCreated>(`${nightPath(teamId, nightId)}/rsvp-link`, {
     method: 'POST',
+    ...json({ title: night.title, date: night.date, location: night.location.trim() || null }),
+  })
+
+/** The session moved or was renamed: its shared link keeps the code and follows the new details. */
+export const updateRsvpLink = (teamId: string, nightId: string, night: { title: string; date: string; location: string }) =>
+  request<NonNullable<RsvpBoard['link']>>(`${nightPath(teamId, nightId)}/rsvp-link`, {
+    method: 'PUT',
     ...json({ title: night.title, date: night.date, location: night.location.trim() || null }),
   })
 

@@ -18,6 +18,9 @@ public interface IRsvpService
 
     Task RevokeLinkAsync(Guid userId, Guid organizationId, string nightRef, CancellationToken ct);
 
+    /// <summary>Moves the session's live link to new details; 404 when the session has no live link.</summary>
+    Task<RsvpLinkDto> UpdateLinkAsync(Guid userId, Guid organizationId, string nightRef, UpdateRsvpLinkRequest request, CancellationToken ct);
+
     Task<RsvpBoardDto> GetBoardAsync(Guid userId, Guid organizationId, string nightRef, CancellationToken ct);
 
     Task<RsvpPreviewDto> PreviewAsync(string token, Guid? userId, CancellationToken ct);
@@ -40,6 +43,7 @@ internal sealed class RsvpService(
     IUnitOfWork unitOfWork,
     ISecretTokenFactory tokenFactory,
     IValidator<CreateRsvpLinkRequest> createValidator,
+    IValidator<UpdateRsvpLinkRequest> updateValidator,
     IClock clock) : IRsvpService
 {
     /// <summary>The link also brings new people into the team, so it takes the same role as an invitation.</summary>
@@ -54,10 +58,7 @@ internal sealed class RsvpService(
         await createValidator.EnsureValidAsync(request, ct);
         await access.RequireAsync(organizationId, userId, CreateRole, ct);
         var now = clock.UtcNow;
-        if (request.Date < DateOnly.FromDateTime(now.UtcDateTime).AddDays(-1))
-        {
-            throw new RequestValidationException(new Dictionary<string, string[]> { ["date"] = ["This session is already over."] });
-        }
+        EnsureDateOpen(request.Date, now);
 
         foreach (var old in await rsvps.ListUsableLinksAsync(organizationId, nightRef, now, ct))
         {
@@ -74,8 +75,7 @@ internal sealed class RsvpService(
             Date = request.Date,
             Location = string.IsNullOrWhiteSpace(request.Location) ? null : request.Location.Trim(),
             TokenHash = hash,
-            // Open until the end of the day after the session, so a late-night game or a time zone never cuts it short.
-            ExpiresAt = new DateTimeOffset(request.Date.AddDays(2).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+            ExpiresAt = ExpiryFor(request.Date),
             CreatedByUserId = userId,
             CreatedAt = now,
         };
@@ -95,6 +95,52 @@ internal sealed class RsvpService(
         }
 
         await unitOfWork.SaveChangesAsync(ct);
+    }
+
+    public async Task<RsvpLinkDto> UpdateLinkAsync(Guid userId, Guid organizationId, string nightRef, UpdateRsvpLinkRequest request, CancellationToken ct)
+    {
+        EnsureNightRef(nightRef);
+        await updateValidator.EnsureValidAsync(request, ct);
+        await access.RequireAsync(organizationId, userId, CreateRole, ct);
+        var now = clock.UtcNow;
+        EnsureDateOpen(request.Date, now);
+        var links = await rsvps.ListUsableLinksAsync(organizationId, nightRef, now, ct);
+        if (links.Count == 0)
+        {
+            throw new NotFoundException(nameof(NightRsvpLink), nightRef);
+        }
+
+        foreach (var link in links)
+        {
+            link.Title = request.Title.Trim();
+            link.Date = request.Date;
+            link.Location = string.IsNullOrWhiteSpace(request.Location) ? null : request.Location.Trim();
+            link.ExpiresAt = ExpiryFor(request.Date);
+        }
+
+        await unitOfWork.SaveChangesAsync(ct);
+        var latest = links.OrderByDescending(l => l.CreatedAt).First();
+        return new RsvpLinkDto(latest.ExpiresAt, latest.IsUsable(now), latest.JoinCount);
+    }
+
+    /// <summary>How far ahead a session can be planned; also keeps the expiry date arithmetic in range.</summary>
+    public const int MaxDaysAhead = 366;
+
+    /// <summary>Open until the end of the day after the session, so a late-night game or a time zone never cuts it short.</summary>
+    private static DateTimeOffset ExpiryFor(DateOnly date) => new(date.AddDays(2).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+    private static void EnsureDateOpen(DateOnly date, DateTimeOffset now)
+    {
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        if (date < today.AddDays(-1))
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]> { ["date"] = ["This session is already over."] });
+        }
+
+        if (date > today.AddDays(MaxDaysAhead))
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]> { ["date"] = ["A session can be planned up to a year ahead."] });
+        }
     }
 
     public async Task<RsvpBoardDto> GetBoardAsync(Guid userId, Guid organizationId, string nightRef, CancellationToken ct)
@@ -169,6 +215,11 @@ internal sealed class RsvpService(
             throw new InvalidStateException("This link is full. Ask the organizer for a new one.");
         }
 
+        if (await organizations.GetRemovalAsync(link.OrganizationId, userId, ct) is not null)
+        {
+            throw new ForbiddenException("A team manager removed you from this team. Ask them for an invitation to come back.");
+        }
+
         organizations.Add(new Membership { OrganizationId = link.OrganizationId, UserId = userId, Role = JoinRole, CreatedAt = clock.UtcNow });
         link.JoinCount++;
     }
@@ -209,6 +260,15 @@ internal sealed class RsvpService(
 internal sealed class CreateRsvpLinkRequestValidator : AbstractValidator<CreateRsvpLinkRequest>
 {
     public CreateRsvpLinkRequestValidator()
+    {
+        RuleFor(r => r.Title).NotEmpty().Must(t => t.Trim().Length <= NightRsvpLink.MaxTitleLength);
+        RuleFor(r => r.Location!).MaximumLength(NightRsvpLink.MaxLocationLength).When(r => r.Location is not null);
+    }
+}
+
+internal sealed class UpdateRsvpLinkRequestValidator : AbstractValidator<UpdateRsvpLinkRequest>
+{
+    public UpdateRsvpLinkRequestValidator()
     {
         RuleFor(r => r.Title).NotEmpty().Must(t => t.Trim().Length <= NightRsvpLink.MaxTitleLength);
         RuleFor(r => r.Location!).MaximumLength(NightRsvpLink.MaxLocationLength).When(r => r.Location is not null);

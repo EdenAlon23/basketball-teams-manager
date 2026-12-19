@@ -45,6 +45,17 @@ internal sealed class OrganizationConfiguration : IEntityTypeConfiguration<Organ
     }
 }
 
+internal sealed class MemberRemovalConfiguration : IEntityTypeConfiguration<MemberRemoval>
+{
+    public void Configure(EntityTypeBuilder<MemberRemoval> b)
+    {
+        b.ToTable("member_removals");
+        b.HasKey(r => new { r.OrganizationId, r.UserId });
+        b.HasOne<Organization>().WithMany().HasForeignKey(r => r.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class MembershipConfiguration : IEntityTypeConfiguration<Membership>
 {
     public void Configure(EntityTypeBuilder<Membership> b)
@@ -53,6 +64,8 @@ internal sealed class MembershipConfiguration : IEntityTypeConfiguration<Members
         b.HasKey(m => new { m.OrganizationId, m.UserId });
         b.HasIndex(m => m.UserId);
         b.Property(m => m.PlayerRef).HasMaxLength(Membership.MaxPlayerRefLength);
+        // One approved profile per player: two approvals racing fail here instead of both landing.
+        b.HasIndex(m => new { m.OrganizationId, m.PlayerRef }).IsUnique().HasFilter("\"PlayerApproved\" AND \"PlayerRef\" IS NOT NULL");
         b.HasOne(m => m.Organization).WithMany(o => o.Memberships).HasForeignKey(m => m.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne(m => m.User).WithMany(u => u.Memberships).HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
     }
@@ -97,6 +110,8 @@ internal sealed class NightRsvpLinkConfiguration : IEntityTypeConfiguration<Nigh
         b.Property(l => l.TokenHash).HasMaxLength(64).IsRequired();
         b.HasIndex(l => l.TokenHash).IsUnique();
         b.HasIndex(l => new { l.OrganizationId, l.NightRef });
+        // Two people joining through one link at once must not both pass the join limit.
+        b.Property<uint>("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
         b.HasOne<Organization>().WithMany().HasForeignKey(l => l.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<User>().WithMany().HasForeignKey(l => l.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
     }

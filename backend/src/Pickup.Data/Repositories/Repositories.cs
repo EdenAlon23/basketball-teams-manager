@@ -52,6 +52,8 @@ internal sealed class RefreshTokenRepository(PickupDbContext db) : IRefreshToken
     public Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct) =>
         db.RefreshTokens.Include(t => t.User).FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
 
+    public Task<RefreshToken?> GetByIdAsync(Guid id, CancellationToken ct) => db.RefreshTokens.FirstOrDefaultAsync(t => t.Id == id, ct);
+
     public Task RevokeAllForUserAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
         db.RefreshTokens.Where(t => t.UserId == userId && t.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, now), ct);
@@ -102,6 +104,13 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
     public void Add(Membership membership) => db.Memberships.Add(membership);
 
     public void Remove(Membership membership) => db.Memberships.Remove(membership);
+
+    public Task<MemberRemoval?> GetRemovalAsync(Guid organizationId, Guid userId, CancellationToken ct) =>
+        db.MemberRemovals.FirstOrDefaultAsync(r => r.OrganizationId == organizationId && r.UserId == userId, ct);
+
+    public void Add(MemberRemoval removal) => db.MemberRemovals.Add(removal);
+
+    public void Remove(MemberRemoval removal) => db.MemberRemovals.Remove(removal);
 
     public void Add(Invitation invitation) => db.Invitations.Add(invitation);
 }

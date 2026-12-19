@@ -57,6 +57,11 @@ export function fixtureGame(f: LeagueFixture, games: ReadonlyMap<Id, Game>): Gam
   return g && g.status === 'final' ? g : null
 }
 
+/** Whether this game is a knockout game of some competition: those need a winner, a tie can't stand. */
+export function isKnockoutGame(leagues: readonly League[], gameId: Id): boolean {
+  return leagues.some((l) => l.fixtures.some((f) => f.stage === 'ko' && f.gameId === gameId))
+}
+
 /** The winning team of a finished fixture (null for unplayed or tied). */
 export function fixtureWinner(f: LeagueFixture, games: ReadonlyMap<Id, Game>): Id | null {
   const g = fixtureGame(f, games)

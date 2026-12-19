@@ -156,6 +156,12 @@ internal sealed class OrganizationService(
         }
 
         organizations.Remove(target);
+        if (!leaving && await organizations.GetRemovalAsync(organizationId, memberUserId, ct) is null)
+        {
+            // Removed by a manager: a session link must not bring them straight back (an invitation still can).
+            organizations.Add(new MemberRemoval { OrganizationId = organizationId, UserId = memberUserId, RemovedByUserId = userId, RemovedAt = clock.UtcNow });
+        }
+
         await unitOfWork.SaveChangesAsync(ct);
     }
 
@@ -214,6 +220,12 @@ internal sealed class OrganizationService(
             existing.Role = invitation.Role;
         }
 
+        if (await organizations.GetRemovalAsync(org.Id, userId, ct) is { } removal)
+        {
+            // A manager's invitation is the way back after being removed.
+            organizations.Remove(removal);
+        }
+
         invitation.UseCount++;
         if (!invitation.IsOpenLink || invitation.UseCount >= Invitation.MaxLinkUses)
         {
@@ -238,13 +250,19 @@ internal sealed class OrganizationService(
         var membership = await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
         if (playerRef is not null && playerRef != membership.PlayerRef)
         {
-            var taken = (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).Any(m => m.UserId != userId && m.PlayerRef == playerRef);
-            if (taken)
+            // Only an approved owner holds a player. A claim still waiting blocks nobody: otherwise anyone could
+            // squat on someone else's player before they get to it, and the manager picks between the claims.
+            var claims = (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).Where(m => m.UserId != userId && m.PlayerRef == playerRef).ToList();
+            if (claims.Any(m => m.PlayerApproved))
             {
                 throw new ConflictException("This player is already linked to another profile.");
             }
 
             membership.PlayerApproved = membership.Role >= PlayerLinkApproverRole;
+            if (membership.PlayerApproved)
+            {
+                await DropOtherClaimsAsync(organizationId, playerRef, userId, ct);
+            }
         }
         else if (playerRef is null)
         {
@@ -278,13 +296,38 @@ internal sealed class OrganizationService(
             throw new NotFoundException("PlayerLink", memberUserId);
         }
 
-        member.PlayerApproved = true;
+        if (!member.PlayerApproved)
+        {
+            var approvedElsewhere = (await organizations.ListMembersWithPlayerAsync(organizationId, ct))
+                .Any(m => m.UserId != memberUserId && m.PlayerApproved && m.PlayerRef == member.PlayerRef);
+            if (approvedElsewhere)
+            {
+                throw new ConflictException("This player already belongs to another profile.");
+            }
+
+            member.PlayerApproved = true;
+            await DropOtherClaimsAsync(organizationId, member.PlayerRef, memberUserId, ct);
+        }
+
         await unitOfWork.SaveChangesAsync(ct);
         var user = await users.GetByIdAsync(memberUserId, ct);
         return new PlayerLinkDto(memberUserId, user?.FullName ?? string.Empty, member.PlayerRef, true);
     }
 
     /// <summary>Rejects a pending claim or removes an approved one; the member can pick again.</summary>
+    /// <summary>Once a player has its owner, the other claims on it are turned down.</summary>
+    private async Task DropOtherClaimsAsync(Guid organizationId, string playerRef, Guid ownerUserId, CancellationToken ct)
+    {
+        foreach (var claim in (await organizations.ListMembersWithPlayerAsync(organizationId, ct)).Where(m => m.UserId != ownerUserId && m.PlayerRef == playerRef))
+        {
+            if (await organizations.GetMembershipAsync(organizationId, claim.UserId, ct) is { } other)
+            {
+                other.PlayerRef = null;
+                other.PlayerApproved = false;
+            }
+        }
+    }
+
     public async Task RemovePlayerLinkAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, PlayerLinkApproverRole, ct);

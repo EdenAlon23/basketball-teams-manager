@@ -52,11 +52,17 @@ internal sealed class AuthService(
     public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
 
     /// <summary>
-    /// A rotated token presented again this soon is a race, not theft: two requests refreshed at once, or the
-    /// answer to the first refresh was lost (a sleeping host woke up after the proxy gave up). Within this window
-    /// it gets a fresh session instead of ending every session of the user.
+    /// A rotated token presented again this soon is a race, not theft (two requests refreshed at once), even when
+    /// its successor was already rotated once more.
     /// </summary>
     public static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(120);
+
+    /// <summary>
+    /// How long a rotated token still works when its successor was never used: the answer to its refresh was lost
+    /// (the host was waking up) and the phone retries once it is unlocked. Bounded, so a copied old token can't be
+    /// cashed in for days; the web app also checks the host is awake before it refreshes, so such losses are rare.
+    /// </summary>
+    public static readonly TimeSpan LostAnswerWindow = TimeSpan.FromMinutes(15);
 
     // Verifying against a real hash when the e-mail is unknown keeps the response time equal to a wrong
     // password, so the login endpoint cannot be used to discover which e-mails are registered.
@@ -178,34 +184,62 @@ internal sealed class AuthService(
         var now = clock.UtcNow;
         var stored = await refreshTokens.GetByHashAsync(tokenFactory.Hash(rawRefreshToken), ct)
             ?? throw new AuthenticationFailedException("Session expired.");
-
-        var rotatedJustNow = stored.RevokedAt is { } revokedAt
-            && stored.ReplacedByTokenId is not null
-            && now - revokedAt <= RotationGrace
-            && stored.ExpiresAt > now;
-        if (stored.RevokedAt is not null && !rotatedJustNow)
-        {
-            // A rotated token used again means it was probably stolen: end every session of this user.
-            await refreshTokens.RevokeAllForUserAsync(stored.UserId, now, ct);
-            await unitOfWork.SaveChangesAsync(ct);
-            throw new AuthenticationFailedException("Session expired.");
-        }
-
         var user = stored.User;
-        if ((!rotatedJustNow && !stored.IsActive(now)) || user is null || !user.IsActive)
+        if (user is null || !user.IsActive)
         {
             throw new AuthenticationFailedException("Session expired.");
         }
 
-        var result = IssueTokens(user, ipAddress, now, out var replacement);
-        if (!rotatedJustNow)
+        if (stored.IsActive(now))
         {
+            var result = IssueTokens(user, ipAddress, now, out var replacement);
             stored.RevokedAt = now;
             stored.ReplacedByTokenId = replacement.Id;
+            await unitOfWork.SaveChangesAsync(ct);
+            return result;
         }
-        await unitOfWork.SaveChangesAsync(ct);
-        return result;
+
+        // Ended by signing out (no successor) or past its lifetime: that session is over.
+        if (stored.RevokedAt is not { } revokedAt || stored.ReplacedByTokenId is not { } nextId || stored.ExpiresAt <= now)
+        {
+            throw new AuthenticationFailedException("Session expired.");
+        }
+
+        // A rotated token came back. Find the newest token of its chain.
+        var tip = await refreshTokens.GetByIdAsync(nextId, ct);
+        var successorNeverUsed = true;
+        for (var hops = 0; tip is { RevokedAt: not null, ReplacedByTokenId: { } after } && hops < MaxChainHops; hops++)
+        {
+            tip = await refreshTokens.GetByIdAsync(after, ct);
+            successorNeverUsed = false;
+        }
+
+        // The device never got (or never used) the token that replaced this one: the answer to its last refresh
+        // was lost, say while the host was waking up, and the phone retries within the window. Two refreshes
+        // racing are the same case. Either way the session goes on and the chain keeps one live token.
+        var since = now - revokedAt;
+        if (tip is not null && tip.IsActive(now) && (since <= RotationGrace || (successorNeverUsed && since <= LostAnswerWindow)))
+        {
+            var result = IssueTokens(user, ipAddress, now, out var replacement);
+            tip.RevokedAt = now;
+            tip.ReplacedByTokenId = replacement.Id;
+            await unitOfWork.SaveChangesAsync(ct);
+            return result;
+        }
+
+        // An old token whose successor was already used again: it was probably copied. End this chain only, so
+        // the other devices of a shared team login stay signed in.
+        if (tip is not null && tip.IsActive(now))
+        {
+            tip.RevokedAt = now;
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+
+        throw new AuthenticationFailedException("Session expired.");
     }
+
+    /// <summary>A bound on following a token chain, so a corrupt chain cannot loop.</summary>
+    private const int MaxChainHops = 64;
 
     public async Task LogoutAsync(string? rawRefreshToken, CancellationToken ct)
     {

@@ -21,6 +21,8 @@ public interface IRefreshTokenRepository
 {
     Task<RefreshToken?> GetByHashAsync(string tokenHash, CancellationToken ct);
 
+    Task<RefreshToken?> GetByIdAsync(Guid id, CancellationToken ct);
+
     Task RevokeAllForUserAsync(Guid userId, DateTimeOffset now, CancellationToken ct);
 
     void Add(RefreshToken token);
@@ -86,6 +88,12 @@ public interface IOrganizationRepository
     void Add(Membership membership);
 
     void Remove(Membership membership);
+
+    Task<MemberRemoval?> GetRemovalAsync(Guid organizationId, Guid userId, CancellationToken ct);
+
+    void Add(MemberRemoval removal);
+
+    void Remove(MemberRemoval removal);
 
     void Add(Invitation invitation);
 }

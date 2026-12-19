@@ -314,6 +314,27 @@ namespace Pickup.Data.Migrations
                     b.ToTable("invitations", (string)null);
                 });
 
+            modelBuilder.Entity("Pickup.Core.Entities.MemberRemoval", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RemovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("OrganizationId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("member_removals", (string)null);
+                });
+
             modelBuilder.Entity("Pickup.Core.Entities.Membership", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -340,6 +361,10 @@ namespace Pickup.Data.Migrations
                     b.HasKey("OrganizationId", "UserId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "PlayerRef")
+                        .IsUnique()
+                        .HasFilter("\"PlayerApproved\" AND \"PlayerRef\" IS NOT NULL");
 
                     b.ToTable("memberships", (string)null);
                 });
@@ -421,6 +446,12 @@ namespace Pickup.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
 
                     b.HasKey("Id");
 
@@ -954,6 +985,21 @@ namespace Pickup.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Organization");
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.MemberRemoval", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Pickup.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Membership", b =>

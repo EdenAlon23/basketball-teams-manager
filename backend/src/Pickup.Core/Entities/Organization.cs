@@ -38,6 +38,18 @@ public sealed class Membership
 }
 
 /// <summary>
+/// A manager removed this person from the team. A session's "are you coming" link then no longer brings them
+/// back; only a new invitation from a manager does (and clears this record). Leaving on your own leaves none.
+/// </summary>
+public sealed class MemberRemoval
+{
+    public Guid OrganizationId { get; set; }
+    public Guid UserId { get; set; }
+    public Guid RemovedByUserId { get; set; }
+    public DateTimeOffset RemovedAt { get; set; }
+}
+
+/// <summary>
 /// Invite link. Only the hash is stored, like refresh tokens. With an e-mail it is personal and single use;
 /// without one it is a team link to share (e.g. in WhatsApp) that anyone signed in can use until it expires.
 /// </summary>
