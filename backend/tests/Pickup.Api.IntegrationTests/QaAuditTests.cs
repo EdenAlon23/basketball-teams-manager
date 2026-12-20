@@ -131,6 +131,40 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
         }
     }
 
+    [Fact]
+    public async Task APlayerListedTwiceCannotSlipAnEditPastItsOwner()
+    {
+        // QA 2026-12-20: the owner check compared one copy of a duplicated id; the app shows the other.
+        var (owner, team) = await SignUpTeamAsync();
+        var url = $"/api/v1/organizations/{team.Id}/workspace";
+        var doc = """{"players":[{"id":"p1","name":"A","skill":5}],"photos":{},"games":[]}""";
+        await SaveAsync(owner, url, 0, doc, HttpStatusCode.OK);
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        var (other, _) = await JoinAsync(owner, team, OrgRole.Player, "בני");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+
+        var twice = """{"players":[{"id":"p1","name":"HACKED","skill":5},{"id":"p1","name":"A","skill":5}],"photos":{},"games":[]}""";
+        await SaveAsync(other, url, 1, twice, HttpStatusCode.BadRequest);
+        await SaveAsync(owner, url, 1, twice, HttpStatusCode.BadRequest);
+        await SaveAsync(other, url, 1, doc.Replace("\"name\":\"A\"", "\"name\":\"HACKED\"", StringComparison.Ordinal), HttpStatusCode.Forbidden);
+    }
+
+    [Theory]
+    [InlineData("""{"players":{"p1":{"name":"A"}}}""")]
+    [InlineData("""{"players":[1,2]}""")]
+    [InlineData("""{"games":[{"name":"no id"}]}""")]
+    [InlineData("""{"nights":[{"id":""}]}""")]
+    [InlineData("""{"teams":[{"id":"t"},{"id":"t"}]}""")]
+    [InlineData("""{"leagues":"x"}""")]
+    [InlineData("""{"photos":[]}""")]
+    public async Task TeamDataThatWouldStopEveryPhoneIsRefused(string json)
+    {
+        // Every phone of the team loads this document: a malformed list must never be stored.
+        var (owner, team) = await SignUpTeamAsync();
+        await SaveAsync(owner, $"/api/v1/organizations/{team.Id}/workspace", 0, json, HttpStatusCode.BadRequest);
+    }
+
     private static async Task SaveAsync(HttpClient client, string url, int baseVersion, string json, HttpStatusCode expected) =>
         Assert.Equal(expected, (await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(baseVersion, JsonElement.Parse(json)), Json)).StatusCode);
 

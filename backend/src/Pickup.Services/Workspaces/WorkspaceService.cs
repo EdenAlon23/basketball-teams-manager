@@ -52,6 +52,8 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
             throw new RequestValidationException(new Dictionary<string, string[]> { ["data"] = ["Data is too large."] });
         }
 
+        EnsureCollectionsWellFormed(request.Data);
+
         var workspace = await workspaces.GetAsync(organizationId, ct);
         var currentVersion = workspace?.Version ?? 0;
         if (request.BaseVersion != currentVersion)
@@ -144,6 +146,55 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
             }
         }
     }
+
+    /// <summary>The app's record lists; each record carries a string id.</summary>
+    private static readonly string[] Collections = ["players", "teams", "nights", "games", "leagues"];
+
+    private const int MaxIdLength = 64;
+
+    /// <summary>
+    /// The lists the app keeps must be lists of records with distinct ids. Every phone of the team loads this
+    /// document, so a malformed one would stop all of them; and a player listed twice under one id would slip an
+    /// edit to someone's own player past the owner check, which compares one copy (QA 2026-12-20).
+    /// </summary>
+    private static void EnsureCollectionsWellFormed(JsonElement data)
+    {
+        foreach (var name in Collections)
+        {
+            if (!data.TryGetProperty(name, out var list))
+            {
+                continue;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                throw Invalid(name, $"{name} must be a list.");
+            }
+
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String
+                    || id.GetString() is not { Length: > 0 and <= MaxIdLength } value)
+                {
+                    throw Invalid(name, $"Every item in {name} needs an id.");
+                }
+
+                if (!ids.Add(value))
+                {
+                    throw Invalid(name, $"{name} lists the id {value} twice.");
+                }
+            }
+        }
+
+        if (data.TryGetProperty("photos", out var photos) && photos.ValueKind != JsonValueKind.Object)
+        {
+            throw Invalid("photos", "photos must be an object.");
+        }
+    }
+
+    private static RequestValidationException Invalid(string field, string message) =>
+        new(new Dictionary<string, string[]> { [field] = [message] });
 
     private static bool SameProperty(JsonElement a, JsonElement b, string name)
     {

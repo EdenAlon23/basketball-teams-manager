@@ -62,6 +62,23 @@ export function isKnockoutGame(leagues: readonly League[], gameId: Id): boolean 
   return leagues.some((l) => l.fixtures.some((f) => f.stage === 'ko' && f.gameId === gameId))
 }
 
+/**
+ * A result that a later game already depends on can't change: reopening or deleting a semi once its final was
+ * started would leave that final between the old teams and crown a team that lost (QA 2026-12-20). A regular
+ * season or group game is locked once any knockout game has started; a knockout game once the game it feeds
+ * (next round, slot / 2) has.
+ */
+export function laterGameStarted(leagues: readonly League[], gameId: Id): boolean {
+  return leagues.some((l) =>
+    l.fixtures.some((f) => {
+      if (f.gameId !== gameId) return false
+      if (f.stage !== 'ko') return knockoutStarted(l)
+      const nextSlot = Math.floor((f.slot ?? 0) / 2)
+      return l.fixtures.some((n) => n.stage === 'ko' && n.round === f.round + 1 && (n.slot ?? 0) === nextSlot && n.gameId !== null)
+    }),
+  )
+}
+
 /** The winning team of a finished fixture (null for unplayed or tied). */
 export function fixtureWinner(f: LeagueFixture, games: ReadonlyMap<Id, Game>): Id | null {
   const g = fixtureGame(f, games)

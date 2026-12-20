@@ -24,6 +24,7 @@ import type {
 import {
   initialFixtures,
   isKnockoutGame,
+  laterGameStarted,
   knockoutStarted,
   normalizeLeague,
   type LegacyLeague,
@@ -146,8 +147,10 @@ interface Actions {
   substitute: (gameId: Id, inId: Id, outId: Id | null) => boolean
   /** Ends the game. Refused (returns false) for a tied knockout game: it is played on until someone scores. */
   finishGame: (gameId: Id) => boolean
-  reopenGame: (gameId: Id) => void
-  removeGame: (id: Id) => void
+  /** Back to live. Refused (returns false) when a later knockout game already depends on its result. */
+  reopenGame: (gameId: Id) => boolean
+  /** Deletes the game. Refused (returns false) when a later knockout game already depends on its result. */
+  removeGame: (id: Id) => boolean
   updateSettings: (patch: Partial<Settings>) => void
   /** Accepts data from before leagues existed (no leagues array). */
   replaceAll: (data: Omit<Data, 'leagues'> & { leagues?: League[] | undefined }) => void
@@ -423,17 +426,23 @@ export const useData = create<Data & Actions>()(
         })
         return true
       },
-      reopenGame: (gameId) =>
+      reopenGame: (gameId) => {
+        if (laterGameStarted(get().leagues, gameId)) return false
         set((s) => {
           const games = mapGame(s.games, gameId, (g) => ({ ...g, status: 'live', endedAt: null }))
           return { games, leagues: syncLeagues(s.leagues, games) }
-        }),
-      removeGame: (id) =>
+        })
+        return true
+      },
+      removeGame: (id) => {
+        if (laterGameStarted(get().leagues, id)) return false
         set((s) => {
           const games = s.games.filter((g) => g.id !== id)
           const leagues = s.leagues.map((l) => ({ ...l, fixtures: l.fixtures.map((f) => (f.gameId === id ? { ...f, gameId: null } : f)) }))
           return { games, leagues: syncLeagues(leagues, games), nights: s.nights.map((n) => ({ ...n, gameIds: n.gameIds.filter((x) => x !== id) })) }
-        }),
+        })
+        return true
+      },
 
       updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       // Data from the server or a backup: bring brackets up to date with its results.
