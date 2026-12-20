@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapLinks } from '../src/utils/maps'
+import { locationError, mapLinks } from '../src/utils/maps'
 
 describe('navigation links for a session place', () => {
   it('none without a place', () => {
@@ -21,5 +21,13 @@ describe('navigation links for a session place', () => {
     const links = mapLinks('javascript:alert(1)')!
     expect(links.google.startsWith('https://www.google.com/maps/')).toBe(true)
     expect(links.waze?.startsWith('https://waze.com/')).toBe(true)
+  })
+})
+
+describe('a place that is too long', () => {
+  it('is refused, never cut, and a long map link gets a hint about share links', () => {
+    expect(locationError('x'.repeat(80))).toBeNull()
+    expect(locationError('x'.repeat(81))).toContain('80')
+    expect(locationError(`https://www.google.com/maps/place/${'a'.repeat(80)}`)).toContain('maps.app.goo.gl')
   })
 })

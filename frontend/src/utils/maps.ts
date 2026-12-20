@@ -25,3 +25,18 @@ export function mapLinks(location: string): MapLinks | null {
     google: `https://www.google.com/maps/search/?api=1&query=${q}`,
   }
 }
+
+/** The longest place the app and the server keep (backup schema, RSVP link). */
+export const LOCATION_MAX = 80
+
+/**
+ * Why a typed place can't be kept, or null. A long map link is refused rather than cut, because a cut link
+ * would send people to the wrong place.
+ */
+export function locationError(location: string): string | null {
+  const place = location.trim()
+  if (place.length <= LOCATION_MAX) return null
+  return /^https?:\/\//i.test(place)
+    ? 'הקישור למפה ארוך מדי. השתמשו בקישור "שיתוף" הקצר מהמפות (למשל maps.app.goo.gl/...) או כתבו כתובת.'
+    : `המקום ארוך מדי (עד ${LOCATION_MAX} תווים)`
+}

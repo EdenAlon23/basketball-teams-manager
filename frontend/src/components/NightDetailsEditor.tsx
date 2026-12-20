@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { locationError } from '../utils/maps'
 import type { Night } from '../models'
 import * as api from '../services/api'
 import { useAccount } from '../store/useAccount'
@@ -21,9 +22,11 @@ export function NightDetailsEditor({ night, open, onClose }: { night: Night; ope
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const details = { title: title.trim().slice(0, 80), date, location: location.trim().slice(0, 80) }
+    const details = { title: title.trim().slice(0, 80), date, location: location.trim() }
     if (!details.title) return setError('צריך שם למפגש')
     if (!details.date) return setError('צריך תאריך')
+    const placeError = locationError(details.location)
+    if (placeError) return setError(placeError)
     updateNight(night.id, details)
     onClose()
     if (night.rsvpToken && teamId) {
@@ -67,7 +70,7 @@ export function NightDetailsEditor({ night, open, onClose }: { night: Night; ope
           <label className="label" htmlFor="nd-loc">
             מקום
           </label>
-          <input id="nd-loc" className="input" placeholder="כתובת, מגרש או קישור למפה" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
+          <input id="nd-loc" className="input" placeholder="כתובת, מגרש או קישור למפה" value={location} onChange={(e) => setLocation(e.target.value)} />
         </div>
         {error && (
           <p role="alert" className="text-sm text-bad">
