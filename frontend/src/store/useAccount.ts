@@ -243,7 +243,12 @@ async function loadTeams(preferred: string | null, carryLocal: boolean): Promise
   const known = get().activeTeamId
   const target = teams.find((t) => t.id === preferred) ?? teams.find((t) => t.id === known) ?? teams[0]
   if (!target) {
-    set({ activeTeamId: null })
+    // The team this device had open is gone (a manager removed this member, say): its unsaved changes can never
+    // be saved, so drop them with its data instead of blocking sign-out forever.
+    if (known !== null) {
+      clearDevice()
+      set({ activeTeamId: null, version: 0, dirty: false, pendingChoice: null, links: [], sync: 'idle' })
+    } else set({ activeTeamId: null })
     return
   }
   // Same team as last time on this device: just catch up. A different team: open it fresh.
