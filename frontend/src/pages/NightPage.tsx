@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { MapLinks } from '../components/MapLinks'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { ConfirmButton } from '../components/ConfirmButton'
@@ -132,6 +133,7 @@ export function NightPage() {
               {night.shotClockSec !== undefined && ` · ${night.shotClockSec ? `שעון זריקה ${night.shotClockSec}` : 'בלי שעון זריקה'}`}
               {night.targetScore ? ` · עד ${night.targetScore}` : ''} · {SCORING_LABEL[night.scoring]}
             </p>
+            <MapLinks location={night.location} className="mt-3" />
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn" onClick={() => setDetailsOpen(true)}>

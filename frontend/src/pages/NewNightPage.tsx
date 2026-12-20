@@ -143,7 +143,7 @@ export function NewNightPage() {
             <label className="label" htmlFor="nn-loc">
               מקום
             </label>
-            <input id="nn-loc" className="input" placeholder="אולם / מגרש" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
+            <input id="nn-loc" className="input" placeholder="כתובת, מגרש או קישור למפה" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
           </div>
         </section>
 

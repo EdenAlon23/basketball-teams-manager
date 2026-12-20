@@ -67,7 +67,7 @@ export function NightDetailsEditor({ night, open, onClose }: { night: Night; ope
           <label className="label" htmlFor="nd-loc">
             מקום
           </label>
-          <input id="nd-loc" className="input" placeholder="אולם / מגרש" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
+          <input id="nd-loc" className="input" placeholder="כתובת, מגרש או קישור למפה" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
         </div>
         {error && (
           <p role="alert" className="text-sm text-bad">
