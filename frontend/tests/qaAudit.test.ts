@@ -80,6 +80,13 @@ describe('who may do what with a player', () => {
     expect(playerAccess(member('TeamManager', 'p2', owned), 'p1')).toMatchObject({ canEdit: false, canRemove: true })
     expect(playerAccess(member('Coach', null, owned), 'p3')).toMatchObject({ canEdit: true, canRemove: true })
   })
+
+  it('a team manager with an approved player of their own still edits the players nobody owns', () => {
+    const owned = [{ userId: 'other', displayName: 'אבי', playerRef: 'p1', approved: true }]
+    expect(playerAccess(member('TeamManager', 'p2', owned), 'p3')).toMatchObject({ canEdit: true, canEditSkill: true, canRemove: true })
+    expect(playerAccess(member('TeamManager', 'p2', owned), 'p1')).toMatchObject({ canEdit: false })
+    expect(playerAccess(member('Coach', 'p2', owned), 'p3')).toMatchObject({ canEdit: false })
+  })
 })
 
 describe('two phones started the same league game', () => {

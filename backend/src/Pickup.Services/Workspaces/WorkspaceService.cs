@@ -89,19 +89,25 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
     /// </summary>
     public const OrgRole SetSkillRole = OrgRole.Coach;
 
+    /// <summary>
+    /// Someone whose own player is approved edits only that player, unless they manage the team: a team manager
+    /// keeps editing the players nobody owns (Eden, 2026-12-20).
+    /// </summary>
+    public const OrgRole EditUnclaimedPlayersWithOwnRole = OrgRole.TeamManager;
+
     private const string SkillProperty = "skill";
 
     /// <summary>
     /// A player whose profile a manager approved belongs to that person: nobody else may change it or its photo,
-    /// except its level, which is the coaches'. Someone whose own player is approved edits only that player, and
-    /// removing anyone else's player takes a team manager. The rest of the document stays free for every member.
+    /// except its level, which is the coaches'. Below team manager, someone whose own player is approved edits only
+    /// that player, and removing anyone else's player takes a team manager. The rest of the document stays free for every member.
     /// </summary>
     private async Task EnsureOwnPlayersUntouchedAsync(Membership caller, string oldJson, JsonElement next, CancellationToken ct)
     {
         var owned = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
             .Where(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId)
             .ToDictionary(m => m.PlayerRef!, m => m.FullName, StringComparer.Ordinal);
-        var ownOnly = caller.PlayerApproved && caller.PlayerRef is not null;
+        var ownOnly = caller.PlayerApproved && caller.PlayerRef is not null && caller.Role < EditUnclaimedPlayersWithOwnRole;
         var canSetSkill = caller.Role >= SetSkillRole;
         if (owned.Count == 0 && !ownOnly && canSetSkill)
         {

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { locationError } from '../utils/maps'
 import { useNavigate } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { PageHeader } from '../components/PageHeader'
@@ -50,12 +51,14 @@ export function NewNightPage() {
     e.preventDefault()
     const t = target.trim() === '' ? null : Number(target)
     if (!title.trim()) return setError('צריך שם למפגש')
+    const placeError = locationError(location)
+    if (placeError) return setError(placeError)
     if (!Number.isFinite(minutes) || minutes < 0 || minutes > 60) return setError('זמן משחק בין 0 ל-60 דקות')
     if (t !== null && (!Number.isInteger(t) || t < 1 || t > 200)) return setError('ניקוד יעד בין 1 ל-200, או ריק')
     const id = createNight({
       title: title.trim().slice(0, 80),
       date,
-      location: location.trim().slice(0, 80),
+      location: location.trim(),
       format,
       scoring,
       gameMinutes: minutes,
@@ -143,7 +146,7 @@ export function NewNightPage() {
             <label className="label" htmlFor="nn-loc">
               מקום
             </label>
-            <input id="nn-loc" className="input" placeholder="אולם / מגרש" value={location} maxLength={80} onChange={(e) => setLocation(e.target.value)} />
+            <input id="nn-loc" className="input" placeholder="כתובת, מגרש או קישור למפה" value={location} onChange={(e) => setLocation(e.target.value)} />
           </div>
         </section>
 

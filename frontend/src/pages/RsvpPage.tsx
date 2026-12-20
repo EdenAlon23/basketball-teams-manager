@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { MapLinks } from '../components/MapLinks'
 import { Link, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
 import { PageHeader } from '../components/PageHeader'
@@ -86,6 +87,7 @@ export function RsvpPage() {
     <>
       <PageHeader title={preview.title} subtitle={`${preview.teamName} · ${where}`} />
       <p className="mb-4 text-sm text-muted">{counts}</p>
+      <MapLinks location={preview.location} className="mb-4" />
 
       {user ? (
         <section className="card max-w-xl p-5" aria-labelledby="rsvp-q">

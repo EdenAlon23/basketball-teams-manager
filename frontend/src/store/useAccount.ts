@@ -243,7 +243,12 @@ async function loadTeams(preferred: string | null, carryLocal: boolean): Promise
   const known = get().activeTeamId
   const target = teams.find((t) => t.id === preferred) ?? teams.find((t) => t.id === known) ?? teams[0]
   if (!target) {
-    set({ activeTeamId: null })
+    // The team this device had open is gone (a manager removed this member, say): its unsaved changes can never
+    // be saved, so drop them with its data instead of blocking sign-out forever.
+    if (known !== null) {
+      clearDevice()
+      set({ activeTeamId: null, version: 0, dirty: false, pendingChoice: null, links: [], sync: 'idle' })
+    } else set({ activeTeamId: null })
     return
   }
   // Same team as last time on this device: just catch up. A different team: open it fresh.
@@ -298,7 +303,7 @@ export interface PlayerAccess {
 
 /**
  * Who may edit a player: the person whose approved profile it is, only them; a player nobody owns yet, coaches
- * and up who have no approved player of their own. The level is the coaches'. Removing a player someone owns,
+ * and up who have no approved player of their own, and team managers and up either way. The level is the coaches'. Removing a player someone owns,
  * or (for a member with an approved player) anyone else's, takes a team manager. Without an account (this device
  * only) everything is allowed. The server enforces the same rules.
  */
@@ -308,8 +313,9 @@ export function playerAccess(s: AccountState, playerId: string): PlayerAccess {
   const at = (r: api.Role) => api.roleAtLeast(team.role, r)
   const link = s.links.find((l) => l.playerRef === playerId)
   const mine = !!s.user && link?.userId === s.user.id && !!link.approved
-  // Once your own player is approved, that is the only one you edit (Eden's rule), whatever your role.
-  const ownOnly = !!team.playerRef && !!team.playerApproved
+  // Once your own player is approved, that is the only one you edit (Eden's rule), unless you manage the team:
+  // a team manager keeps editing the players nobody owns (Eden, 2026-12-20).
+  const ownOnly = !!team.playerRef && !!team.playerApproved && !at('TeamManager')
   const guarded = (!!link?.approved && !mine) || (ownOnly && team.playerRef !== playerId)
   const canRemove = guarded ? at('TeamManager') : at('Coach')
   if (link?.approved) return { canEdit: mine, canEditSkill: at('Coach'), canRemove, owner: mine ? null : link.displayName, pendingBy: null }

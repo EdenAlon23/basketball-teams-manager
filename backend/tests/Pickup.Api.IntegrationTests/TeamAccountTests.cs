@@ -228,13 +228,16 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withoutA)), Json)).StatusCode);
         v++;
 
-        // Once your own player is approved you edit only that one: adding a player is fine, changing someone else's is not.
+        // A member whose own player is approved edits only that one (A may add a player, not change another),
+        // but a team manager keeps editing the players nobody owns, own player or not (Eden, 2026-12-20).
         var withNew = withoutA.Replace("[{\"id\":\"p2\",\"name\":\"B\"}]", "[{\"id\":\"p2\",\"name\":\"B\"},{\"id\":\"p3\",\"name\":\"C\"}]", StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withNew)), Json)).StatusCode);
         v++;
         var renamedNew = withNew.Replace("\"name\":\"C\"", "\"name\":\"CC\"", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedNew)), Json)).StatusCode);
-        var renamedOwn = withNew.Replace("\"name\":\"B\"", "\"name\":\"BB\"", StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedNew)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedNew)), Json)).StatusCode);
+        v++;
+        var renamedOwn = renamedNew.Replace("\"name\":\"B\"", "\"name\":\"BB\"", StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedOwn)), Json)).StatusCode);
 
         // A manager can unlink a member, who can then pick again.
