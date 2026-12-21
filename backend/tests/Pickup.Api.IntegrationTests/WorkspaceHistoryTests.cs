@@ -223,6 +223,28 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    [Fact]
+    public async Task EverySaveMirrorsPlayersAndSavedTeamsAsRows()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """
+            {"players":[{"id":"p1","name":"רוי","position":"PG"},{"id":"p2","name":"דני","position":"C"}],
+             "teams":[{"id":"t1","name":"שלישיסל","color":"orange","saved":true,"playerIds":["p1","p2"]},{"id":"t2","name":"ערב","saved":false}]}
+            """);
+        var players = (await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!;
+        Assert.Equal(["דני", "רוי"], players.Select(p => p.FullName));
+        var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
+        Assert.Equal("שלישיסל", Assert.Single(clubs).Name);
+
+        // A rename follows; a player who left disappears from the list (the row stays for league history).
+        var ids = players.ToDictionary(p => p.FullName, p => p.Id);
+        await PutAsync(owner, team, 1, """{"players":[{"id":"p1","name":"רועי","position":"PG"}],"teams":[]}""");
+        players = (await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!;
+        var roy = Assert.Single(players);
+        Assert.Equal(("רועי", ids["רוי"]), (roy.FullName, roy.Id));
+        Assert.Empty((await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!);
+    }
+
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";
 
     private static Task SaveAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string title) =>

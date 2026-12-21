@@ -32,6 +32,7 @@ internal sealed class WorkspaceService(
     IWorkspaceRepository workspaces,
     IOrganizationRepository organizations,
     IUserRepository users,
+    IPeopleRepository people,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
     IClock clock) : IWorkspaceService
@@ -112,6 +113,7 @@ internal sealed class WorkspaceService(
         }
 
         Write(workspace, stored, storedSize, currentVersion + 1, userId, saverName);
+        await MirrorAsync(organizationId, document, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return await ToDtoAsync(workspace, ct);
     }
@@ -272,8 +274,23 @@ internal sealed class WorkspaceService(
         var name = await NameOfAsync(userId, ct);
         await KeepCopyAsync(workspace, force: true, ct);
         Write(workspace, json, size, workspace.Version + 1, userId, name);
+        using (var restoredDoc = JsonDocument.Parse(json))
+        {
+            await MirrorAsync(organizationId, restoredDoc.RootElement, ct);
+        }
+
         await unitOfWork.SaveChangesAsync(ct);
         return await ToDtoAsync(workspace, ct);
+    }
+
+    /// <summary>Mirrors the document's players and saved teams as rows, in the same transaction as the save.</summary>
+    private async Task MirrorAsync(Guid organizationId, JsonElement document, CancellationToken ct)
+    {
+        var players = await people.ListMirroredPlayersAsync(organizationId, ct);
+        var clubs = await people.ListAllClubsTrackedAsync(organizationId, ct);
+        var (newPlayers, newClubs) = WorkspaceMirror.Apply(organizationId, document, players, clubs, clock.UtcNow);
+        newPlayers.ForEach(people.Add);
+        newClubs.ForEach(people.Add);
     }
 
     private void Write(TeamWorkspace workspace, string json, int size, long version, Guid userId, string name)

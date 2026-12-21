@@ -11,8 +11,10 @@ internal sealed class PlayerConfiguration : IEntityTypeConfiguration<Player>
     {
         b.ToTable("players");
         b.Property(p => p.FullName).HasMaxLength(80).IsRequired();
-        b.Property(p => p.Nickname).HasMaxLength(30).IsRequired();
+        b.Property(p => p.Nickname).HasMaxLength(60).IsRequired();
+        b.Property(p => p.AppRef).HasMaxLength(Player.MaxAppRefLength);
         b.HasIndex(p => new { p.OrganizationId, p.FullName });
+        b.HasIndex(p => new { p.OrganizationId, p.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasIndex(p => p.UserId);
         b.HasOne<Organization>().WithMany().HasForeignKey(p => p.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<User>().WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.SetNull);
@@ -27,8 +29,10 @@ internal sealed class ClubConfiguration : IEntityTypeConfiguration<Club>
         b.ToTable("clubs");
         b.Property(c => c.Name).HasMaxLength(60).IsRequired();
         b.Property(c => c.Color).HasMaxLength(20).IsRequired();
-        // Club names are unique inside an organization.
-        b.HasIndex(c => new { c.OrganizationId, c.Name }).IsUnique();
+        b.Property(c => c.AppRef).HasMaxLength(Player.MaxAppRefLength);
+        // Club names are unique inside an organization, among the clubs still in use.
+        b.HasIndex(c => new { c.OrganizationId, c.Name }).IsUnique().HasFilter("\"RemovedAt\" IS NULL");
+        b.HasIndex(c => new { c.OrganizationId, c.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasOne<Organization>().WithMany().HasForeignKey(c => c.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasMany(c => c.Managers).WithOne().HasForeignKey(m => m.ClubId).OnDelete(DeleteBehavior.Cascade);
     }

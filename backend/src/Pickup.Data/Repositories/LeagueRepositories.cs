@@ -9,7 +9,7 @@ namespace Pickup.Data.Repositories;
 internal sealed class PeopleRepository(PickupDbContext db) : IPeopleRepository
 {
     public async Task<IReadOnlyList<Player>> ListPlayersAsync(Guid organizationId, CancellationToken ct) =>
-        await db.Players.AsNoTracking().Where(p => p.OrganizationId == organizationId).OrderBy(p => p.FullName).ToListAsync(ct);
+        await db.Players.AsNoTracking().Where(p => p.OrganizationId == organizationId && p.RemovedAt == null).OrderBy(p => p.FullName).ToListAsync(ct);
 
     public Task<Player?> GetPlayerAsync(Guid organizationId, Guid playerId, CancellationToken ct) =>
         db.Players.FirstOrDefaultAsync(p => p.OrganizationId == organizationId && p.Id == playerId, ct);
@@ -18,13 +18,19 @@ internal sealed class PeopleRepository(PickupDbContext db) : IPeopleRepository
         db.Players.CountAsync(p => p.OrganizationId == organizationId && playerIds.Contains(p.Id), ct);
 
     public async Task<IReadOnlyList<Club>> ListClubsAsync(Guid organizationId, CancellationToken ct) =>
-        await db.Clubs.AsNoTracking().Where(c => c.OrganizationId == organizationId).OrderBy(c => c.Name).ToListAsync(ct);
+        await db.Clubs.AsNoTracking().Where(c => c.OrganizationId == organizationId && c.RemovedAt == null).OrderBy(c => c.Name).ToListAsync(ct);
 
     public Task<Club?> GetClubAsync(Guid organizationId, Guid clubId, CancellationToken ct) =>
         db.Clubs.FirstOrDefaultAsync(c => c.OrganizationId == organizationId && c.Id == clubId, ct);
 
     public Task<bool> ClubNameExistsAsync(Guid organizationId, string name, Guid? exceptClubId, CancellationToken ct) =>
-        db.Clubs.AnyAsync(c => c.OrganizationId == organizationId && c.Name == name && c.Id != exceptClubId, ct);
+        db.Clubs.AnyAsync(c => c.OrganizationId == organizationId && c.Name == name && c.Id != exceptClubId && c.RemovedAt == null, ct);
+
+    public async Task<IReadOnlyList<Player>> ListMirroredPlayersAsync(Guid organizationId, CancellationToken ct) =>
+        await db.Players.Where(p => p.OrganizationId == organizationId && p.AppRef != null).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<Club>> ListAllClubsTrackedAsync(Guid organizationId, CancellationToken ct) =>
+        await db.Clubs.Where(c => c.OrganizationId == organizationId).ToListAsync(ct);
 
     public Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct) =>
         db.ClubManagers.AnyAsync(m => m.ClubId == clubId && m.UserId == userId, ct);
