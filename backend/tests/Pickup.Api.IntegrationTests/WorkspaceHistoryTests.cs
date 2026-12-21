@@ -209,6 +209,25 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         Assert.Equal(HttpStatusCode.NotFound, (await SetPhotoAsync(stranger, team, "p2", "data:image/jpeg;base64,x")).StatusCode);
     }
 
+    [Fact]
+    public async Task AManagerRemovesAnotherMembersPhotoOnceTheirPlayerIsDeleted()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"players":[{"id":"p1"},{"id":"p2"}]}""");
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(a, team, "p1", "data:image/jpeg;base64,mine")).StatusCode);
+
+        // The app removes photos after the save: while p1 is saved, its photo is A's alone; once the manager's save
+        // deleted p1, the photo left behind is the manager's to remove.
+        Assert.Equal(HttpStatusCode.Forbidden, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/photos/p1")).StatusCode);
+        var v = (await owner.GetFromJsonAsync<WorkspaceDto>(Url(team), Json))!.Version;
+        await SaveWithoutPhotosAsync(owner, team, v, """{"players":[{"id":"p2"}]}""");
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/photos/p1")).StatusCode);
+        Assert.Empty((await LoadAsync(owner, team)).GetProperty("photos").EnumerateObject());
+    }
+
     private static Task<HttpResponseMessage> SetPhotoAsync(HttpClient client, MyOrganizationDto team, string playerRef, string dataUrl) =>
         client.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/photos/{playerRef}", new SetPlayerPhotoRequest(dataUrl), Json);
 
