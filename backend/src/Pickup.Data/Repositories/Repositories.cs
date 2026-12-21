@@ -32,6 +32,16 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
         db.TeamWorkspaces.FirstOrDefaultAsync(w => w.OrganizationId == organizationId, ct);
 
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
+
+    public async Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct) =>
+        await db.TeamWorkspaceSnapshots.Where(s => s.OrganizationId == organizationId).OrderByDescending(s => s.TakenAt).ToListAsync(ct);
+
+    public Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct) =>
+        db.TeamWorkspaceSnapshots.FirstOrDefaultAsync(s => s.OrganizationId == organizationId && s.Id == snapshotId, ct);
+
+    public void AddSnapshot(TeamWorkspaceSnapshot snapshot) => db.TeamWorkspaceSnapshots.Add(snapshot);
+
+    public void RemoveSnapshot(TeamWorkspaceSnapshot snapshot) => db.TeamWorkspaceSnapshots.Remove(snapshot);
 }
 
 internal sealed class GameRecorderRepository(PickupDbContext db) : IGameRecorderRepository

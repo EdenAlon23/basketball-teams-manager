@@ -1,0 +1,197 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+using Pickup.Core.Dtos;
+using Pickup.Core.Entities;
+using Pickup.Core.Enums;
+
+namespace Pickup.Api.IntegrationTests;
+
+/// <summary>
+/// Every field of a save is checked by the app's own schema (QA 2026-12-20, item 5), and a team manager can put an
+/// earlier copy of the team's data back after a bad save.
+/// </summary>
+public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixture<PickupApiFactory>
+{
+    private const string Password = "a-strong-password-1";
+    private static readonly JsonSerializerOptions Json = PickupApiFactory.Json;
+
+    private sealed class MovableTime : TimeProvider
+    {
+        public TimeSpan Offset { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => System.GetUtcNow() + Offset;
+    }
+
+    [Fact]
+    public async Task ARealTeamDocumentFromTheAppIsAccepted()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var demo = JsonElement.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "demo-team-data.json")));
+        var saved = await owner.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(0, demo), Json);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("""{"players":[{"id":"p1","skill":99}]}""", "/players/0/skill")]
+    [InlineData("""{"players":[{"id":"p1","name":""}]}""", "/players/0/name")]
+    [InlineData("""{"players":[{"id":"p1","position":"QB"}]}""", "/players/0/position")]
+    [InlineData("""{"nights":[{"id":"n1","date":"21/12/2026"}]}""", "/nights/0/date")]
+    [InlineData("""{"nights":[{"id":"n1","date":"٢٠٢٦-١٢-٢١"}]}""", "/nights/0/date")]
+    [InlineData("""{"games":[{"id":"g1","status":"paused"}]}""", "/games/0/status")]
+    [InlineData("""{"games":[{"id":"g1","events":[{"side":"home","playerId":null,"kind":"made4"}]}]}""", "/games/0/events/0/kind")]
+    [InlineData("""{"photos":{"p1":"https://evil.example/x.png"}}""", "/photos/p1")]
+    [InlineData("""{"version":2}""", "/version")]
+    [InlineData("""{"settings":{"foulLimit":5}}""", "/settings")]
+    public async Task AFieldThePhonesWouldRefuseIsRefusedAndNamed(string json, string location)
+    {
+        // Each of these used to be stored and then stopped every phone of the team from loading it.
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var response = await owner.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(0, TeamDocs.Complete(json)), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(location, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADocumentMissingAListTheAppNeedsIsRefused()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var complete = TeamDocs.Complete("{}").GetRawText();
+        var withoutGames = complete.Replace("\"games\":[],", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(complete, withoutGames);
+        var response = await owner.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(0, JsonElement.Parse(withoutGames)), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CopiesAreTakenAtMostHourlyAndOnlyTheNewestStay()
+    {
+        var time = new MovableTime();
+        using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(time)));
+        var (owner, team) = await SignUpTeamAsync(Client(app));
+
+        // The first save has nothing to keep; the second keeps version 1; saves within the hour keep nothing more.
+        await SaveAsync(owner, team, 0, "v1");
+        Assert.Empty(await SnapshotsAsync(owner, team));
+        await SaveAsync(owner, team, 1, "v2");
+        await SaveAsync(owner, team, 2, "v3");
+        var copies = await SnapshotsAsync(owner, team);
+        Assert.Equal(1, Assert.Single(copies).Version);
+        Assert.Equal("בעלים", copies[0].SavedByName);
+
+        time.Offset = TimeSpan.FromMinutes(61);
+        await SaveAsync(owner, team, 3, "v4");
+        Assert.Equal([3L, 1L], (await SnapshotsAsync(owner, team)).Select(c => c.Version));
+
+        // Many hours of play later only the newest copies are left.
+        var version = 4;
+        for (var hour = 2; hour < 2 + TeamWorkspaceSnapshot.Keep + 3; hour++)
+        {
+            time.Offset = TimeSpan.FromHours(hour) + TimeSpan.FromMinutes(1);
+            await SaveAsync(owner, team, version, $"v{version + 1}");
+            version++;
+        }
+
+        copies = await SnapshotsAsync(owner, team);
+        Assert.Equal(TeamWorkspaceSnapshot.Keep, copies.Count);
+        Assert.Equal(version - 1, copies[0].Version);
+    }
+
+    [Fact]
+    public async Task ATeamManagerPutsAnEarlierCopyBackAndCanUndoThat()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await SaveAsync(owner, team, 0, "good");
+        await SaveAsync(owner, team, 1, "broken by mistake");
+        var copy = Assert.Single(await SnapshotsAsync(owner, team));
+
+        // Only team managers see or use the copies.
+        var (player, _) = await JoinAsync(owner, team, OrgRole.Player, "שחקן");
+        Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync($"{Url(team)}/snapshots")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await RestoreAsync(player, team, copy.Id, 2)).StatusCode);
+
+        // A stale version is refused like a save; the right one becomes a new version with the old content.
+        Assert.Equal(HttpStatusCode.Conflict, (await RestoreAsync(owner, team, copy.Id, 1)).StatusCode);
+        var restored = await RestoreAsync(owner, team, copy.Id, 2);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
+        var now = (await restored.Content.ReadFromJsonAsync<WorkspaceDto>(Json))!;
+        Assert.Equal(3, now.Version);
+        Assert.Equal("good", now.Data!.Value.GetProperty("nights")[0].GetProperty("title").GetString());
+
+        // The replaced version was kept, so the restore itself can be undone.
+        var copies = await SnapshotsAsync(owner, team);
+        Assert.Contains(copies, c => c.Version == 2);
+        Assert.Equal(HttpStatusCode.NotFound, (await RestoreAsync(owner, team, Guid.NewGuid(), 3)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ARestoreKeepsEveryOtherMembersOwnPlayerAsItIsNow()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var before = """{"players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}],"photos":{"p1":"data:image/jpeg;base64,old"}}""";
+        await PutAsync(owner, team, 0, before);
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+
+        // A edits their own player; the manager renames B. Then the manager puts the first copy back.
+        var mine = before.Replace("\"name\":\"A\"", "\"name\":\"אבי החדש\"", StringComparison.Ordinal).Replace("base64,old", "base64,new", StringComparison.Ordinal);
+        await PutAsync(a, team, 1, mine);
+        await PutAsync(owner, team, 2, mine.Replace("\"name\":\"B\"", "\"name\":\"BB\"", StringComparison.Ordinal));
+        var copy = Assert.Single(await SnapshotsAsync(owner, team));
+        var restored = (await (await RestoreAsync(owner, team, copy.Id, 3)).Content.ReadFromJsonAsync<WorkspaceDto>(Json))!;
+
+        var players = restored.Data!.Value.GetProperty("players");
+        Assert.Equal("אבי החדש", players.EnumerateArray().Single(p => p.GetProperty("id").GetString() == "p1").GetProperty("name").GetString());
+        Assert.Equal("B", players.EnumerateArray().Single(p => p.GetProperty("id").GetString() == "p2").GetProperty("name").GetString());
+        Assert.Equal("data:image/jpeg;base64,new", restored.Data!.Value.GetProperty("photos").GetProperty("p1").GetString());
+    }
+
+    private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";
+
+    private static Task SaveAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string title) =>
+        PutAsync(client, team, baseVersion, $$"""{"nights":[{"id":"n1","title":"{{title}}"}]}""");
+
+    private static async Task PutAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string json)
+    {
+        var response = await client.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(baseVersion, TeamDocs.Complete(json)), Json);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<List<WorkspaceSnapshotDto>> SnapshotsAsync(HttpClient client, MyOrganizationDto team) =>
+        (await client.GetFromJsonAsync<List<WorkspaceSnapshotDto>>($"{Url(team)}/snapshots", Json))!;
+
+    private static Task<HttpResponseMessage> RestoreAsync(HttpClient client, MyOrganizationDto team, Guid snapshotId, long baseVersion) =>
+        client.PostAsJsonAsync($"{Url(team)}/snapshots/{snapshotId}/restore", new RestoreWorkspaceRequest(baseVersion), Json);
+
+    private HttpClient NewClient() => Client(factory);
+
+    private static HttpClient Client(WebApplicationFactory<Program> app) =>
+        app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+    private async Task<(HttpClient Client, Guid UserId)> JoinAsync(HttpClient owner, MyOrganizationDto team, OrgRole role, string name)
+    {
+        var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, role), Json))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+        var client = NewClient();
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, name, $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (client, auth.User.Id);
+    }
+
+    private static async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync(HttpClient client)
+    {
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, "קבוצה", "בעלים"), Json);
+        response.EnsureSuccessStatusCode();
+        var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (client, Assert.Single((await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!));
+    }
+}

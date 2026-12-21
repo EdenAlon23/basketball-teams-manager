@@ -29,4 +29,17 @@ public sealed class WorkspaceController(IWorkspaceService workspaces) : Controll
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<WorkspaceDto> Save(Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct) =>
         workspaces.SaveAsync(User.GetUserId(), organizationId, request, ct);
+
+    /// <summary>Earlier copies of the data (team manager and up), newest first.</summary>
+    [HttpGet("snapshots")]
+    [ProducesResponseType<IReadOnlyList<WorkspaceSnapshotDto>>(StatusCodes.Status200OK)]
+    public Task<IReadOnlyList<WorkspaceSnapshotDto>> ListSnapshots(Guid organizationId, CancellationToken ct) =>
+        workspaces.ListSnapshotsAsync(User.GetUserId(), organizationId, ct);
+
+    /// <summary>Puts an earlier copy back as a new version (team manager and up). 409 when BaseVersion is stale.</summary>
+    [HttpPost("snapshots/{snapshotId:guid}/restore")]
+    [ProducesResponseType<WorkspaceDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<WorkspaceDto> Restore(Guid organizationId, Guid snapshotId, RestoreWorkspaceRequest request, CancellationToken ct) =>
+        workspaces.RestoreAsync(User.GetUserId(), organizationId, snapshotId, request, ct);
 }

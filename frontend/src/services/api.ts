@@ -292,6 +292,24 @@ export const getWorkspace = (teamId: string) => request<Workspace>(`/organizatio
 export const saveWorkspace = (teamId: string, baseVersion: number, data: unknown) =>
   request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`, { method: 'PUT', ...json({ baseVersion, data }) })
 
+/** An earlier copy of the team's data (kept at most hourly; the newest ten stay). Team manager and up. */
+export interface WorkspaceSnapshot {
+  id: string
+  version: number
+  savedAt: string
+  savedByName: string
+  sizeBytes: number
+}
+
+export const listWorkspaceSnapshots = (teamId: string) => request<WorkspaceSnapshot[]>(`/organizations/${encodeURIComponent(teamId)}/workspace/snapshots`)
+
+/** Puts a copy back as a new version; the server keeps the replaced data as a copy too, so this can be undone. */
+export const restoreWorkspaceSnapshot = (teamId: string, snapshotId: string, baseVersion: number) =>
+  request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace/snapshots/${encodeURIComponent(snapshotId)}/restore`, {
+    method: 'POST',
+    ...json({ baseVersion }),
+  })
+
 // ---- session RSVP links ("are you coming?") ----
 
 export const RSVP_STATUSES = ['Going', 'Maybe', 'NotGoing'] as const

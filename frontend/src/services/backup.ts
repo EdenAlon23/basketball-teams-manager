@@ -30,7 +30,7 @@ const side = z.object({
   playerIds: z.array(id).max(30),
 })
 
-const schema = z.object({
+export const teamDataSchema = z.object({
   version: z.literal(1),
   players: z
     .array(
@@ -67,7 +67,7 @@ const schema = z.object({
       z.object({
         id,
         title: z.string().max(80),
-        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        date: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/),
         location: z.string().max(80),
         format: z.enum(GAME_FORMATS),
         scoring: z.enum(['classic', 'street']),
@@ -83,7 +83,7 @@ const schema = z.object({
         shotClockSec: shotClock.optional(),
         rsvpToken: z
           .string()
-          .regex(/^[\w-]{1,128}$/)
+          .regex(/^[A-Za-z0-9_-]{1,128}$/)
           .optional(),
       }),
     )
@@ -192,7 +192,7 @@ export function parseBackup(text: string): ParseResult {
   } catch {
     return { ok: false, error: 'הקובץ אינו JSON תקין' }
   }
-  const r = schema.safeParse(raw)
+  const r = teamDataSchema.safeParse(raw)
   if (!r.success)
     return {
       ok: false,
@@ -203,10 +203,19 @@ export function parseBackup(text: string): ParseResult {
 
 /** Validates data that came from the server: it is shared by the whole team, so it gets the same checks as a file. */
 export function parseAppData(raw: unknown): ParseResult {
-  const r = schema.safeParse(raw)
+  const r = teamDataSchema.safeParse(raw)
   return r.success ? { ok: true, data: r.data } : { ok: false, error: `נתוני הקבוצה לא במבנה הנכון (${r.error.issues[0]?.path.join('.') ?? ''})` }
 }
 
 export function serializeBackup(data: AppData): string {
   return JSON.stringify(data)
+}
+
+/**
+ * The same schema as JSON Schema (the shape the app accepts, before transforms). The server checks every save
+ * against it, so no member can store team data that every phone would then refuse to load.
+ * The committed copy lives in backend/src/Pickup.Services/Workspaces/TeamData.schema.json (see its test).
+ */
+export function teamDataJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(teamDataSchema, { io: 'input', target: 'draft-2020-12' }) as Record<string, unknown>
 }

@@ -228,6 +228,23 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
   set({ sync: write ? 'idle' : 'readonly' })
 }
 
+/**
+ * Puts an earlier copy of the team's data back (team manager and up). Unsaved changes on this phone are saved first,
+ * so the restore applies to the latest version and nothing of this phone's is lost silently: it stays in the copy
+ * the server keeps of the replaced data.
+ */
+export async function restoreSnapshot(snapshotId: string): Promise<void> {
+  const teamId = get().activeTeamId
+  if (!get().user || !teamId) return
+  if (get().dirty) await pushNow()
+  if (get().dirty) throw new api.ApiError(0, 'יש שינויים שעוד לא נשמרו בשרת. התחברו לאינטרנט ונסו שוב.')
+  const restored = await api.restoreWorkspaceSnapshot(teamId, snapshotId, get().version)
+  if (get().activeTeamId !== teamId) return
+  const data = parseRemote(restored)
+  if (data) applyToDevice(data)
+  set({ version: restored.version, dirty: false, lastSyncedAt: Date.now() })
+}
+
 /** The person's answer when the team already has data and so does this device. */
 export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> {
   const pending = get().pendingChoice
