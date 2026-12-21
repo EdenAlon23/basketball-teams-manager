@@ -157,3 +157,15 @@ internal sealed class TeamWorkspaceSnapshotConfiguration : IEntityTypeConfigurat
         b.HasOne<Organization>().WithMany().HasForeignKey(s => s.OrganizationId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class TeamPlayerPhotoConfiguration : IEntityTypeConfiguration<TeamPlayerPhoto>
+{
+    public void Configure(EntityTypeBuilder<TeamPlayerPhoto> b)
+    {
+        b.ToTable("team_player_photos");
+        b.HasKey(p => new { p.OrganizationId, p.PlayerRef });
+        b.Property(p => p.PlayerRef).HasMaxLength(64);
+        b.Property(p => p.DataUrl).HasMaxLength(TeamPlayerPhoto.MaxLength).IsRequired();
+        b.HasOne<Organization>().WithMany().HasForeignKey(p => p.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

@@ -171,6 +171,9 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var games = shared.Data!.Value.GetProperty("games");
         Assert.Equal(1, games.GetArrayLength());
         Assert.Equal(2, games[0].GetProperty("events").GetArrayLength()); // team totals stay: the score is still 2-3
+        var photos = shared.Data!.Value.GetProperty("photos"); // photos live in their own table now; only this player's is shared
+        Assert.Equal("data:image/jpeg;base64,a", photos.GetProperty("p1").GetString());
+        Assert.False(photos.TryGetProperty("p2", out _));
 
         // The profile signs in again with its username and password on any device.
         var again = await NewClient().PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(username, Password), Json);

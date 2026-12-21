@@ -112,4 +112,13 @@ public interface IWorkspaceRepository
     void AddSnapshot(TeamWorkspaceSnapshot snapshot);
 
     void RemoveSnapshot(TeamWorkspaceSnapshot snapshot);
+
+    /// <summary>Every player photo of the team (tracked, so a save can change them).</summary>
+    Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct);
+
+    Task<TeamPlayerPhoto?> GetPhotoAsync(Guid organizationId, string playerRef, CancellationToken ct);
+
+    void AddPhoto(TeamPlayerPhoto photo);
+
+    void RemovePhoto(TeamPlayerPhoto photo);
 }

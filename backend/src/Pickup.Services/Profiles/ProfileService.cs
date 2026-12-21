@@ -31,7 +31,8 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
         foreach (var m in linked)
         {
             var workspace = await workspaces.GetAsync(m.OrganizationId, ct);
-            var data = workspace is null ? null : Redact(workspace.Data, m.PlayerRef!);
+            var photo = workspace is null ? null : await workspaces.GetPhotoAsync(m.OrganizationId, m.PlayerRef!, ct);
+            var data = workspace is null ? null : Redact(workspace.Data, m.PlayerRef!, photo?.DataUrl);
             teams.Add(new ProfileTeamDto(m.OrganizationName, m.PlayerRef!, data));
         }
 
@@ -42,7 +43,7 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
     /// Keeps only what this player's profile needs: their player record and photo, and their finished games with
     /// rosters cut to them and other players' event ids removed. Team totals stay (scores, wins), names of others go.
     /// </summary>
-    internal static JsonElement? Redact(string json, string playerRef)
+    internal static JsonElement? Redact(string json, string playerRef, string? photoDataUrl = null)
     {
         if (JsonNode.Parse(json) is not JsonObject root)
         {
@@ -58,8 +59,13 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
             }
         }
 
+        // Photos live in their own table (the stored document has none); older documents may still carry them.
         var photos = new JsonObject();
-        if (root["photos"] is JsonObject allPhotos && allPhotos[playerRef] is JsonNode photo)
+        if (photoDataUrl is not null)
+        {
+            photos[playerRef] = photoDataUrl;
+        }
+        else if (root["photos"] is JsonObject allPhotos && allPhotos[playerRef] is JsonNode photo)
         {
             photos[playerRef] = photo.DeepClone();
         }

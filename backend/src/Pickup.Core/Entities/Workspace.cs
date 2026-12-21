@@ -48,3 +48,23 @@ public sealed class TeamWorkspaceSnapshot
     /// <summary>When the copy was taken (it is replaced by a newer version at that time).</summary>
     public DateTimeOffset TakenAt { get; set; }
 }
+
+/// <summary>
+/// A player's photo, kept apart from the team's data document: the app saves that document every few seconds during
+/// a game, and photos made up most of its size. The document refers to a photo by the player's id.
+/// </summary>
+public sealed class TeamPlayerPhoto
+{
+    /// <summary>A 256px JPEG as a data URL is ~20-40 KB; the app's own limit (backup.ts) is 200,000 characters.</summary>
+    public const int MaxLength = 200_000;
+
+    public const string Prefix = "data:image/jpeg;base64,";
+
+    public Guid OrganizationId { get; set; }
+
+    /// <summary>The player's id inside the team's data document.</summary>
+    public string PlayerRef { get; set; } = string.Empty;
+
+    public string DataUrl { get; set; } = string.Empty;
+    public DateTimeOffset UpdatedAt { get; set; }
+}

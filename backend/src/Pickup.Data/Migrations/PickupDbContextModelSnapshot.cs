@@ -798,6 +798,28 @@ namespace Pickup.Data.Migrations
                     b.ToTable("stage_group_teams", (string)null);
                 });
 
+            modelBuilder.Entity("Pickup.Core.Entities.TeamPlayerPhoto", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PlayerRef")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("DataUrl")
+                        .IsRequired()
+                        .HasMaxLength(200000)
+                        .HasColumnType("character varying(200000)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("OrganizationId", "PlayerRef");
+
+                    b.ToTable("team_player_photos", (string)null);
+                });
+
             modelBuilder.Entity("Pickup.Core.Entities.TeamWorkspace", b =>
                 {
                     b.Property<Guid>("OrganizationId")
@@ -1233,6 +1255,15 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.StageGroup", null)
                         .WithMany("Teams")
                         .HasForeignKey("StageGroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.TeamPlayerPhoto", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

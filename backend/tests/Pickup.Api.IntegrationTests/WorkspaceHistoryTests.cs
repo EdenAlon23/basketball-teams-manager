@@ -153,6 +153,76 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         Assert.Equal("data:image/jpeg;base64,new", restored.Data!.Value.GetProperty("photos").GetProperty("p1").GetString());
     }
 
+    [Fact]
+    public async Task PhotosAreSavedApartAndComeBackWithTheTeamData()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"players":[{"id":"p1"},{"id":"p2"}]}""");
+
+        // A save without photos (today's app) leaves them alone; each photo goes to its own address.
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, "p1", "data:image/jpeg;base64,one")).StatusCode);
+        await SaveWithoutPhotosAsync(owner, team, 1, """{"players":[{"id":"p1","name":"A"},{"id":"p2"}]}""");
+        Assert.Equal("data:image/jpeg;base64,one", (await LoadAsync(owner, team)).GetProperty("photos").GetProperty("p1").GetString());
+
+        // A photo that is not a small JPEG data URL is refused.
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, "p2", "https://evil.example/x.jpg")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, "p2", "data:image/jpeg;base64," + new string('A', TeamPlayerPhoto.MaxLength))).StatusCode);
+
+        // A save from an older app still carries the full set of photos: a missing one was removed.
+        await PutAsync(owner, team, 2, """{"players":[{"id":"p1"},{"id":"p2"}],"photos":{"p2":"data:image/jpeg;base64,two"}}""");
+        var photos = (await LoadAsync(owner, team)).GetProperty("photos");
+        Assert.False(photos.TryGetProperty("p1", out _));
+        Assert.Equal("data:image/jpeg;base64,two", photos.GetProperty("p2").GetString());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/photos/p2")).StatusCode);
+        Assert.Empty((await LoadAsync(owner, team)).GetProperty("photos").EnumerateObject());
+    }
+
+    [Fact]
+    public async Task OnlyAPlayersOwnerChangesTheirPhoto()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"players":[{"id":"p1"},{"id":"p2"}]}""");
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        var (b, _) = await JoinAsync(owner, team, OrgRole.Player, "בני");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SetPhotoAsync(b, team, "p1", "data:image/jpeg;base64,x")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SetPhotoAsync(owner, team, "p1", "data:image/jpeg;base64,x")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.DeleteAsync($"/api/v1/organizations/{team.Id}/photos/p1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(a, team, "p1", "data:image/jpeg;base64,mine")).StatusCode);
+
+        // A member with their own approved player sets only that photo, and photos of players not saved yet.
+        Assert.Equal(HttpStatusCode.Forbidden, (await SetPhotoAsync(a, team, "p2", "data:image/jpeg;base64,x")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(a, team, "p9", "data:image/jpeg;base64,new")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(b, team, "p2", "data:image/jpeg;base64,b")).StatusCode);
+
+        // An older app's save that changes A's photo is refused like any edit of A's player.
+        var v = (await owner.GetFromJsonAsync<WorkspaceDto>(Url(team), Json))!.Version;
+        var legacy = TeamDocs.Complete("""{"players":[{"id":"p1"},{"id":"p2"}],"photos":{"p1":"data:image/jpeg;base64,stolen","p2":"data:image/jpeg;base64,b","p9":"data:image/jpeg;base64,new"}}""");
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(v, legacy), Json)).StatusCode);
+        Assert.Equal("data:image/jpeg;base64,mine", (await LoadAsync(owner, team)).GetProperty("photos").GetProperty("p1").GetString());
+
+        // Outsiders reach nothing.
+        var (stranger, _) = await SignUpTeamAsync(NewClient());
+        Assert.Equal(HttpStatusCode.NotFound, (await SetPhotoAsync(stranger, team, "p2", "data:image/jpeg;base64,x")).StatusCode);
+    }
+
+    private static Task<HttpResponseMessage> SetPhotoAsync(HttpClient client, MyOrganizationDto team, string playerRef, string dataUrl) =>
+        client.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/photos/{playerRef}", new SetPlayerPhotoRequest(dataUrl), Json);
+
+    private static async Task<JsonElement> LoadAsync(HttpClient client, MyOrganizationDto team) =>
+        (await client.GetFromJsonAsync<WorkspaceDto>(Url(team), Json))!.Data!.Value;
+
+    private static async Task SaveWithoutPhotosAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string json)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(TeamDocs.Complete(json).GetRawText())!.AsObject();
+        node.Remove("photos");
+        var response = await client.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(baseVersion, JsonElement.Parse(node.ToJsonString())), Json);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";
 
     private static Task SaveAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string title) =>
