@@ -42,6 +42,8 @@ export function GamePage() {
   )
 }
 
+const LATER_GAME_LOCK = 'משחק בשלב הבא כבר התחיל לפי התוצאה הזאת. מחקו או פתחו קודם את המשחק ההוא.'
+
 function LiveGame({ game }: { game: Game }) {
   const navigate = useNavigate()
   const { tick, addEvent, undoEvent, finishGame, reopenGame, removeGame, editLineup } = useData()
@@ -206,7 +208,13 @@ function LiveGame({ game }: { game: Game }) {
         </Link>
         <span className="text-sm text-muted">{game.targetScore ? `עד ${game.targetScore}` : ''}</span>
         {final ? (
-          <button type="button" className="btn btn-ghost px-3 text-sm" onClick={() => reopenGame(game.id)}>
+          <button
+            type="button"
+            className="btn btn-ghost px-3 text-sm"
+            onClick={() => {
+              if (!reopenGame(game.id)) toast(LATER_GAME_LOCK)
+            }}
+          >
             פתיחה לעריכה
           </button>
         ) : (
@@ -407,7 +415,10 @@ function LiveGame({ game }: { game: Game }) {
                 type="button"
                 className="btn btn-ghost text-bad"
                 onClick={() => {
-                  removeGame(game.id)
+                  if (!removeGame(game.id)) {
+                    toast(LATER_GAME_LOCK)
+                    return
+                  }
                   navigate(backTo)
                 }}
               >

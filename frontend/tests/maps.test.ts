@@ -17,6 +17,23 @@ describe('navigation links for a session place', () => {
     expect(mapLinks('https://maps.app.goo.gl/abc123')).toEqual({ waze: null, google: 'https://maps.app.goo.gl/abc123' })
   })
 
+  it('opens only links to map services; any other site is searched for as text, never linked (QA 2026-12-20)', () => {
+    expect(mapLinks('https://www.google.com/maps/place/x')?.google).toBe('https://www.google.com/maps/place/x')
+    expect(mapLinks('https://ul.waze.com/ul?ll=1,2')?.google).toBe('https://ul.waze.com/ul?ll=1,2')
+    for (const bad of [
+      'https://evil.example/maps',
+      'https://www.google.com/url?q=https://evil.example',
+      'https://google.abc.co/maps',
+      'https://maps.app.goo.gl.evil.example/x',
+      'http://maps.app.goo.gl/abc',
+      'https://user@maps.app.goo.gl/abc',
+    ]) {
+      const links = mapLinks(bad)!
+      expect(links.google).toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(bad)}`)
+      expect(links.waze).toBe(`https://waze.com/ul?q=${encodeURIComponent(bad)}&navigate=yes`)
+    }
+  })
+
   it('never links another scheme', () => {
     const links = mapLinks('javascript:alert(1)')!
     expect(links.google.startsWith('https://www.google.com/maps/')).toBe(true)
