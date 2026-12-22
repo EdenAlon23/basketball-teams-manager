@@ -205,6 +205,13 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
 
         // A finished game takes no more events until it is reopened.
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest([Event("away", "made3")]), Json)).StatusCode);
+
+        // Opened again: the stored game is live again too, so a phone that loads it can go on recording.
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"{Url(team)}/{league.Id}/fixtures/{final.Id}/result")).StatusCode);
+        var reopened = (await owner.GetFromJsonAsync<AppLeagueGameDto>(game, Json))!;
+        Assert.Equal("live", reopened.Game!.Value.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, reopened.Game!.Value.GetProperty("endedAt").ValueKind);
+        Assert.Equal(4, (await AddEventsAsync(owner, game, [Event("away", "made3")])).EventCount);
     }
 
     [Fact]
