@@ -165,12 +165,24 @@ const toFixtures = (drafts: FixtureDraft[]): LeagueFixture[] => drafts.map((d) =
  * Whether this phone works out the next knockout games itself. It does for leagues kept in the team's data; for
  * leagues kept on the server, the server schedules them (with its own ids), and the phone shows what it answers.
  */
-let bracketsOnDevice = true
-export function setBracketsOnDevice(on: boolean): void {
-  bracketsOnDevice = on
+/** Where the league sync store (leagueSync.ts) keeps its state; read here too, since this store loads first. */
+export const LEAGUE_SYNC_KEY = 'pickup:league-sync'
+const savedLeagueMode = (): unknown => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(LEAGUE_SYNC_KEY) ?? 'null')
+    return typeof saved === 'object' && saved !== null && 'state' in saved && typeof saved.state === 'object' && saved.state !== null && 'mode' in saved.state ? saved.state.mode : undefined
+  } catch {
+    return undefined
+  }
+}
+// Until the account connects (and while this store loads its saved data), the saved league mode decides.
+let bracketsOnDevice: () => boolean = () => savedLeagueMode() !== 'server'
+/** Asked on every change, so it follows the open team's mode, also after a reload. */
+export function setBracketsOnDevice(decide: () => boolean): void {
+  bracketsOnDevice = decide
 }
 
-const syncLeagues = (leagues: League[], games: Game[]): League[] => (bracketsOnDevice ? leagues.map((l) => syncKnockout(l, games, newId)) : leagues)
+const syncLeagues = (leagues: League[], games: Game[]): League[] => (bracketsOnDevice() ? leagues.map((l) => syncKnockout(l, games, newId)) : leagues)
 
 const mapGame = (games: Game[], id: Id, fn: (g: Game) => Game): Game[] => games.map((g) => (g.id === id ? fn(g) : g))
 
