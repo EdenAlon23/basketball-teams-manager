@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "פיקאפ כדורסל",
+  "short_name": "פיקאפ",
+  "description": "חלוקת קבוצות, שעון משחק, סטטיסטיקות לכל שחקן, ליגות וטורנירים.",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e0c0b",
+  "theme_color": "#0e0c0b",
+  "categories": ["sports"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "מפגש חדש", "url": "./#/nights/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "שעון", "url": "./#/timer", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "ליגות", "url": "./#/leagues", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
