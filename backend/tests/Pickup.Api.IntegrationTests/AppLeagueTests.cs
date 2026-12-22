@@ -253,6 +253,31 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         }
     }
 
+    [Fact]
+    public async Task APlayoffAddedAsTheLastLeagueGameEndsIsStillDrawn()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var (owner, team) = await TeamWithSavedTeamsAsync(4);
+            var league = await CreateAsync(owner, team, League("league", ["t1", "t2", "t3", "t4"]));
+            var regular = league.Fixtures.Where(f => f.Stage == "regular").ToList();
+            foreach (var game in regular.SkipLast(1))
+            {
+                await StartAsync(owner, team, league, game.Id);
+                (await owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{game.Id}/result", new AppFixtureResultRequest(10, 8), Json)).EnsureSuccessStatusCode();
+            }
+
+            var last = regular[^1];
+            await StartAsync(owner, team, league, last.Id);
+            var responses = await Task.WhenAll(
+                owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{last.Id}/result", new AppFixtureResultRequest(10, 8), Json),
+                owner.PatchAsJsonAsync($"{Url(team)}/{league.Id}", new UpdateAppLeagueRequest(null, 2, null, null, null, null), Json));
+            Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+            var now = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!;
+            Assert.Single(now.Fixtures, f => f.Stage == "ko");
+        }
+    }
+
     [Theory]
     [InlineData("league", new[] { "t1" }, 0, 0, 2)] // one team
     [InlineData("league", new[] { "t1", "t2", "t3" }, 4, 0, 2)] // a playoff bigger than the league
