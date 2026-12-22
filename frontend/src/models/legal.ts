@@ -15,7 +15,7 @@ export interface LegalContact {
 export const LEGAL_CONTACT: LegalContact = {
   operator: null,
   accessibilityCoordinator: null,
-  email: null,
+  email: 'eden.izh.alon@gmail.com',
   phone: null,
 }
 
