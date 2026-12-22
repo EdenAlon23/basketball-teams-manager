@@ -64,7 +64,7 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
             await db.SaveChangesAsync();
         }
 
-        // The players and saved teams reach their rows with a save; the startup move runs on data saved before stage 1 too.
+        // Data saved before players and saved teams had rows: the startup move makes them first.
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var problems = await scope.ServiceProvider.GetRequiredService<IWorkspaceService>().MoveLeaguesOutOfTeamDataAsync(CancellationToken.None);
@@ -75,7 +75,15 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         Assert.Equal(2, ws.Version);
         var copies = (await owner.GetFromJsonAsync<List<WorkspaceSnapshotDto>>($"{Workspace(team)}/snapshots", Json))!;
         Assert.Contains(copies, c => c.Version == 1);
-        await AssertMovedAsync(owner, team, data, expectPlayerLinks: false);
+        await AssertMovedAsync(owner, team, data);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            var savedTeams = data.Doc.GetProperty("teams").EnumerateArray().Where(t => t.GetProperty("saved").GetBoolean()).Select(t => t.GetProperty("id").GetString()).ToList();
+            var clubs = await db.Clubs.Where(c => c.OrganizationId == team.Id && c.AppRef != null).ToListAsync();
+            Assert.All(savedTeams, id => Assert.Contains(clubs, c => c.AppRef == id && c.RemovedAt == null));
+        }
+
 
         // Running it again finds nothing to move.
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -84,6 +92,44 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         }
 
         Assert.Equal(2, (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Version);
+    }
+
+    [Fact]
+    public async Task AGamePlayedWithTheSidesTheOtherWayRoundMovesWithTheSameResultAndCanGoOn()
+    {
+        var data = Case();
+        var doc = JsonNode.Parse(data.Doc.GetRawText())!.AsObject();
+        var fixtures = doc["leagues"]!.AsArray().SelectMany(l => l!["fixtures"]!.AsArray()).Select(f => f!.AsObject()).ToList();
+        var games = doc["games"]!.AsArray().Select(g => g!.AsObject()).ToDictionary(g => g["id"]!.GetValue<string>());
+        var played = fixtures.Where(f => f["gameId"]?.GetValue<string>() is { } id && games.ContainsKey(id)).Select(f => games[f["gameId"]!.GetValue<string>()]).ToList();
+        var final = played.First(g => g["status"]!.GetValue<string>() == "final" && g["events"]!.AsArray().Count > 0);
+        var live = games[data.LiveGameId];
+
+        // The same games, kept with home and away the other way round: the result each team got does not change.
+        foreach (var turned in new[] { final, live })
+        {
+            var home = turned["home"]!.DeepClone();
+            turned["home"] = turned["away"]!.DeepClone();
+            turned["away"] = home;
+            foreach (var e in turned["events"]!.AsArray())
+            {
+                e!["side"] = e["side"]!.GetValue<string>() == "home" ? "away" : "home";
+            }
+        }
+
+        var (owner, team) = await SignUpTeamAsync();
+        var save = await owner.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(0, JsonElement.Parse(doc.ToJsonString())), Json);
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        await AssertMovedAsync(owner, team, data);
+
+        // The live game goes on: the server's copy has the fixture's sides, so a phone can save it back.
+        var league = (await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!.Single(l => l.Fixtures.Any(f => f.GameId == data.LiveGameId));
+        var fixture = league.Fixtures.Single(f => f.GameId == data.LiveGameId);
+        var url = $"{Leagues(team)}/{league.Id}/fixtures/{fixture.Id}/game";
+        var game = (await owner.GetFromJsonAsync<AppLeagueGameDto>(url, Json))!.Game!.Value;
+        Assert.Equal((fixture.HomeTeamId, fixture.AwayTeamId), (game.GetProperty("home").GetProperty("teamId").GetString(), game.GetProperty("away").GetProperty("teamId").GetString()));
+        var state = await owner.PutAsJsonAsync($"{url}/state", new SaveAppGameStateRequest(game), Json);
+        Assert.Equal(HttpStatusCode.OK, state.StatusCode);
     }
 
     [Fact]
@@ -143,7 +189,7 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         Assert.Equal(0, (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Version);
     }
 
-    private async Task AssertMovedAsync(HttpClient owner, MyOrganizationDto team, ImportCase data, bool expectPlayerLinks = true)
+    private async Task AssertMovedAsync(HttpClient owner, MyOrganizationDto team, ImportCase data)
     {
         var doc = (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Data!.Value;
         Assert.False(doc.TryGetProperty("leagues", out _));
@@ -179,15 +225,12 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
             }
         }
 
-        if (expectPlayerLinks)
-        {
-            // One event per scored game of the first team carries a player; the server linked it to the player's row.
-            await using var scope = factory.Services.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
-            var withPlayer = await db.GameEvents.Where(e => e.PlayerRef != null).ToListAsync();
-            Assert.NotEmpty(withPlayer);
-            Assert.All(withPlayer, e => Assert.NotNull(e.PlayerId));
-        }
+        // One event per scored game of the first team carries a player; the server linked it to the player's row.
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+        var withPlayer = await db.GameEvents.Where(e => e.PlayerRef != null).ToListAsync();
+        Assert.NotEmpty(withPlayer);
+        Assert.All(withPlayer, e => Assert.NotNull(e.PlayerId));
     }
 
     private static AppTableRowDto Row(ExpectedRow r) => new(r.TeamId, r.Played, r.Wins, r.Losses, r.PointsFor, r.PointsAgainst);
