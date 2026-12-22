@@ -6,9 +6,13 @@ import {
   baseOf,
   connectLeagueSync,
   keepServerLeagues,
+  isApplyingServer,
   mergeServer,
+  needsServerCopy,
   planPush,
   pushGames,
+  removeLeague,
+  sendLeagueGamesBeforeLeaving,
   savedParts,
   sameParts,
   stateKey,
@@ -99,6 +103,13 @@ describe('what a league game sends', () => {
     expect(planPush(g, baseOf(g))).toEqual([])
   })
 
+  it('a finished game reopened, corrected and finished again here is reopened, updated and finished again', () => {
+    const g = game('g', 't1', 't2', 4, 2)
+    const [first, ...rest] = g.events
+    const corrected: Game = { ...g, endedAt: (g.endedAt ?? 0) + 60_000, events: [...rest, { ...first!, id: 'fixed' }] }
+    expect(planPush(corrected, baseOf(g)).map((o) => o.kind)).toEqual(['reopen', 'state', 'add', 'remove', 'finish'])
+  })
+
   it('the state key ignores events and key order', () => {
     const g = live('g')
     const shuffled = Object.fromEntries(Object.entries(g).reverse()) as unknown as Game
@@ -110,6 +121,23 @@ describe('what a league game sends', () => {
     const events = Array.from({ length: 450 }, (_, i) => ({ ...g.events[0]!, id: `e${i}` }))
     const adds = planPush({ ...g, events }, undefined).filter((o) => o.kind === 'add')
     expect(adds.length).toBe(3)
+  })
+})
+
+describe("when the server's copy of a league game is loaded again", () => {
+  const final = game('g', 't1', 't2', 4, 2)
+  it('a game in play, one the phone lacks, or one in another state', () => {
+    expect(needsServerCopy({ status: 'live', finishedAt: null }, live('g'), undefined)).toBe(true)
+    expect(needsServerCopy({ status: 'final', finishedAt: 5 }, undefined, undefined)).toBe(true)
+    expect(needsServerCopy({ status: 'final', finishedAt: 5 }, live('g'), undefined)).toBe(true)
+  })
+
+  it('a finished game only when it was finished again since this phone loaded it', () => {
+    expect(needsServerCopy({ status: 'final', finishedAt: 5 }, final, 5)).toBe(false)
+    expect(needsServerCopy({ status: 'final', finishedAt: 9 }, final, 5)).toBe(true)
+    // An older server sends no finish time: the game is loaded once, then left alone.
+    expect(needsServerCopy({ status: 'final' }, final, undefined)).toBe(true)
+    expect(needsServerCopy({ status: 'final' }, final, null)).toBe(false)
   })
 })
 
@@ -235,6 +263,31 @@ describe('sending league games', () => {
     connectLeagueSync(() => ({ teamId: 'T' }))
     await pushGames()
     expect(useLeagueSync.getState().bases.g).toBeUndefined()
+    // Leaving the team now would lose the game: it is not part of the team's data.
+    expect(await sendLeagueGamesBeforeLeaving()).toBe(false)
+  })
+
+  it("deleting a league is this phone's change: its games move into the team's data, which then saves", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    const g = live('g')
+    useData.setState({ leagues: [league('g')], games: [g] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: { g: baseOf(g) } })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    const seen: boolean[] = []
+    const stop = useData.subscribe(() => seen.push(isApplyingServer()))
+    await removeLeague('L')
+    stop()
+    expect(useData.getState().leagues).toEqual([])
+    expect(useData.getState().games.map((x) => x.id)).toEqual(['g'])
+    expect(seen).toEqual([false])
+  })
+
+  it('leaving is fine once every league game was sent', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ fixtureId: 'f1', gameId: 'g', game: null, homeScore: 0, awayScore: 0, eventCount: 0 }), { status: 200 })))
+    useData.setState({ leagues: [league('g')], games: [live('g')] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    expect(await sendLeagueGamesBeforeLeaving()).toBe(true)
   })
 })
 

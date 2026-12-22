@@ -18,6 +18,8 @@ export interface AppFixtureDto {
   status: 'scheduled' | 'live' | 'final'
   homeScore: number | null
   awayScore: number | null
+  /** When the result was last recorded (Unix ms); a newer server knows it. */
+  finishedAt?: number | null
 }
 
 export interface AppLeagueDto {
