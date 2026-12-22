@@ -41,7 +41,7 @@ namespace Pickup.Data.Migrations
                 table: "competitions",
                 type: "integer",
                 nullable: false,
-                defaultValue: 1);
+                defaultValue: 0);
 
             migrationBuilder.AddColumn<int>(
                 name: "PlayoffSize",

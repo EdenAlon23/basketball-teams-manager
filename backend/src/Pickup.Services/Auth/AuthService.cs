@@ -87,6 +87,7 @@ internal sealed class AuthService(
             CreatedAt = now,
             LastLoginAt = now,
         };
+        ApplyConsent(user, request.Consent!, now);
         users.Add(user);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
@@ -121,6 +122,7 @@ internal sealed class AuthService(
             CreatedAt = now,
             LastLoginAt = now,
         };
+        ApplyConsent(user, request.Consent!, now);
         users.Add(user);
         // The new team is owned by this login (the manager), so it can invite the players right away.
         Organizations.OrganizationService.AddWithOwner(organizations, user.Id, teamName, tokenFactory.CreateSlug(), now);
@@ -141,7 +143,7 @@ internal sealed class AuthService(
         await inviteRegisterValidator.EnsureValidAsync(request, ct);
         // Check the link before creating anything, so a wrong or expired code leaves no account behind.
         await organizationService.PreviewInvitationAsync(request.Token, ct);
-        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, ipAddress, ct);
+        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, ct);
         await organizationService.AcceptInvitationAsync(user.Id, new AcceptInvitationRequest(request.Token), ct);
         return result;
     }
@@ -150,12 +152,12 @@ internal sealed class AuthService(
     {
         await rsvpRegisterValidator.EnsureValidAsync(request, ct);
         await rsvpService.EnsureUsableAsync(request.Token, ct);
-        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, ipAddress, ct);
+        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, ct);
         await rsvpService.JoinAsync(user.Id, request.Token, ct);
         return result;
     }
 
-    private async Task<(User User, AuthResult Result)> CreateProfileAsync(string displayName, string rawUsername, string password, string? ipAddress, CancellationToken ct)
+    private async Task<(User User, AuthResult Result)> CreateProfileAsync(string displayName, string rawUsername, string password, PrivacyConsent consent, string? ipAddress, CancellationToken ct)
     {
         var username = NormalizeUsername(rawUsername.Trim());
         if (await users.UsernameExistsAsync(username, ct))
@@ -173,6 +175,7 @@ internal sealed class AuthService(
             CreatedAt = now,
             LastLoginAt = now,
         };
+        ApplyConsent(user, consent, now);
         users.Add(user);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
@@ -268,7 +271,21 @@ internal sealed class AuthService(
     internal static string NormalizeUsername(string username) =>
         username.Trim().Normalize(System.Text.NormalizationForm.FormKC).ToLowerInvariant();
 
-    private static UserDto ToDto(User user) => new(user.Id, user.FullName, user.Email, user.Username);
+    internal static UserDto ToDto(User user) =>
+        new(user.Id, user.FullName, user.Email, user.Username, user.PrivacyPolicyVersion, user.IsMinor, user.ProfileIsPublic && !user.IsMinor);
+
+    /// <summary>Records an accepted (already validated) consent. Becoming a minor hides the public profile.</summary>
+    internal static void ApplyConsent(User user, PrivacyConsent consent, DateTimeOffset now)
+    {
+        user.PrivacyPolicyVersion = consent.PolicyVersion;
+        user.PrivacyConsentAt = now;
+        user.IsMinor = !consent.IsAdult;
+        user.GuardianConsentAt = user.IsMinor ? now : null;
+        if (user.IsMinor)
+        {
+            user.ProfileIsPublic = false;
+        }
+    }
 
     /// <summary>One sign-in path for e-mail and team logins, so lockout and timing rules cannot drift apart.</summary>
     private async Task<AuthResult> SignInAsync(User? user, string password, string? ipAddress, CancellationToken ct)

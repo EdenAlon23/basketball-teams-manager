@@ -1,6 +1,7 @@
 using FluentValidation;
 
 using Pickup.Core.Dtos;
+using Pickup.Core.Entities;
 
 namespace Pickup.Services.Auth;
 
@@ -21,6 +22,7 @@ internal sealed class RegisterRequestValidator : AbstractValidator<RegisterReque
     {
         RuleFor(r => r.FullName).NotEmpty().MaximumLength(100);
         RuleFor(r => r.Email).NotEmpty().EmailAddress().MaximumLength(254);
+        RuleFor(r => r.Consent).NotNull().WithMessage(PrivacyConsentValidator.Required).SetValidator(new PrivacyConsentValidator()!);
         RuleFor(r => r.Password)
             .NotEmpty()
             .MinimumLength(MinPasswordLength)
@@ -55,6 +57,7 @@ internal sealed class TeamRegisterRequestValidator : AbstractValidator<TeamRegis
             .WithMessage($"Team name must be {MinUsernameLength}-{MaxUsernameLength} characters.")
             .Must(u => UsernamePattern.IsMatch(u.Trim()))
             .WithMessage("Use letters and digits only.");
+        RuleFor(r => r.Consent).NotNull().WithMessage(PrivacyConsentValidator.Required).SetValidator(new PrivacyConsentValidator()!);
         RuleFor(r => r.Password)
             .NotEmpty()
             .MinimumLength(RegisterRequestValidator.MinPasswordLength)
@@ -92,6 +95,26 @@ internal sealed class InviteRegisterRequestValidator : AbstractValidator<InviteR
             .Must(n => n.Trim().Length is >= 2 and <= MaxNameLength)
             .WithMessage($"Name must be 2-{MaxNameLength} characters.");
         // Same rules as a team login: a profile signs in on the same screen with its username and password.
-        RuleFor(r => new TeamRegisterRequest(r.Username, r.Password)).SetValidator(new TeamRegisterRequestValidator()).OverridePropertyName("profile");
+        RuleFor(r => new TeamRegisterRequest(r.Username, r.Password, null, null, r.Consent)).SetValidator(new TeamRegisterRequestValidator()).OverridePropertyName("profile");
+    }
+}
+
+/// <summary>
+/// A new account must have been shown the current privacy policy, and someone under 18 must say a parent or guardian
+/// agreed. Checked on the server so an old or tampered client can't skip it.
+/// </summary>
+internal sealed class PrivacyConsentValidator : AbstractValidator<PrivacyConsent>
+{
+    public const string Required = "Accept the privacy policy to create an account.";
+
+    public PrivacyConsentValidator()
+    {
+        RuleFor(c => c.PolicyVersion)
+            .Equal(PrivacyPolicy.CurrentVersion)
+            .WithMessage("The privacy policy changed. Reload the page and accept the current one.");
+        RuleFor(c => c.GuardianConsent)
+            .Equal(true)
+            .When(c => !c.IsAdult)
+            .WithMessage("Under 18, a parent or guardian must agree.");
     }
 }

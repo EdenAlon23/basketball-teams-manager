@@ -35,7 +35,8 @@ public sealed class NightRsvpLink
 
     public int JoinCount { get; set; }
 
-    public Guid CreatedByUserId { get; set; }
+    /// <summary>Null once the person who made it deleted their account; the link keeps working for the team.</summary>
+    public Guid? CreatedByUserId { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 

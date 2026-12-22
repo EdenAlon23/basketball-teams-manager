@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
+import { Modal } from '../components/Modal'
 import { AuthForms } from '../components/AuthForms'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { PlayerLinkRequests } from '../components/PlayerLinkRequests'
@@ -9,7 +10,19 @@ import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import * as api from '../services/api'
 import { shareText } from '../services/share'
-import { activeTeam, createAndOpenTeam, pushNow, restoreSnapshot, signOutAndClear, switchTeam, useAccount, type SyncState } from '../store/useAccount'
+import {
+  activeTeam,
+  createAndOpenTeam,
+  forgetDeletedAccount,
+  pushNow,
+  restoreSnapshot,
+  signOutAndClear,
+  switchTeam,
+  updateUser,
+  useAccount,
+  type SyncState,
+} from '../store/useAccount'
+import { exportFileName } from '../utils/privacy'
 import { friendlyError, teamNameError } from '../utils/accountValidation'
 
 const ROLE_LABEL = api.ROLE_LABEL
@@ -136,6 +149,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'TeamManager') && <PlayerLinksCard />}
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
+        <PrivacyCard />
       </div>
     </>
   )
@@ -144,6 +158,8 @@ function SignedIn() {
 /** "Which player is me" in the active team, and the link to the public profile that collects it. */
 function ProfileCard({ team, username }: { team: api.MyTeam; username: string }) {
   const toast = useToast((s) => s.show)
+  // An older server has no switch: its profiles are public as before.
+  const isPublic = useAccount((s) => s.user?.profileIsPublic ?? s.user?.privacyPolicyVersion === undefined)
   const path = `/p/${encodeURIComponent(username)}`
   const share = async () => {
     const url = `${window.location.origin}${window.location.pathname}#${path}`
@@ -160,7 +176,10 @@ function ProfileCard({ team, username }: { team: api.MyTeam; username: string })
       </p>
       <WhoAmI />
       {team.playerRef && !team.playerApproved && <p className="mt-3 text-sm text-led">ממתין לאישור של מנהל הקבוצה. עד אז הסטטיסטיקות לא מופיעות בפרופיל.</p>}
-      {team.playerRef && team.playerApproved && (
+      {team.playerRef && team.playerApproved && !isPublic && (
+        <p className="mt-3 text-sm text-muted">הפרופיל הציבורי כבוי, אז רק חברי הקבוצה רואים את הסטטיסטיקות. אפשר להדליק אותו בכרטיס "פרטיות" למטה.</p>
+      )}
+      {team.playerRef && team.playerApproved && isPublic && (
         <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
           <Link to={path} className="btn">
             <Icon name="user" size={18} /> לפרופיל
@@ -442,5 +461,171 @@ function InviteCard({ team }: { team: api.MyTeam }) {
       </button>
       {link && <input className="input mt-3 text-sm" dir="ltr" readOnly value={link} aria-label="קישור ההזמנה" onFocus={(e) => e.currentTarget.select()} />}
     </section>
+  )
+}
+
+/** The person's own privacy controls: the policy, the public page switch, a copy of their data, deleting the account. */
+function PrivacyCard() {
+  const user = useAccount((s) => s.user)
+  const toast = useToast((s) => s.show)
+  const [busy, setBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  if (!user) return null
+  const supported = user.privacyPolicyVersion !== undefined
+
+  const toggle = async () => {
+    setBusy(true)
+    try {
+      updateUser(await api.setProfileVisibility(!user.profileIsPublic))
+    } catch (e) {
+      toast(e instanceof api.ApiError && e.status === 422 ? 'מתחת לגיל 18, או לפני אישור מדיניות הפרטיות, הפרופיל נשאר פרטי' : errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const download = async () => {
+    setBusy(true)
+    try {
+      const data = await api.exportMyData()
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = exportFileName(user.username, new Date())
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="privacy-title">
+      <h2 id="privacy-title" className="mb-1 text-lg font-bold">
+        פרטיות
+      </h2>
+      <p className="mb-4 text-sm text-muted">
+        מה נשמר עליך, מי רואה אותו ואיך מוחקים:{' '}
+        <Link to="/privacy" className="font-semibold text-ball underline underline-offset-2">
+          מדיניות הפרטיות
+        </Link>
+      </p>
+      {supported && user.username && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3">
+          <div>
+            <p className="font-semibold" id="public-profile-label">
+              פרופיל ציבורי
+            </p>
+            <p className="text-sm text-muted">
+              {user.isMinor
+                ? 'מתחת לגיל 18 הפרופיל תמיד פרטי.'
+                : user.profileIsPublic
+                  ? 'כל מי שיש לו את הקישור רואה את הסטטיסטיקות והתמונה שלך.'
+                  : 'כבוי: רק חברי הקבוצה רואים את הסטטיסטיקות שלך.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!user.profileIsPublic}
+            aria-labelledby="public-profile-label"
+            className={`btn min-w-24 ${user.profileIsPublic ? 'btn-primary' : ''}`}
+            disabled={busy || user.isMinor}
+            onClick={() => void toggle()}
+          >
+            {user.profileIsPublic ? 'דולק' : 'כבוי'}
+          </button>
+        </div>
+      )}
+      {supported && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" disabled={busy} onClick={() => void download()}>
+            <Icon name="download" size={18} /> הורדת המידע שלי
+          </button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => setDeleting(true)}>
+            מחיקת החשבון
+          </button>
+        </div>
+      )}
+      <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} />
+    </section>
+  )
+}
+
+/** Deleting the account: final, so it asks for the password and says what goes and what stays. */
+function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const navigate = useNavigate()
+  const toast = useToast((s) => s.show)
+  const id = useId()
+
+  const close = () => {
+    setPassword('')
+    setError(null)
+    onClose()
+  }
+
+  const confirm = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!password) return setError('כתבו את הסיסמה')
+    setBusy(true)
+    setError(null)
+    try {
+      await api.deleteAccount(password)
+      forgetDeletedAccount()
+      toast('החשבון נמחק')
+      navigate('/')
+    } catch (err) {
+      if (err instanceof api.ApiError && err.status === 400) setError('הסיסמה שגויה')
+      else if (err instanceof api.ApiError && err.status === 409)
+        setError(`את/ה הבעלים היחיד/ה של קבוצה שיש בה עוד חברים. קודם הפכו חבר אחר לבעלים (בכרטיס החברים): ${err.message.split(':')[1]?.trim().replace(/\.$/, '') ?? ''}`)
+      else setError(errorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open={open} title="מחיקת החשבון" onClose={close}>
+      <form onSubmit={(e) => void confirm(e)} className="grid gap-3" noValidate>
+        <p className="text-sm">המחיקה סופית. נמחקים: החשבון, החברות בקבוצות, אישורי ההגעה והתמונה בכרטיס השחקן שלך.</p>
+        <p className="text-sm text-muted">
+          קבוצה שרק את/ה חבר/ה בה נמחקת יחד עם החשבון. התוצאות והסטטיסטיקה במשחקים שכבר נרשמו נשארים בקבוצות האחרות. רוצים עותק קודם? &quot;הורדת
+          המידע שלי&quot;.
+        </p>
+        <div>
+          <label htmlFor={id} className="label">
+            הסיסמה שלך
+          </label>
+          <input
+            id={id}
+            className="input"
+            type="password"
+            dir="ltr"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            maxLength={128}
+          />
+        </div>
+        {error && (
+          <p className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm font-semibold text-bad" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn btn-ghost" onClick={close} disabled={busy}>
+            ביטול
+          </button>
+          <button type="submit" className="btn btn-danger" disabled={busy}>
+            {busy ? 'מוחק...' : 'מחיקה לצמיתות'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
