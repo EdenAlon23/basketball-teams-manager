@@ -84,7 +84,15 @@ public interface ICompetitionRepository
     /// <summary>One app competition by its app id, loaded like <see cref="ListAppCompetitionsAsync"/>.</summary>
     Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct);
 
+    /// <summary>
+    /// Like <see cref="GetAppCompetitionAsync"/>, with the competition's row locked until the current transaction
+    /// ends (call it inside <see cref="IUnitOfWork.InTransactionAsync"/>), so changes to it run one at a time.
+    /// </summary>
+    Task<Competition?> GetAppCompetitionForChangeAsync(Guid organizationId, string appRef, CancellationToken ct);
+
     void Add(Competition competition);
+
+    void Add(StageGroup group);
 
     void Remove(Competition competition);
 

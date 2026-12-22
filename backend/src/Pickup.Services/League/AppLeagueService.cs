@@ -160,31 +160,33 @@ internal sealed class AppLeagueService(
     public async Task<AppLeagueDto> SetTeamsAsync(Guid userId, Guid organizationId, string leagueId, SetAppLeagueTeamsRequest request, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, ManageRole, ct);
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-        if (AllFixtures(competition).Any(f => f.IsStarted))
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
-            throw new InvalidStateException("The teams are fixed once the first game has started.");
-        }
+            if (AllFixtures(competition).Any(f => f.IsStarted))
+            {
+                throw new InvalidStateException("The teams are fixed once the first game has started.");
+            }
 
-        var groupStage = QualifyingStage(competition);
-        var groupCount = competition.Kind == CompetitionKind.Tournament ? groupStage!.Groups.Count : 0;
-        if (LeagueRules.ShapeError(competition.Kind, request.TeamIds.Count, competition.PlayoffSize, groupCount, Advance(competition)) is { } shapeError)
-        {
-            throw Invalid("teamIds", shapeError);
-        }
+            var groupStage = QualifyingStage(competition);
+            var groupCount = competition.Kind == CompetitionKind.Tournament ? groupStage!.Groups.Count : 0;
+            if (LeagueRules.ShapeError(competition.Kind, request.TeamIds.Count, competition.PlayoffSize, groupCount, Advance(competition)) is { } shapeError)
+            {
+                throw Invalid("teamIds", shapeError);
+            }
 
-        var teams = await SeasonTeamsAsync(organizationId, competition.Season!, request.TeamIds, ct);
-        competitions.RemoveRange(AllFixtures(competition));
-        foreach (var stage in competition.Stages)
-        {
-            stage.Fixtures.Clear();
-            stage.Groups.Clear();
-        }
+            var teams = await SeasonTeamsAsync(organizationId, competition.Season!, request.TeamIds, ct);
+            competitions.RemoveRange(AllFixtures(competition));
+            foreach (var stage in competition.Stages)
+            {
+                stage.Fixtures.Clear();
+                stage.Groups.Clear();
+            }
 
-        PlaceTeams(competition, teams, groupCount);
-        Schedule(competition);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+            PlaceTeams(competition, teams, groupCount);
+            Schedule(competition);
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition);
+        }, ct);
     }
 
     public async Task<AppLeagueDto> UpdateAsync(Guid userId, Guid organizationId, string leagueId, UpdateAppLeagueRequest request, CancellationToken ct)
@@ -246,22 +248,24 @@ internal sealed class AppLeagueService(
     {
         await access.RequireAsync(organizationId, userId, PlayRole, ct);
         var gameRef = RequireRef(request.GameId, "gameId");
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-        var fixture = RequireFixture(competition, fixtureId);
-        if (fixture.GameRef == gameRef)
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
+            var fixture = RequireFixture(competition, fixtureId);
+            if (fixture.GameRef == gameRef)
+            {
+                return ToDto(competition);
+            }
+
+            if (fixture.IsStarted)
+            {
+                throw new ConflictException("Another game was already started for this fixture.");
+            }
+
+            fixture.GameRef = gameRef;
+            fixture.Status = FixtureStatus.Live;
+            await unitOfWork.SaveChangesAsync(ct);
             return ToDto(competition);
-        }
-
-        if (fixture.IsStarted)
-        {
-            throw new ConflictException("Another game was already started for this fixture.");
-        }
-
-        fixture.GameRef = gameRef;
-        fixture.Status = FixtureStatus.Live;
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+        }, ct);
     }
 
     public async Task<AppLeagueDto> RecordResultAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, AppFixtureResultRequest request, CancellationToken ct)
@@ -272,79 +276,85 @@ internal sealed class AppLeagueService(
             throw Invalid("score", "A score is 0 to 300.");
         }
 
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-        var fixture = RequireFixture(competition, fixtureId);
-        if (!fixture.IsStarted)
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
-            throw new InvalidStateException("Start the game before recording its result.");
-        }
+            var fixture = RequireFixture(competition, fixtureId);
+            if (!fixture.IsStarted)
+            {
+                throw new InvalidStateException("Start the game before recording its result.");
+            }
 
-        var knockout = fixture.StageId == KnockoutStage(competition).Id;
-        if (knockout && request.HomeScore == request.AwayScore)
-        {
-            throw Invalid("score", "A knockout game needs a winner: play on until one team leads.");
-        }
+            var knockout = fixture.StageId == KnockoutStage(competition).Id;
+            if (knockout && request.HomeScore == request.AwayScore)
+            {
+                throw Invalid("score", "A knockout game needs a winner: play on until one team leads.");
+            }
 
-        var changes = fixture.Status == FixtureStatus.Final && (fixture.HomeScore != request.HomeScore || fixture.AwayScore != request.AwayScore);
-        if (changes)
-        {
-            EnsureNothingDependsOn(competition, fixture);
-        }
+            var changes = fixture.Status == FixtureStatus.Final && (fixture.HomeScore != request.HomeScore || fixture.AwayScore != request.AwayScore);
+            if (changes)
+            {
+                EnsureNothingDependsOn(competition, fixture);
+            }
 
-        fixture.HomeScore = request.HomeScore;
-        fixture.AwayScore = request.AwayScore;
-        fixture.Status = FixtureStatus.Final;
-        fixture.ScorekeeperUserId = userId;
-        fixture.FinalizedAt = clock.UtcNow;
-        Sync(competition);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+            fixture.HomeScore = request.HomeScore;
+            fixture.AwayScore = request.AwayScore;
+            fixture.Status = FixtureStatus.Final;
+            fixture.ScorekeeperUserId = userId;
+            fixture.FinalizedAt = clock.UtcNow;
+            Sync(competition);
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition);
+        }, ct);
     }
 
     public async Task<AppLeagueDto> ReopenAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, PlayRole, ct);
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-        var fixture = RequireFixture(competition, fixtureId);
-        if (fixture.Status != FixtureStatus.Final)
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
-            return ToDto(competition);
-        }
+            var fixture = RequireFixture(competition, fixtureId);
+            if (fixture.Status != FixtureStatus.Final)
+            {
+                return ToDto(competition);
+            }
 
-        EnsureNothingDependsOn(competition, fixture);
-        fixture.Status = FixtureStatus.Live;
-        fixture.FinalizedAt = null;
-        Sync(competition);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+            EnsureNothingDependsOn(competition, fixture);
+            fixture.Status = FixtureStatus.Live;
+            fixture.FinalizedAt = null;
+            Sync(competition);
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition);
+        }, ct);
     }
 
     public async Task<AppLeagueDto> UnlinkGameAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, PlayRole, ct);
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-        var fixture = RequireFixture(competition, fixtureId);
-        if (!fixture.IsStarted)
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
-            return ToDto(competition);
-        }
+            var fixture = RequireFixture(competition, fixtureId);
+            if (!fixture.IsStarted)
+            {
+                return ToDto(competition);
+            }
 
-        EnsureNothingDependsOn(competition, fixture);
-        fixture.GameRef = null;
-        fixture.Status = FixtureStatus.Scheduled;
-        fixture.HomeScore = 0;
-        fixture.AwayScore = 0;
-        fixture.FinalizedAt = null;
-        fixture.ScorekeeperUserId = null;
-        Sync(competition);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+            EnsureNothingDependsOn(competition, fixture);
+            fixture.GameRef = null;
+            fixture.Status = FixtureStatus.Scheduled;
+            fixture.HomeScore = 0;
+            fixture.AwayScore = 0;
+            fixture.FinalizedAt = null;
+            fixture.ScorekeeperUserId = null;
+            Sync(competition);
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition);
+        }, ct);
     }
 
     // ---- shape and schedule ----
 
     /// <summary>Sets the seed order (teams that stay keep their row) and, for a tournament, draws the groups again.</summary>
-    private static void PlaceTeams(Competition competition, IReadOnlyList<SeasonTeam> teams, int groupCount)
+    private void PlaceTeams(Competition competition, IReadOnlyList<SeasonTeam> teams, int groupCount)
     {
         var seeds = teams.Select((t, i) => (t.Id, Seed: i + 1)).ToDictionary(x => x.Id, x => x.Seed);
         foreach (var gone in competition.Teams.Where(t => !seeds.ContainsKey(t.SeasonTeamId)).ToList())
@@ -381,6 +391,9 @@ internal sealed class AppLeagueService(
             }
 
             stage.Groups.Add(group);
+            // Added explicitly: a new group found only through a tracked stage, with its id already set, would be
+            // taken for an existing row and updated instead of inserted.
+            competitions.Add(group);
         }
     }
 
@@ -492,6 +505,23 @@ internal sealed class AppLeagueService(
     private static string GroupName(int index) => ((char)('A' + index)).ToString();
 
     // ---- lookups ----
+
+    /// <summary>
+    /// Runs a change to one competition with its row locked until the change is saved, so changes to the same
+    /// competition happen one at a time: two semifinals finished at the same moment each see the other's result,
+    /// and the second one schedules the final.
+    /// </summary>
+    private async Task<AppLeagueDto> ChangeAsync(Guid organizationId, string leagueId, Func<Competition, Task<AppLeagueDto>> change, CancellationToken ct)
+    {
+        AppLeagueDto? result = null;
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            var competition = await competitions.GetAppCompetitionForChangeAsync(organizationId, leagueId, ct)
+                ?? throw new NotFoundException(nameof(Competition), leagueId);
+            result = await change(competition);
+        }, ct);
+        return result!;
+    }
 
     private async Task<Competition> RequireAsync(Guid organizationId, string leagueId, CancellationToken ct) =>
         await competitions.GetAppCompetitionAsync(organizationId, leagueId, ct) ?? throw new NotFoundException(nameof(Competition), leagueId);
