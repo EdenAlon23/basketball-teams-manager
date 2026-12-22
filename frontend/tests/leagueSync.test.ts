@@ -314,3 +314,27 @@ describe('team data that arrives while leagues are on the server', () => {
     expect(useLeagueSync.getState().mode).toBe('doc')
   })
 })
+
+describe('knockout games after a reload', () => {
+  afterEach(() => connectLeagueSync(() => null))
+
+  const withPlayoff = (): League => ({ ...league('g'), playoffSize: 2 })
+  const knockouts = (): number => useData.getState().leagues[0]!.fixtures.filter((f) => f.stage === 'ko').length
+
+  it('the phone draws them for leagues kept in the team data', () => {
+    useLeagueSync.setState({ teamId: 'T', mode: 'doc', bases: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    useData.setState({ leagues: [withPlayoff()], games: [live('g')] })
+    useData.getState().finishGame('g')
+    expect(knockouts()).toBe(1)
+  })
+
+  it('leaves them to the server for a team whose leagues are on the server, with the mode only read back from storage', () => {
+    // As after a reload: the saved mode says server, and nothing set it in this run.
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    useData.setState({ leagues: [withPlayoff()], games: [live('g')] })
+    useData.getState().finishGame('g')
+    expect(knockouts()).toBe(0)
+  })
+})
