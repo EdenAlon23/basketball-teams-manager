@@ -33,6 +33,7 @@ const SYNC_LABEL: Record<SyncState, string> = {
   offline: 'אין חיבור: נשמר במכשיר ויעלה כשיחזור חיבור',
   error: 'השמירה נכשלה, ננסה שוב',
   readonly: 'צפייה בלבד',
+  outdated: 'יש גרסה חדשה של האפליקציה: רעננו את הדף כדי להמשיך לשמור',
 }
 
 const INVITE_ROLES: api.Role[] = ['Player', 'Coach', 'TeamManager', 'LeagueManager', 'Admin']

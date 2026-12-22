@@ -23,7 +23,8 @@ import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
 // active team's copy on the server follows a moment later. The server copy carries a version; a save based on
 // an old version is refused, and then the two copies are merged (nothing recorded on either phone is lost).
 
-export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly'
+/** outdated: the server needs a newer app to save (426); the page must be reloaded. */
+export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly' | 'outdated'
 
 interface AccountState {
   user: api.AccountUser | null
@@ -217,6 +218,10 @@ function onNetworkError(e: unknown): void {
     set({ user: null, status: 'anonymous', teams: [] })
     return
   }
+  if (e instanceof api.ApiError && e.status === 426) {
+    set({ sync: 'outdated' })
+    return
+  }
   set({ sync: e instanceof api.ApiError && e.status === 0 ? 'offline' : 'error' })
 }
 
@@ -229,7 +234,8 @@ export function pushNow(): Promise<void> {
 
 async function doPush(attempt = 0): Promise<void> {
   const { activeTeamId, version, user } = get()
-  if (!user || !activeTeamId || !canWrite() || restoring) return
+  // An outdated app keeps its changes on the phone; the reloaded page saves them.
+  if (!user || !activeTeamId || !canWrite() || restoring || get().sync === 'outdated') return
   set({ sync: 'saving' })
   try {
     await pushPhotos(activeTeamId, 'upload')
@@ -292,7 +298,7 @@ export async function pull(): Promise<void> {
       if (data) applyToDevice(data)
       set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
     }
-    set({ sync: canWrite() ? 'idle' : 'readonly' })
+    if (get().sync !== 'outdated') set({ sync: canWrite() ? 'idle' : 'readonly' })
   } catch (e) {
     onNetworkError(e)
   }

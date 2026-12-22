@@ -27,10 +27,19 @@ export function Layout() {
   const team = useAccount(activeTeam)
   const signedIn = useAccount((s) => s.status === 'signedIn')
   const syncing = useAccount((s) => s.sync === 'saving' || s.dirty)
+  const outdated = useAccount((s) => s.sync === 'outdated')
   const perms = usePermissions()
 
   return (
     <div className="min-h-dvh">
+      {outdated && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-ball px-4 py-2 text-sm font-semibold text-ball-ink">
+          <span>יש גרסה חדשה של האפליקציה. מה שנרשם שמור בטלפון ויישמר אחרי רענון.</span>
+          <button type="button" className="btn min-h-11 shrink-0 bg-bg text-ink" onClick={() => window.location.reload()}>
+            רענון
+          </button>
+        </div>
+      )}
       {!immersive && (
         <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">

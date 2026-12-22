@@ -33,6 +33,12 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
 
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 
+    public async Task<IReadOnlyList<Guid>> ListWithLeaguesAsync(CancellationToken ct) =>
+        await db.TeamWorkspaces
+            .FromSqlRaw("SELECT * FROM team_workspaces WHERE jsonb_typeof(\"Data\"->'leagues') = 'array' AND jsonb_array_length(\"Data\"->'leagues') > 0")
+            .Select(w => w.OrganizationId)
+            .ToListAsync(ct);
+
     public async Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct) =>
         await db.TeamWorkspaceSnapshots.Where(s => s.OrganizationId == organizationId).OrderByDescending(s => s.TakenAt).ToListAsync(ct);
 
