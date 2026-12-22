@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { PageHeader } from '../components/PageHeader'
-import { PRIVACY_POLICY_VERSION } from '../models/privacy'
+import { PRIVACY_CONTACT_EMAIL, PRIVACY_POLICY_VERSION } from '../models/privacy'
 
 /**
  * The privacy policy (Privacy Protection Law s.11 notice; GDPR arts. 13-14). Plain Hebrew, one screen per topic.
@@ -115,6 +115,16 @@ export function PrivacyPage() {
         <p>
           סיסמאות נשמרות רק כטביעה חד-כיוונית, כל התעבורה ב-HTTPS, החיבור נשמר בעוגייה שסקריפטים לא יכולים לקרוא, והחשבון ננעל אחרי 5 ניסיונות כניסה שגויים. אם
           יקרה אירוע אבטחה חמור, נודיע לרשות להגנת הפרטיות ולמי שנפגע.
+        </p>
+      </Section>
+
+      <Section title="יצירת קשר">
+        <p>
+          שאלות, בקשה לתיקון או למחיקה, או תלונה בענייני פרטיות:{' '}
+          <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} dir="ltr" className="font-semibold text-ball underline underline-offset-2">
+            {PRIVACY_CONTACT_EMAIL}
+          </a>
+          . נענה תוך 30 יום.
         </p>
       </Section>
 
