@@ -228,6 +228,19 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) })
 
 export const listMyTeams = () => request<MyTeam[]>('/organizations/mine')
 
+export interface TeamSettings {
+  id: string
+  name: string
+  slug: string
+  publicPagesEnabled: boolean
+}
+
+export const getTeamSettings = (teamId: string) => request<TeamSettings>(`/organizations/${encodeURIComponent(teamId)}`)
+
+/** Admins: the team's name, and whether its competitions have a public page at #/o/slug. */
+export const updateTeamSettings = (teamId: string, body: { name: string; publicPagesEnabled: boolean; slug?: string }) =>
+  request<TeamSettings>(`/organizations/${encodeURIComponent(teamId)}`, { method: 'PUT', body: JSON.stringify(body) })
+
 /** Links the signed-in member to their player in this team ("this is me"); null unlinks. */
 export const setMyPlayer = (teamId: string, playerRef: string | null) =>
   request<MyTeam>(`/organizations/${encodeURIComponent(teamId)}/me/player`, { method: 'PUT', ...json({ playerRef }) })
@@ -255,6 +268,13 @@ export interface PublicProfile {
   displayName: string
   username: string
   teams: ProfileTeam[]
+}
+
+/** A GET that needs no account (public pages). */
+export async function requestPublic<T>(path: string): Promise<T> {
+  const res = await send(path, {}, false)
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as T
 }
 
 /** A public, shareable player profile. Works signed out. */
