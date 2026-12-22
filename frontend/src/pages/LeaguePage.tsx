@@ -1,5 +1,5 @@
 import { ClockRulesFields, minutesLabel } from '../components/ClockRulesFields'
-import { useMemo, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Bracket } from '../components/Bracket'
 import { ConfirmButton } from '../components/ConfirmButton'
@@ -175,7 +175,9 @@ export function LeaguePage() {
           </section>
         )}
 
-        {perms.manageLeagues && onServer && <ResultHistory key={league.id} leagueId={league.id} teamMap={teamMap} />}
+        {perms.manageLeagues && onServer && (
+          <ResultHistory key={league.id} leagueId={league.id} teamMap={teamMap} results={resultsKey(league, gameMap)} />
+        )}
       </div>
 
       {editing && <EditTeams league={league} onClose={() => setEditing(false)} />}
@@ -183,26 +185,46 @@ export function LeaguePage() {
   )
 }
 
-/** Who finished, corrected, reopened or deleted which game, newest first. Loaded when opened. */
-function ResultHistory({ leagueId, teamMap }: { leagueId: Id; teamMap: Map<Id, Team> }) {
-  const [changes, setChanges] = useState<ResultChangeDto[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-  const name = (id: Id) => teamMap.get(id)?.name ?? 'קבוצה שנמחקה'
+/** Which games have which result: the history is loaded again when this changes while it is open. */
+function resultsKey(league: League, gameMap: Map<Id, Game>): string {
+  return league.fixtures
+    .map((f) => {
+      const g = f.gameId ? gameMap.get(f.gameId) : undefined
+      return `${f.id}:${f.gameId ?? ''}:${g?.status ?? ''}:${g?.endedAt ?? ''}`
+    })
+    .join('|')
+}
 
-  const load = () => {
-    setLoading(true)
-    setError(null)
+/**
+ * Who finished, corrected, reopened or deleted which game, newest first. Loaded each time it is opened, and again
+ * while it is open whenever the league's games change (a finish sent from this phone, or one from another phone).
+ */
+function ResultHistory({ leagueId, teamMap, results }: { leagueId: Id; teamMap: Map<Id, Team>; results: string }) {
+  const [open, setOpen] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [answer, setAnswer] = useState<{ key: string; changes?: ResultChangeDto[]; error?: string } | null>(null)
+  const name = (id: Id) => teamMap.get(id)?.name ?? 'קבוצה שנמחקה'
+  const wanted = `${leagueId}|${results}|${attempt}`
+
+  useEffect(() => {
+    if (!open) return
+    let current = true
     leagues
       .loadResultHistory(leagueId)
-      .then((list) => setChanges(list ?? []))
-      .catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : 'לא הצלחנו לטעון את ההיסטוריה. נסו שוב.'))
-      .finally(() => setLoading(false))
-  }
+      .then((list) => current && setAnswer({ key: wanted, changes: list ?? [] }))
+      .catch((e: unknown) => current && setAnswer({ key: wanted, error: e instanceof Error && e.message ? e.message : 'לא הצלחנו לטעון את ההיסטוריה. נסו שוב.' }))
+    return () => {
+      current = false
+    }
+  }, [open, leagueId, wanted])
 
-  const onToggle = (e: SyntheticEvent<HTMLDetailsElement>) => {
-    if (e.currentTarget.open && changes === null && !loading) load()
-  }
+  // The last list stays on screen while a newer one loads.
+  const loading = open && answer?.key !== wanted
+  const changes = answer?.changes ?? null
+  const error = answer?.key === wanted ? (answer.error ?? null) : null
+
+  const onToggle = (e: SyntheticEvent<HTMLDetailsElement>) => setOpen(e.currentTarget.open)
+  const load = () => setAttempt((n) => n + 1)
 
   return (
     <details className="card p-4" onToggle={onToggle}>
