@@ -2,6 +2,8 @@
 // API host), so the refresh cookie is first-party with SameSite=Strict and the CSP can stay connect-src 'self'.
 // The access token lives only in memory: script injected into the page could read localStorage, not this.
 
+import type { PrivacyConsent } from '../models/privacy'
+
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
 
 /**
@@ -24,6 +26,11 @@ export interface AccountUser {
   fullName: string
   email: string | null
   username: string | null
+  /** The privacy policy version accepted, null if none yet. Absent from an older server. */
+  privacyPolicyVersion?: string | null
+  isMinor?: boolean
+  /** The public player page (#/p/username) is on. Only the person can turn it on, never under 18. */
+  profileIsPublic?: boolean
 }
 
 interface AuthResponse {
@@ -92,19 +99,21 @@ async function authenticate(path: string, body: unknown): Promise<AccountUser> {
 export const signInTeam = (username: string, password: string) => authenticate('/auth/team/login', { username, password })
 
 /** Creates a shared team login; the server creates its team too, owned by that login. */
-export const registerTeam = (username: string, password: string) => authenticate('/auth/team/register', { username, password })
+export const registerTeam = (username: string, password: string, consent: PrivacyConsent) =>
+  authenticate('/auth/team/register', { username, password, consent })
 
 /** Opens a new team owned by the manager's own profile (their name, username and password). */
-export const registerManager = (displayName: string, teamName: string, username: string, password: string) =>
-  authenticate('/auth/team/register', { username, password, teamName, displayName })
+export const registerManager = (displayName: string, teamName: string, username: string, password: string, consent: PrivacyConsent) =>
+  authenticate('/auth/team/register', { username, password, teamName, displayName, consent })
 
 /** Creates a player profile from an invite link (name, username, password) and joins that team. */
-export const registerWithInvite = (token: string, displayName: string, username: string, password: string) =>
-  authenticate('/auth/invite/register', { token, displayName, username, password })
+export const registerWithInvite = (token: string, displayName: string, username: string, password: string, consent: PrivacyConsent) =>
+  authenticate('/auth/invite/register', { token, displayName, username, password, consent })
 
 export const signInPersonal = (email: string, password: string) => authenticate('/auth/login', { email, password })
 
-export const registerPersonal = (fullName: string, email: string, password: string) => authenticate('/auth/register', { fullName, email, password })
+export const registerPersonal = (fullName: string, email: string, password: string, consent: PrivacyConsent) =>
+  authenticate('/auth/register', { fullName, email, password, consent })
 
 /** Restores a session from the HttpOnly refresh cookie. Returns the user, or null when there is no session. */
 export function restoreSession(): Promise<AccountUser | null> {
@@ -431,7 +440,26 @@ export const respondRsvp = (token: string, status: RsvpStatus) =>
   request<RsvpPreview>(`/rsvp?token=${encodeURIComponent(token)}`, { method: 'POST', ...json({ status }) })
 
 /** Creates a player profile from a session link and joins that team (the answer comes next). */
-export const registerWithRsvp = (token: string, displayName: string, username: string, password: string) =>
-  authenticate('/auth/rsvp/register', { token, displayName, username, password })
+export const registerWithRsvp = (token: string, displayName: string, username: string, password: string, consent: PrivacyConsent) =>
+  authenticate('/auth/rsvp/register', { token, displayName, username, password, consent })
 
 export const rsvpUrl = (token: string) => `${window.location.origin}${window.location.pathname}#/rsvp/${token}`
+
+// ---- the person's own privacy controls ----
+
+/** Accepts the current privacy policy (and records the age group). */
+export const acceptPrivacyPolicy = (consent: PrivacyConsent) =>
+  request<AccountUser>('/account/consent', { method: 'PUT', body: JSON.stringify(consent) })
+
+/** Shows or hides the public player page. The server refuses "show" under 18. */
+export const setProfileVisibility = (isPublic: boolean) =>
+  request<AccountUser>('/account/profile-visibility', { method: 'PUT', body: JSON.stringify({ isPublic }) })
+
+/** Everything the server keeps about the signed-in person, as JSON (to save as a file). */
+export const exportMyData = () => request<unknown>('/account/export')
+
+/** Deletes the account for good. Asks for the password again. */
+export const deleteAccount = async (password: string): Promise<void> => {
+  await requestVoid('/account/delete', { method: 'POST', body: JSON.stringify({ password }) })
+  accessToken = null
+}

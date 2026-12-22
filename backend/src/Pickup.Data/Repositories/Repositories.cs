@@ -165,3 +165,50 @@ internal sealed class RsvpRepository(PickupDbContext db) : IRsvpRepository
 
     public void Add(NightRsvp rsvp) => db.NightRsvps.Add(rsvp);
 }
+
+internal sealed class AccountRepository(PickupDbContext db) : IAccountRepository
+{
+    public async Task<IReadOnlyList<MembershipDetailView>> ListMembershipsAsync(Guid userId, CancellationToken ct) =>
+        await db.Memberships.AsNoTracking()
+            .Where(m => m.UserId == userId)
+            .OrderBy(m => m.Organization!.Name)
+            .Select(m => new MembershipDetailView(m.OrganizationId, m.Organization!.Name, m.Role, m.PlayerRef, m.PlayerApproved, m.CreatedAt))
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<UserRsvpView>> ListRsvpsAsync(Guid userId, CancellationToken ct) =>
+        await (from r in db.NightRsvps.AsNoTracking()
+               join o in db.Organizations.AsNoTracking() on r.OrganizationId equals o.Id
+               where r.UserId == userId
+               orderby r.RespondedAt descending
+               select new UserRsvpView(o.Name, r.NightRef, r.DisplayName, r.Status, r.RespondedAt))
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<UserSessionView>> ListSessionsAsync(Guid userId, CancellationToken ct) =>
+        await db.RefreshTokens.AsNoTracking()
+            .Where(t => t.UserId == userId)
+            .OrderByDescending(t => t.CreatedAt)
+            .Select(t => new UserSessionView(t.CreatedAt, t.ExpiresAt, t.RevokedAt, t.CreatedByIp))
+            .ToListAsync(ct);
+
+    public Task<int> CountMembersAsync(Guid organizationId, CancellationToken ct) =>
+        db.Memberships.CountAsync(m => m.OrganizationId == organizationId, ct);
+
+    public Task DeleteUserAsync(Guid userId, IReadOnlyCollection<(Guid OrganizationId, string PlayerRef)> photos, IReadOnlyCollection<Guid> soleMemberTeams, CancellationToken ct) =>
+        // The retrying strategy (Neon drops idle connections) runs the whole transaction again if it is cut off.
+        db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            foreach (var (organizationId, playerRef) in photos)
+            {
+                await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId && p.PlayerRef == playerRef).ExecuteDeleteAsync(ct);
+            }
+
+            if (soleMemberTeams.Count > 0)
+            {
+                await db.Organizations.Where(o => soleMemberTeams.Contains(o.Id)).ExecuteDeleteAsync(ct);
+            }
+
+            await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync(ct);
+            await tx.CommitAsync(ct);
+        });
+}

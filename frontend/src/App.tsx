@@ -20,6 +20,8 @@ import { PlayersPage } from './pages/PlayersPage'
 import { AccessibilityPage } from './pages/AccessibilityPage'
 import { TermsPage } from './pages/TermsPage'
 import { PublicOrgPage } from './pages/PublicOrgPage'
+import { PrivacyPage } from './pages/PrivacyPage'
+import { PolicyGate } from './components/PolicyGate'
 import { ProfilePage } from './pages/ProfilePage'
 import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
@@ -68,6 +70,7 @@ export default function App() {
       <Gate>
         <AppRoutes />
       </Gate>
+      <PolicyGate />
     </HashRouter>
   )
 }
@@ -77,7 +80,7 @@ export default function App() {
  * Invite links pass through: the join page signs people in itself.
  */
 /** Pages anyone can read, signed in or not (the privacy policy joins them with the privacy work). */
-const LEGAL_PATHS = new Set(['/terms', '/accessibility'])
+const LEGAL_PATHS = new Set(['/privacy', '/terms', '/accessibility'])
 
 function Gate({ children }: { children: React.ReactNode }) {
   const status = useAccount((s) => s.status)
@@ -124,6 +127,7 @@ function AppRoutes() {
         <Route path="rsvp/:token" element={<RsvpPage />} />
         <Route path="p/:username" element={<ProfilePage />} />
         <Route path="o/:slug" element={<PublicOrgPage />} />
+        <Route path="privacy" element={<PrivacyPage />} />
         <Route path="terms" element={<TermsPage />} />
         <Route path="accessibility" element={<AccessibilityPage />} />
         <Route path="players/:id" element={<PlayerPage />} />

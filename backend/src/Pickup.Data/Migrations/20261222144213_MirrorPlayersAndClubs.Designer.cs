@@ -12,8 +12,8 @@ using Pickup.Data.Persistence;
 namespace Pickup.Data.Migrations
 {
     [DbContext(typeof(PickupDbContext))]
-    [Migration("20261222072428_AppCompetitions")]
-    partial class AppCompetitions
+    [Migration("20261222144213_MirrorPlayersAndClubs")]
+    partial class MirrorPlayersAndClubs
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -88,10 +88,6 @@ namespace Pickup.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("AppRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -116,12 +112,6 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
 
-                    b.Property<int>("Periods")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("PlayoffSize")
-                        .HasColumnType("integer");
-
                     b.Property<string>("Scoring")
                         .IsRequired()
                         .HasMaxLength(24)
@@ -130,42 +120,11 @@ namespace Pickup.Data.Migrations
                     b.Property<Guid>("SeasonId")
                         .HasColumnType("uuid");
 
-                    b.Property<int?>("ShotClockSec")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("TargetScore")
-                        .HasColumnType("integer");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("SeasonId", "AppRef")
-                        .IsUnique()
-                        .HasFilter("\"AppRef\" IS NOT NULL");
+                    b.HasIndex("SeasonId");
 
-                    b.ToTable("competitions", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_competitions_periods", "\"Periods\" IN (1, 2, 4)");
-
-                            t.HasCheckConstraint("ck_competitions_playoff", "\"PlayoffSize\" IN (0, 2, 4, 6, 8, 16)");
-                        });
-                });
-
-            modelBuilder.Entity("Pickup.Core.Entities.CompetitionTeam", b =>
-                {
-                    b.Property<Guid>("CompetitionId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("SeasonTeamId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("Seed")
-                        .HasColumnType("integer");
-
-                    b.HasKey("CompetitionId", "SeasonTeamId");
-
-                    b.HasIndex("SeasonTeamId");
-
-                    b.ToTable("competition_teams", (string)null);
+                    b.ToTable("competitions", (string)null);
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Fixture", b =>
@@ -173,10 +132,6 @@ namespace Pickup.Data.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
-
-                    b.Property<string>("AppRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
 
                     b.Property<int>("AwayScore")
                         .HasColumnType("integer");
@@ -192,10 +147,6 @@ namespace Pickup.Data.Migrations
 
                     b.Property<int>("GameNumber")
                         .HasColumnType("integer");
-
-                    b.Property<string>("GameRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
 
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uuid");
@@ -251,10 +202,6 @@ namespace Pickup.Data.Migrations
                     b.HasIndex("ScheduledAt");
 
                     b.HasIndex("ScorekeeperUserId");
-
-                    b.HasIndex("StageId", "AppRef")
-                        .IsUnique()
-                        .HasFilter("\"AppRef\" IS NOT NULL");
 
                     b.HasIndex("StageId", "Round", "Slot", "GameNumber", "IsThirdPlace");
 
@@ -344,7 +291,7 @@ namespace Pickup.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("CreatedByUserId")
+                    b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Email")
@@ -478,7 +425,7 @@ namespace Pickup.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("CreatedByUserId")
+                    b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
 
                     b.Property<DateOnly>("Date")
@@ -991,7 +938,13 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTimeOffset?>("GuardianConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsMinor")
                         .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset?>("LastLoginAt")
@@ -1004,6 +957,16 @@ namespace Pickup.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("PrivacyConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PrivacyPolicyVersion")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("ProfileIsPublic")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Username")
                         .HasMaxLength(64)
@@ -1056,23 +1019,6 @@ namespace Pickup.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Season");
-                });
-
-            modelBuilder.Entity("Pickup.Core.Entities.CompetitionTeam", b =>
-                {
-                    b.HasOne("Pickup.Core.Entities.Competition", null)
-                        .WithMany("Teams")
-                        .HasForeignKey("CompetitionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Pickup.Core.Entities.SeasonTeam", "SeasonTeam")
-                        .WithMany()
-                        .HasForeignKey("SeasonTeamId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("SeasonTeam");
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Fixture", b =>
@@ -1140,8 +1086,7 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Pickup.Core.Entities.Organization", "Organization")
                         .WithMany()
@@ -1206,8 +1151,7 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Pickup.Core.Entities.Organization", null)
                         .WithMany()
@@ -1395,8 +1339,6 @@ namespace Pickup.Data.Migrations
             modelBuilder.Entity("Pickup.Core.Entities.Competition", b =>
                 {
                     b.Navigation("Stages");
-
-                    b.Navigation("Teams");
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Fixture", b =>
