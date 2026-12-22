@@ -1,0 +1,469 @@
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import type { AppData, Game, GameEvent, GameStatus, Id, League } from '../models'
+import { ApiError } from '../services/api'
+import * as leagueApi from '../services/leagueApi'
+import { newId } from '../utils/id'
+import { setBracketsOnDevice, useData, type NewLeagueInput } from './useData'
+
+// Where a team's leagues live. 'doc': inside the team's data, as before (device-only use, an older server, or a
+// team whose data still holds leagues). 'server': in the server's tables. The server then schedules the games and
+// works out tables and brackets, and each league game is sent as its state plus one row per event, so a resend
+// never counts twice and a phone without signal sends what waited once it is back.
+//
+// The pages keep reading leagues and games from the device's store: in 'server' mode that store holds the
+// server's competitions and a copy of each league game, and the team's data is saved without them.
+
+export type LeagueMode = 'doc' | 'server'
+
+/** What the server is known to hold for one league game, so only the difference is sent. */
+export interface GameBase {
+  started: boolean
+  /** Event ids the server has. */
+  events: Id[]
+  /** The game without its events, as last sent (see stateKey). */
+  state: string
+  status: GameStatus
+}
+
+interface LeagueSyncState {
+  /** The team the mode below belongs to; another team starts in 'doc' until the server answers. */
+  teamId: string | null
+  mode: LeagueMode
+  bases: Record<Id, GameBase>
+}
+
+export const useLeagueSync = create<LeagueSyncState>()(
+  persist((): LeagueSyncState => ({ teamId: null, mode: 'doc', bases: {} }), {
+    name: 'pickup:league-sync',
+    storage: createJSONStorage(() => localStorage),
+  }),
+)
+
+const sync = useLeagueSync
+
+/** The active team's mode. */
+export function leagueModeFor(teamId: string | null): LeagueMode {
+  const s = sync.getState()
+  return teamId !== null && s.teamId === teamId ? s.mode : 'doc'
+}
+
+// ---- pure parts (tested) ----
+
+/** Every game that belongs to a league fixture. */
+export function leagueGameIds(leagues: readonly League[]): Set<Id> {
+  const ids = new Set<Id>()
+  for (const l of leagues) for (const f of l.fixtures) if (f.gameId) ids.add(f.gameId)
+  return ids
+}
+
+/** The game without its events, in a fixed key order, to tell whether it changed since it was sent. */
+export function stateKey(game: Game): string {
+  const { events: _events, ...rest } = game
+  const ordered = Object.fromEntries(Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)))
+  return JSON.stringify(ordered)
+}
+
+export function baseOf(game: Game): GameBase {
+  return { started: true, events: game.events.map((e) => e.id), state: stateKey(game), status: game.status }
+}
+
+export type GameOp =
+  | { kind: 'start' }
+  | { kind: 'reopen' }
+  | { kind: 'state' }
+  | { kind: 'add'; events: GameEvent[] }
+  | { kind: 'remove'; eventId: Id }
+  | { kind: 'finish' }
+
+/** Most events in one request (the server takes up to 500). */
+export const EVENTS_PER_REQUEST = 200
+
+/**
+ * What to send so the server holds this phone's game: start the fixture, open it again if the phone did, the state,
+ * new events, undone events, and the end of the game, in that order. Nothing when the two already match.
+ */
+export function planPush(game: Game, base: GameBase | undefined): GameOp[] {
+  const ops: GameOp[] = []
+  if (!base?.started) ops.push({ kind: 'start' })
+  const serverFinal = base?.status === 'final'
+  if (serverFinal && game.status === 'final') return ops
+  if (serverFinal) ops.push({ kind: 'reopen' })
+  if (stateKey(game) !== base?.state) ops.push({ kind: 'state' })
+  const known = new Set(base?.events ?? [])
+  const added = game.events.filter((e) => !known.has(e.id))
+  for (let i = 0; i < added.length; i += EVENTS_PER_REQUEST) ops.push({ kind: 'add', events: added.slice(i, i + EVENTS_PER_REQUEST) })
+  const local = new Set(game.events.map((e) => e.id))
+  for (const id of base?.events ?? []) if (!local.has(id)) ops.push({ kind: 'remove', eventId: id })
+  if (game.status === 'final') ops.push({ kind: 'finish' })
+  return ops
+}
+
+export const hasPending = (game: Game, base: GameBase | undefined): boolean => planPush(game, base).length > 0
+
+/** The team's data as saved while its leagues are on the server: without them and without their games. */
+export function withoutLeagues<T extends Pick<AppData, 'games'> & { leagues?: League[] | undefined }>(data: T, leagues: readonly League[]): T {
+  const ids = leagueGameIds(leagues)
+  const { leagues: _leagues, ...rest } = data
+  return { ...rest, games: data.games.filter((g) => !ids.has(g.id)) } as T
+}
+
+/**
+ * The parts of the device's data that are saved in the team's data. A league game's clock ticking every second
+ * does not change them, so it does not make the team's data save again.
+ */
+export function savedParts(s: Pick<AppData, 'players' | 'teams' | 'nights' | 'games' | 'settings'> & { leagues: League[] }, mode: LeagueMode): unknown[] {
+  if (mode === 'doc') return [s.players, s.teams, s.nights, s.games, s.leagues, s.settings]
+  const ids = leagueGameIds(s.leagues)
+  return [s.players, s.teams, s.nights, s.settings, ...s.games.filter((g) => !ids.has(g.id))]
+}
+
+export const sameParts = (a: unknown[], b: unknown[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+
+/**
+ * Puts the server's competitions and games into the device's data. A game this phone still has to send is kept
+ * as it is on the phone: it is newer than the server's copy.
+ */
+export function mergeServer(
+  games: readonly Game[],
+  bases: Record<Id, GameBase>,
+  serverLeagues: readonly League[],
+  serverGames: ReadonlyMap<Id, Game>,
+  oldLeagues: readonly League[],
+): { leagues: League[]; games: Game[]; bases: Record<Id, GameBase> } {
+  // A fixture this phone started that the server has not heard of yet keeps this phone's game.
+  const startedHere = new Map<Id, Id>()
+  for (const l of oldLeagues)
+    for (const f of l.fixtures) if (f.gameId && !bases[f.gameId]?.started && games.some((g) => g.id === f.gameId)) startedHere.set(f.id, f.gameId)
+  const leagues = serverLeagues.map((l) => ({
+    ...l,
+    fixtures: l.fixtures.map((f) => (f.gameId === null && startedHere.has(f.id) ? { ...f, gameId: startedHere.get(f.id) ?? null } : f)),
+  }))
+  const nextBases = { ...bases }
+  const wanted = leagueGameIds(leagues)
+  const out: Game[] = []
+  const seen = new Set<Id>()
+  for (const g of games) {
+    seen.add(g.id)
+    const fromServer = serverGames.get(g.id)
+    if (fromServer && !hasPending(g, bases[g.id])) {
+      out.push(fromServer)
+      nextBases[g.id] = baseOf(fromServer)
+    } else out.push(g)
+  }
+  for (const [id, g] of serverGames) {
+    if (seen.has(id) || !wanted.has(id)) continue
+    out.push(g)
+    nextBases[id] = baseOf(g)
+  }
+  // A game whose fixture is gone from the server (the league was deleted, or the game was taken off it on another
+  // phone) stays on this phone as an ordinary game, so its players' stats keep it, unless it was never sent.
+  const before = leagueGameIds(oldLeagues)
+  const kept = out.filter((g) => wanted.has(g.id) || !before.has(g.id) || bases[g.id]?.started === true)
+  for (const id of Object.keys(nextBases)) if (!wanted.has(id)) delete nextBases[id]
+  return { leagues, games: kept, bases: nextBases }
+}
+
+// ---- the active team ----
+
+interface Session {
+  teamId: string
+}
+
+let session: () => Session | null = () => null
+let applyingServer = false
+
+/** Set once by the account store: which team is open and signed in (null without an account). */
+export function connectLeagueSync(getSession: () => Session | null): void {
+  session = getSession
+}
+
+/** True while the server's leagues are being put on the device (that is not a change of this phone's). */
+export const isApplyingServer = (): boolean => applyingServer
+
+function setMode(teamId: string, mode: LeagueMode): void {
+  if (sync.getState().teamId !== teamId) sync.setState({ teamId, mode, bases: {} })
+  else sync.setState({ mode })
+  setBracketsOnDevice(mode === 'doc')
+}
+
+/** Signing out: the next team starts in 'doc' until its server answers. */
+export function resetLeagueSync(): void {
+  sync.setState({ teamId: null, mode: 'doc', bases: {} })
+  setBracketsOnDevice(true)
+}
+
+/** The mode of the team the device has open right now. */
+export function currentMode(): LeagueMode {
+  return leagueModeFor(session()?.teamId ?? null)
+}
+
+/** Called when the device's data is replaced from the server or a choice: leagues stay as the mode says. */
+export function keepServerLeagues(data: AppData): AppData {
+  const s = session()
+  if (!s || leagueModeFor(s.teamId) !== 'server') return data
+  const local = useData.getState()
+  const known = new Set(local.leagues.map((l) => l.id))
+  if ((data.leagues ?? []).some((l) => !known.has(l.id))) {
+    // Someone saved leagues inside the team's data (an older app): show them, and keep them there until the server
+    // moves them over, rather than lose them on the next save.
+    setMode(s.teamId, 'doc')
+    return data
+  }
+  const ids = leagueGameIds(local.leagues)
+  return { ...data, leagues: local.leagues, games: [...data.games.filter((g) => !ids.has(g.id)), ...local.games.filter((g) => ids.has(g.id))] }
+}
+
+function applyServer(leagues: League[], serverGames: ReadonlyMap<Id, Game>): void {
+  const state = useData.getState()
+  const merged = mergeServer(state.games, sync.getState().bases, leagues, serverGames, state.leagues)
+  applyingServer = true
+  try {
+    useData.setState({ leagues: merged.leagues, games: merged.games })
+    sync.setState({ bases: merged.bases })
+  } finally {
+    applyingServer = false
+  }
+}
+
+function applyOne(dto: leagueApi.AppLeagueDto): void {
+  const league = leagueApi.toLeague(dto)
+  const leagues = useData.getState().leagues
+  applyServer(leagues.some((l) => l.id === league.id) ? leagues.map((l) => (l.id === league.id ? league : l)) : [...leagues, league], new Map())
+}
+
+/**
+ * Works out where the open team's leagues live and brings the device up to date. The server becomes the place for
+ * them once the team's data holds no league the server does not know (a new team, or one whose leagues it moved).
+ */
+export async function refreshLeagues(): Promise<void> {
+  const s = session()
+  if (!s) return
+  const { teamId } = s
+  let dtos: leagueApi.AppLeagueDto[]
+  try {
+    await pushGames()
+    dtos = await leagueApi.listLeagues(teamId)
+  } catch (e) {
+    if (e instanceof ApiError && leagueApi.isMissingApi(e.status)) setMode(teamId, 'doc')
+    return
+  }
+  if (session()?.teamId !== teamId) return
+  const leagues = dtos.map(leagueApi.toLeague)
+  if (leagueModeFor(teamId) === 'doc') {
+    const known = new Set(leagues.map((l) => l.id))
+    if (!useData.getState().leagues.every((l) => known.has(l.id))) return
+    setMode(teamId, 'server')
+  }
+  applyServer(leagues, await loadGames(teamId, dtos))
+}
+
+/** The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in another state. */
+async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promise<Map<Id, Game>> {
+  const { games } = useData.getState()
+  const { bases } = sync.getState()
+  const out = new Map<Id, Game>()
+  for (const league of dtos) {
+    for (const f of league.fixtures) {
+      if (!f.gameId || f.status === 'scheduled') continue
+      const local = games.find((g) => g.id === f.gameId)
+      if (local && hasPending(local, bases[local.id])) continue
+      const stale = !local || f.status === 'live' || local.status !== f.status
+      if (!stale) continue
+      try {
+        const game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, f.id))
+        if (game) out.set(game.id, game)
+      } catch {
+        /* this one stays as it is; the next refresh tries again */
+      }
+    }
+  }
+  return out
+}
+
+// ---- sending league games ----
+
+let pushing: Promise<void> | null = null
+let pushTimer: number | undefined
+const PUSH_DELAY_MS = 1200
+
+export function scheduleGamePush(): void {
+  if (currentMode() !== 'server') return
+  window.clearTimeout(pushTimer)
+  pushTimer = window.setTimeout(() => void pushGames(), PUSH_DELAY_MS)
+}
+
+/** Sends what each league game on this phone has that the server does not. Safe to call again at any time. */
+export function pushGames(): Promise<void> {
+  pushing ??= doPushGames().finally(() => {
+    pushing = null
+  })
+  return pushing
+}
+
+async function doPushGames(): Promise<void> {
+  const s = session()
+  if (!s || leagueModeFor(s.teamId) !== 'server') return
+  const { leagues, games } = useData.getState()
+  for (const league of leagues) {
+    for (const fixture of league.fixtures) {
+      const game = fixture.gameId ? games.find((g) => g.id === fixture.gameId) : undefined
+      if (!game) continue
+      const ok = await pushGame(s.teamId, league.id, fixture.id, game.id)
+      if (!ok) return
+    }
+  }
+}
+
+function setBase(gameId: Id, patch: Partial<GameBase>): void {
+  sync.setState((st) => {
+    const prev = st.bases[gameId] ?? { started: false, events: [], state: '', status: 'ready' as GameStatus }
+    return { bases: { ...st.bases, [gameId]: { ...prev, ...patch } } }
+  })
+}
+
+/** Returns false when the phone is offline (stop and try everything again later). */
+async function pushGame(teamId: string, leagueId: Id, fixtureId: Id, gameId: Id): Promise<boolean> {
+  const current = () => useData.getState().games.find((g) => g.id === gameId)
+  const game = current()
+  if (!game) return true
+  for (const op of planPush(game, sync.getState().bases[gameId])) {
+    try {
+      switch (op.kind) {
+        case 'start':
+          await leagueApi.startFixture(teamId, leagueId, fixtureId, gameId)
+          setBase(gameId, { started: true })
+          break
+        case 'reopen':
+          await leagueApi.reopenFixture(teamId, leagueId, fixtureId)
+          setBase(gameId, { status: 'live' })
+          break
+        case 'state':
+          await leagueApi.saveGameState(teamId, leagueId, fixtureId, game)
+          // The fixture turns final only with 'finish' below.
+          setBase(gameId, game.status === 'final' ? { state: stateKey(game) } : { state: stateKey(game), status: game.status })
+          break
+        case 'add': {
+          await leagueApi.addGameEvents(teamId, leagueId, fixtureId, op.events)
+          const known = sync.getState().bases[gameId]?.events ?? []
+          setBase(gameId, { events: [...known, ...op.events.map((e) => e.id).filter((id) => !known.includes(id))] })
+          break
+        }
+        case 'remove':
+          await leagueApi.removeGameEvent(teamId, leagueId, fixtureId, op.eventId)
+          setBase(gameId, { events: (sync.getState().bases[gameId]?.events ?? []).filter((id) => id !== op.eventId) })
+          break
+        case 'finish': {
+          const dto = await leagueApi.finishGame(teamId, leagueId, fixtureId)
+          setBase(gameId, { status: 'final' })
+          applyOne(dto)
+          break
+        }
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) return false
+      if (op.kind === 'start' && e instanceof ApiError && (e.status === 409 || e.status === 422)) dropUnstartedGame(gameId)
+      // Anything else (someone else records this game, it was deleted, the server refused a step): leave this game
+      // for now. The next refresh shows the server's copy once nothing of this phone's is waiting for it.
+      return true
+    }
+  }
+  return true
+}
+
+/** Another phone started this fixture first: this phone's empty copy goes, and the refresh shows theirs. */
+function dropUnstartedGame(gameId: Id): void {
+  const game = useData.getState().games.find((g) => g.id === gameId)
+  if (!game || game.events.length > 0) return
+  applyingServer = true
+  try {
+    useData.setState((st) => ({
+      games: st.games.filter((g) => g.id !== gameId),
+      leagues: st.leagues.map((l) => ({ ...l, fixtures: l.fixtures.map((f) => (f.gameId === gameId ? { ...f, gameId: null } : f)) })),
+    }))
+  } finally {
+    applyingServer = false
+  }
+  void refreshLeagues()
+}
+
+// ---- actions for the pages (league managers; they need a connection in 'server' mode) ----
+
+function activeServerTeam(): string | null {
+  const s = session()
+  return s && leagueModeFor(s.teamId) === 'server' ? s.teamId : null
+}
+
+export const NEEDS_CONNECTION = 'ליגות נשמרות בשרת: צריך חיבור לאינטרנט כדי לשנות אותן.'
+
+function online<T>(p: Promise<T>): Promise<T> {
+  return p.catch((e: unknown) => {
+    if (e instanceof ApiError && e.status === 0) throw new ApiError(0, NEEDS_CONNECTION)
+    throw e
+  })
+}
+
+export async function createLeague(input: NewLeagueInput): Promise<Id> {
+  const teamId = activeServerTeam()
+  if (!teamId) return useData.getState().createLeague(input)
+  const dto = await online(leagueApi.createLeague(teamId, { ...input, id: newId() }))
+  applyOne(dto)
+  return dto.id
+}
+
+export async function setLeagueTeams(leagueId: Id, teamIds: Id[]): Promise<void> {
+  const teamId = activeServerTeam()
+  if (!teamId) return useData.getState().setLeagueTeams(leagueId, teamIds)
+  applyOne(await online(leagueApi.setLeagueTeams(teamId, leagueId, teamIds)))
+}
+
+export async function updateLeagueSettings(leagueId: Id, patch: leagueApi.UpdateLeagueBody): Promise<void> {
+  const teamId = activeServerTeam()
+  if (!teamId) return useData.getState().updateLeagueSettings(leagueId, patch)
+  applyOne(await online(leagueApi.updateLeague(teamId, leagueId, patch)))
+}
+
+/** Removing a league keeps its games: they still count in players' stats (they move into the team's data). */
+export async function removeLeague(leagueId: Id): Promise<void> {
+  const teamId = activeServerTeam()
+  if (!teamId) return useData.getState().removeLeague(leagueId)
+  await pushGames()
+  await online(leagueApi.deleteLeague(teamId, leagueId))
+  applyServer(
+    useData.getState().leagues.filter((l) => l.id !== leagueId),
+    new Map(),
+  )
+}
+
+/** Starts a fixture on this phone at once (offline too); the server hears of it with the game's first save. */
+export function startFixture(leagueId: Id, fixtureId: Id): Id | null {
+  const id = useData.getState().startFixture(leagueId, fixtureId)
+  scheduleGamePush()
+  return id
+}
+
+/**
+ * Deletes a league game. On the server first in 'server' mode: a later game may already depend on it, and then
+ * the game stays. Returns false when it is refused.
+ */
+export async function removeGame(gameId: Id): Promise<boolean> {
+  const teamId = activeServerTeam()
+  const data = useData.getState()
+  const league = data.leagues.find((l) => l.fixtures.some((f) => f.gameId === gameId))
+  const fixture = league?.fixtures.find((f) => f.gameId === gameId)
+  if (!teamId || !league || !fixture || !sync.getState().bases[gameId]?.started) return data.removeGame(gameId)
+  try {
+    const dto = await online(leagueApi.unlinkGame(teamId, league.id, fixture.id))
+    applyingServer = true
+    try {
+      useData.setState((st) => ({ games: st.games.filter((g) => g.id !== gameId) }))
+    } finally {
+      applyingServer = false
+    }
+    applyOne(dto)
+    return true
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 422) return false
+    throw e
+  }
+}

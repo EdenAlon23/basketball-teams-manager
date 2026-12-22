@@ -25,6 +25,7 @@ import { boxScore } from '../domain/stats'
 import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, type PeriodCount, type PlayoffSize, type Team } from '../models'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
+import * as leagues from '../store/leagueSync'
 import { ADVANCE_LABEL, describeCompetition, KIND_LABEL, PLAYOFF_LABEL } from '../utils/competitionLabels'
 import { TeamPicker } from './LeaguesPage'
 
@@ -33,7 +34,7 @@ export function LeaguePage() {
   const league = useData((s) => s.leagues.find((l) => l.id === id))
   const games = useData((s) => s.games)
   const teams = useData((s) => s.teams)
-  const removeLeague = useData((s) => s.removeLeague)
+  const toast = useToast((s) => s.show)
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const perms = usePermissions()
@@ -93,8 +94,10 @@ export function LeaguePage() {
                 confirmLabel="מחיקה"
                 className="btn btn-ghost text-bad"
                 onConfirm={() => {
-                  removeLeague(league.id)
-                  navigate('/leagues')
+                  void leagues
+                    .removeLeague(league.id)
+                    .then(() => navigate('/leagues'))
+                    .catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : 'השמירה בשרת נכשלה. נסו שוב.'))
                 }}
               />
             </>
@@ -239,7 +242,6 @@ function StandingsTable({
 }
 
 function FixtureList({ fixtures, league, gameMap, teamMap }: { fixtures: LeagueFixture[]; league: League; gameMap: Map<Id, Game>; teamMap: Map<Id, Team> }) {
-  const startFixture = useData((s) => s.startFixture)
   const navigate = useNavigate()
   const toast = useToast((s) => s.show)
   return (
@@ -270,7 +272,7 @@ function FixtureList({ fixtures, league, gameMap, teamMap }: { fixtures: LeagueF
                 className="btn min-h-11"
                 disabled={!home || !away}
                 onClick={() => {
-                  const gameId = startFixture(league.id, f.id)
+                  const gameId = leagues.startFixture(league.id, f.id)
                   if (gameId) navigate(`/game/${gameId}`)
                   else toast('אחת הקבוצות נמחקה, אי אפשר להתחיל את המשחק')
                 }}
@@ -296,8 +298,7 @@ function TeamLine({ team, score, won, live }: { team: Team | undefined; score: n
 }
 
 function EditTeams({ league, onClose }: { league: League; onClose: () => void }) {
-  const setLeagueTeams = useData((s) => s.setLeagueTeams)
-  const updateLeagueSettings = useData((s) => s.updateLeagueSettings)
+  const [busy, setBusy] = useState(false)
   const teamsLocked = leagueStarted(league)
   const shapeLocked = knockoutStarted(league)
   const [name, setName] = useState(league.name)
@@ -314,16 +315,22 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
     if (!cleanName) return setError('צריך שם')
     const problem = competitionError({ kind: league.kind, teamCount: ids.length, playoffSize: playoff, groupCount: league.groups.length, advance })
     if (problem) return setError(problem)
-    if (!teamsLocked && ids.join() !== league.teamIds.join()) setLeagueTeams(league.id, ids)
-    updateLeagueSettings(league.id, {
-      name: cleanName,
-      playoffSize: playoff,
-      advance,
-      gameMinutes: Math.min(60, Math.max(0, Math.round(minutes) || 0)),
-      periods,
-      shotClockSec: shotClock,
-    })
-    onClose()
+    setBusy(true)
+    setError(null)
+    void (async () => {
+      if (!teamsLocked && ids.join() !== league.teamIds.join()) await leagues.setLeagueTeams(league.id, ids)
+      await leagues.updateLeagueSettings(league.id, {
+        name: cleanName,
+        playoffSize: playoff,
+        advance,
+        gameMinutes: Math.min(60, Math.max(0, Math.round(minutes) || 0)),
+        periods,
+        shotClockSec: shotClock,
+      })
+    })()
+      .then(onClose)
+      .catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : 'השמירה בשרת נכשלה. נסו שוב.'))
+      .finally(() => setBusy(false))
   }
   return (
     <Modal
@@ -335,7 +342,7 @@ function EditTeams({ league, onClose }: { league: League; onClose: () => void })
           <button type="button" className="btn" onClick={onClose}>
             ביטול
           </button>
-          <button type="button" className="btn btn-primary" onClick={save}>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
             שמירה
           </button>
         </>

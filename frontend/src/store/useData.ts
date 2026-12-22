@@ -161,7 +161,16 @@ const initial: Data = { version: 1, players: [], teams: [], nights: [], games: [
 
 const toFixtures = (drafts: FixtureDraft[]): LeagueFixture[] => drafts.map((d) => ({ ...d, id: newId(), gameId: null }))
 
-const syncLeagues = (leagues: League[], games: Game[]): League[] => leagues.map((l) => syncKnockout(l, games, newId))
+/**
+ * Whether this phone works out the next knockout games itself. It does for leagues kept in the team's data; for
+ * leagues kept on the server, the server schedules them (with its own ids), and the phone shows what it answers.
+ */
+let bracketsOnDevice = true
+export function setBracketsOnDevice(on: boolean): void {
+  bracketsOnDevice = on
+}
+
+const syncLeagues = (leagues: League[], games: Game[]): League[] => (bracketsOnDevice ? leagues.map((l) => syncKnockout(l, games, newId)) : leagues)
 
 const mapGame = (games: Game[], id: Id, fn: (g: Game) => Game): Game[] => games.map((g) => (g.id === id ? fn(g) : g))
 
