@@ -259,18 +259,18 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         // Other teams than the fixture's, or a field the app can't load, are refused.
         var third = new[] { "t1", "t2", "t3" }.First(t => t != fixture.HomeTeamId && t != fixture.AwayTeamId);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(GameState(fixture.HomeTeamId, third, 0)), Json)).StatusCode);
-        var broken = JsonDocument.Parse(GameState(fixture.HomeTeamId, fixture.AwayTeamId, 0).GetRawText().Replace("\"classic\"", "\"bowling\"", StringComparison.Ordinal)).RootElement;
+        var broken = JsonElement.Parse(GameState(fixture.HomeTeamId, fixture.AwayTeamId, 0).GetRawText().Replace("\"classic\"", "\"bowling\"", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(broken), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(GameState(fixture.HomeTeamId, fixture.AwayTeamId, 30)), Json)).StatusCode);
     }
 
-    private static JsonElement GameState(string home, string away, int elapsedSec) => JsonDocument.Parse($$"""
+    private static JsonElement GameState(string home, string away, int elapsedSec) => JsonElement.Parse($$"""
         {"id":"x","nightId":null,"format":"5v5","scoring":"classic",
          "home":{"teamId":"{{home}}","name":"H","color":"orange","playerIds":[]},
          "away":{"teamId":"{{away}}","name":"A","color":"blue","playerIds":[]},
          "durationSec":600,"targetScore":null,"elapsedSec":{{elapsedSec}},"secondsPlayed":{},"onCourt":[],
          "status":"live","startedAt":0,"endedAt":null,"createdAt":0}
-        """).RootElement;
+        """);
 
     private static AppGameEventDto Event(string side, string kind) => new(Guid.NewGuid().ToString(), side, null, kind, 10, 1_766_000_000_000);
 
