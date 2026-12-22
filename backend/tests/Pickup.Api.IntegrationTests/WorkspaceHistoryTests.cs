@@ -264,6 +264,23 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         Assert.Empty((await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!);
     }
 
+    [Fact]
+    public async Task ASavedTeamCanComeBackUnderANameAnotherTeamJustGaveUp()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"teams":[{"id":"t1","name":"הכתומים","saved":true}]}""");
+        // t1 leaves and a new saved team takes its name...
+        await PutAsync(owner, team, 1, """{"teams":[{"id":"t2","name":"הכתומים","saved":true}]}""");
+        // ...then t1 comes back (as a restored copy would bring it) while t2 leaves, in one save.
+        await PutAsync(owner, team, 2, """{"teams":[{"id":"t1","name":"הכתומים","saved":true}]}""");
+        // Two saved teams swap names in one save.
+        await PutAsync(owner, team, 3, """{"teams":[{"id":"t1","name":"א","saved":true},{"id":"t2","name":"ב","saved":true}]}""");
+        await PutAsync(owner, team, 4, """{"teams":[{"id":"t1","name":"ב","saved":true},{"id":"t2","name":"א","saved":true}]}""");
+
+        var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
+        Assert.Equal(["א", "ב"], clubs.Select(c => c.Name).Order());
+    }
+
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";
 
     private static Task SaveAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string title) =>

@@ -31,10 +31,12 @@ interface LeagueSyncState {
   teamId: string | null
   mode: LeagueMode
   bases: Record<Id, GameBase>
+  /** For each finished league game on this phone, when the server's copy was finished (see AppFixtureDto.finishedAt). */
+  finals?: Record<Id, number | null>
 }
 
 export const useLeagueSync = create<LeagueSyncState>()(
-  persist((): LeagueSyncState => ({ teamId: null, mode: 'doc', bases: {} }), {
+  persist((): LeagueSyncState => ({ teamId: null, mode: 'doc', bases: {}, finals: {} }), {
     name: 'pickup:league-sync',
     storage: createJSONStorage(() => localStorage),
   }),
@@ -87,7 +89,9 @@ export function planPush(game: Game, base: GameBase | undefined): GameOp[] {
   const ops: GameOp[] = []
   if (!base?.started) ops.push({ kind: 'start' })
   const serverFinal = base?.status === 'final'
-  if (serverFinal && game.status === 'final') return ops
+  // A game the server has as final needs nothing more, unless this phone reopened, corrected and finished it again
+  // (offline, say): then it is reopened, brought up to date and finished again.
+  if (serverFinal && game.status === 'final' && sameAsBase(game, base)) return ops
   if (serverFinal) ops.push({ kind: 'reopen' })
   if (stateKey(game) !== base?.state) ops.push({ kind: 'state' })
   const known = new Set(base?.events ?? [])
@@ -99,7 +103,23 @@ export function planPush(game: Game, base: GameBase | undefined): GameOp[] {
   return ops
 }
 
+function sameAsBase(game: Game, base: GameBase): boolean {
+  if (stateKey(game) !== base.state || game.events.length !== base.events.length) return false
+  const known = new Set(base.events)
+  return game.events.every((e) => known.has(e.id))
+}
+
 export const hasPending = (game: Game, base: GameBase | undefined): boolean => planPush(game, base).length > 0
+
+/**
+ * Whether the server's copy of a league game should be loaded again: it is in play, this phone lacks it or has it
+ * in another state, or it was finished again since this phone loaded it (reopened and corrected on another phone).
+ * Older servers send no finish time; then a finished game is loaded once.
+ */
+export function needsServerCopy(fixture: Pick<leagueApi.AppFixtureDto, 'status' | 'finishedAt'>, local: Game | undefined, knownFinish: number | null | undefined): boolean {
+  if (!local || fixture.status === 'live' || local.status !== fixture.status) return true
+  return fixture.status === 'final' && knownFinish !== (fixture.finishedAt ?? null)
+}
 
 /** The team's data as saved while its leagues are on the server: without them and without their games. */
 export function withoutLeagues<T extends Pick<AppData, 'games'> & { leagues?: League[] | undefined }>(data: T, leagues: readonly League[]): T {
@@ -182,14 +202,14 @@ export function connectLeagueSync(getSession: () => Session | null): void {
 export const isApplyingServer = (): boolean => applyingServer
 
 function setMode(teamId: string, mode: LeagueMode): void {
-  if (sync.getState().teamId !== teamId) sync.setState({ teamId, mode, bases: {} })
+  if (sync.getState().teamId !== teamId) sync.setState({ teamId, mode, bases: {}, finals: {} })
   else sync.setState({ mode })
   setBracketsOnDevice(mode === 'doc')
 }
 
 /** Signing out: the next team starts in 'doc' until its server answers. */
 export function resetLeagueSync(): void {
-  sync.setState({ teamId: null, mode: 'doc', bases: {} })
+  sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
   setBracketsOnDevice(true)
 }
 
@@ -214,13 +234,17 @@ export function keepServerLeagues(data: AppData): AppData {
   return { ...data, leagues: local.leagues, games: [...data.games.filter((g) => !ids.has(g.id)), ...local.games.filter((g) => ids.has(g.id))] }
 }
 
-function applyServer(leagues: League[], serverGames: ReadonlyMap<Id, Game>): void {
+/**
+ * Puts the server's leagues on the device. byThisPhone: the change is this phone's own (it deleted a league), so
+ * the team's data saves as usual: the deleted league's games now belong in it.
+ */
+function applyServer(leagues: League[], serverGames: ReadonlyMap<Id, Game>, byThisPhone = false): void {
   const state = useData.getState()
   const merged = mergeServer(state.games, sync.getState().bases, leagues, serverGames, state.leagues)
-  applyingServer = true
+  applyingServer = !byThisPhone
   try {
-    useData.setState({ leagues: merged.leagues, games: merged.games })
     sync.setState({ bases: merged.bases })
+    useData.setState({ leagues: merged.leagues, games: merged.games })
   } finally {
     applyingServer = false
   }
@@ -261,29 +285,40 @@ export async function refreshLeagues(): Promise<void> {
 /** The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in another state. */
 async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promise<Map<Id, Game>> {
   const { games } = useData.getState()
-  const { bases } = sync.getState()
+  const { bases, finals = {} } = sync.getState()
   const out = new Map<Id, Game>()
+  const loaded: Record<Id, number | null> = {}
   for (const league of dtos) {
     for (const f of league.fixtures) {
       if (!f.gameId || f.status === 'scheduled') continue
       const local = games.find((g) => g.id === f.gameId)
       if (local && hasPending(local, bases[local.id])) continue
-      const stale = !local || f.status === 'live' || local.status !== f.status
-      if (!stale) continue
+      if (!needsServerCopy(f, local, finals[f.gameId])) continue
       try {
         const game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, f.id))
         if (game) out.set(game.id, game)
+        if (f.status === 'final') loaded[f.gameId] = f.finishedAt ?? null
       } catch {
         /* this one stays as it is; the next refresh tries again */
       }
     }
   }
+  if (Object.keys(loaded).length > 0 && session()?.teamId === teamId) sync.setState((st) => ({ finals: { ...st.finals, ...loaded } }))
   return out
+}
+
+/** This phone finished a game itself: the server's finish time is the one it has. */
+function rememberFinish(dto: leagueApi.AppLeagueDto, fixtureId: Id): void {
+  const f = dto.fixtures.find((x) => x.id === fixtureId)
+  if (f?.gameId && f.status === 'final') {
+    const gameId = f.gameId
+    sync.setState((st) => ({ finals: { ...st.finals, [gameId]: f.finishedAt ?? null } }))
+  }
 }
 
 // ---- sending league games ----
 
-let pushing: Promise<void> | null = null
+let pushing: Promise<boolean> | null = null
 let pushTimer: number | undefined
 const PUSH_DELAY_MS = 1200
 
@@ -293,26 +328,43 @@ export function scheduleGamePush(): void {
   pushTimer = window.setTimeout(() => void pushGames(), PUSH_DELAY_MS)
 }
 
-/** Sends what each league game on this phone has that the server does not. Safe to call again at any time. */
-export function pushGames(): Promise<void> {
+/**
+ * Sends what each league game on this phone has that the server does not. Safe to call again at any time.
+ * Resolves to false when the phone was offline, so something of this phone's may still be waiting.
+ */
+export function pushGames(): Promise<boolean> {
   pushing ??= doPushGames().finally(() => {
     pushing = null
   })
   return pushing
 }
 
-async function doPushGames(): Promise<void> {
+async function doPushGames(): Promise<boolean> {
   const s = session()
-  if (!s || leagueModeFor(s.teamId) !== 'server') return
+  if (!s || leagueModeFor(s.teamId) !== 'server') return true
   const { leagues, games } = useData.getState()
   for (const league of leagues) {
     for (const fixture of league.fixtures) {
       const game = fixture.gameId ? games.find((g) => g.id === fixture.gameId) : undefined
       if (!game) continue
       const ok = await pushGame(s.teamId, league.id, fixture.id, game.id)
-      if (!ok) return
+      if (!ok) return false
     }
   }
+  return true
+}
+
+/**
+ * Before this phone leaves the team (sign-out, another team): league games live only on this phone until they
+ * are sent, and are not part of the team's data, so send them first. False when the phone is offline and a league
+ * game still has something to send; leaving now would lose it.
+ */
+export async function sendLeagueGamesBeforeLeaving(): Promise<boolean> {
+  if (await pushGames()) return true
+  const { games } = useData.getState()
+  const { bases } = sync.getState()
+  const ids = leagueGameIds(useData.getState().leagues)
+  return !games.some((g) => ids.has(g.id) && hasPending(g, bases[g.id]))
 }
 
 function setBase(gameId: Id, patch: Partial<GameBase>): void {
@@ -356,6 +408,7 @@ async function pushGame(teamId: string, leagueId: Id, fixtureId: Id, gameId: Id)
         case 'finish': {
           const dto = await leagueApi.finishGame(teamId, leagueId, fixtureId)
           setBase(gameId, { status: 'final' })
+          rememberFinish(dto, fixtureId)
           applyOne(dto)
           break
         }
@@ -439,6 +492,7 @@ export async function removeLeague(leagueId: Id): Promise<void> {
   applyServer(
     useData.getState().leagues.filter((l) => l.id !== leagueId),
     new Map(),
+    true,
   )
 }
 
