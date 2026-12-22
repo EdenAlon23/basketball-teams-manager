@@ -22,6 +22,12 @@ public interface IPeopleRepository
 
     Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct);
 
+    /// <summary>Players that mirror the team's data document (tracked, removed ones included).</summary>
+    Task<IReadOnlyList<Player>> ListMirroredPlayersAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>Every club of the organization, removed ones included (tracked): mirrored names must not clash.</summary>
+    Task<IReadOnlyList<Club>> ListAllClubsTrackedAsync(Guid organizationId, CancellationToken ct);
+
     void Add(Player player);
 
     void Add(Club club);

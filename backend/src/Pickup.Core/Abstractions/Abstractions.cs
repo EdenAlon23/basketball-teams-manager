@@ -36,4 +36,10 @@ public interface ISecretTokenFactory
 public interface IUnitOfWork
 {
     Task SaveChangesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in one database transaction, so work that has to save in more than one step
+    /// (for example to free a unique name before another row takes it) still commits or fails as a whole.
+    /// </summary>
+    Task InTransactionAsync(Func<Task> work, CancellationToken ct);
 }
