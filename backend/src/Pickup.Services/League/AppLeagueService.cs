@@ -35,6 +35,12 @@ public interface IAppLeagueService
     /// <summary>The finished game's score; a knockout game needs a winner.</summary>
     Task<AppLeagueDto> RecordResultAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, AppFixtureResultRequest request, CancellationToken ct);
 
+    /// <summary>
+    /// Finishes a league game recorded on the server: its result is what its events add up to (stage 3), so no phone
+    /// sends a score. A knockout game needs a winner.
+    /// </summary>
+    Task<AppLeagueDto> FinishGameAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
+
     /// <summary>Opens a finished game again (its result no longer counts), unless a later game already depends on it.</summary>
     Task<AppLeagueDto> ReopenAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
 
@@ -46,6 +52,7 @@ internal sealed class AppLeagueService(
     ICompetitionRepository competitions,
     ISeasonRepository seasons,
     IPeopleRepository people,
+    IGameRecorderRepository recorders,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
     IClock clock) : IAppLeagueService
@@ -279,26 +286,55 @@ internal sealed class AppLeagueService(
             throw new InvalidStateException("Start the game before recording its result.");
         }
 
-        var knockout = fixture.StageId == KnockoutStage(competition).Id;
-        if (knockout && request.HomeScore == request.AwayScore)
+        ApplyResult(competition, fixture, request.HomeScore, request.AwayScore, userId);
+        await unitOfWork.SaveChangesAsync(ct);
+        return ToDto(competition);
+    }
+
+    public async Task<AppLeagueDto> FinishGameAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, PlayRole, ct);
+        var competition = await RequireAsync(organizationId, leagueId, ct);
+        var fixture = RequireFixture(competition, fixtureId);
+        if (fixture.GameRef is null)
+        {
+            throw new InvalidStateException("Start the game first.");
+        }
+
+        await AppLeagueGameService.EnsureRecorderAsync(recorders, clock, organizationId, fixture.GameRef, userId, ct);
+        var score = GameScore.Of(await competitions.ListEventsAsync(fixture.Id, ct), competition.Scoring);
+        ApplyResult(competition, fixture, score.Home, score.Away, userId);
+        if (fixture.GameState is { } stored)
+        {
+            var state = System.Text.Json.Nodes.JsonNode.Parse(stored)!.AsObject();
+            state["status"] = "final";
+            state["endedAt"] ??= clock.UtcNow.ToUnixTimeMilliseconds();
+            fixture.GameState = state.ToJsonString();
+        }
+
+        await unitOfWork.SaveChangesAsync(ct);
+        return ToDto(competition);
+    }
+
+    /// <summary>Records a final score and moves the knockout on. A changed result must not undo a later game.</summary>
+    private void ApplyResult(Competition competition, Fixture fixture, int homeScore, int awayScore, Guid userId)
+    {
+        if (fixture.StageId == KnockoutStage(competition).Id && homeScore == awayScore)
         {
             throw Invalid("score", "A knockout game needs a winner: play on until one team leads.");
         }
 
-        var changes = fixture.Status == FixtureStatus.Final && (fixture.HomeScore != request.HomeScore || fixture.AwayScore != request.AwayScore);
-        if (changes)
+        if (fixture.Status == FixtureStatus.Final && (fixture.HomeScore != homeScore || fixture.AwayScore != awayScore))
         {
             EnsureNothingDependsOn(competition, fixture);
         }
 
-        fixture.HomeScore = request.HomeScore;
-        fixture.AwayScore = request.AwayScore;
+        fixture.HomeScore = homeScore;
+        fixture.AwayScore = awayScore;
         fixture.Status = FixtureStatus.Final;
         fixture.ScorekeeperUserId = userId;
         fixture.FinalizedAt = clock.UtcNow;
         Sync(competition);
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
     }
 
     public async Task<AppLeagueDto> ReopenAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
@@ -330,6 +366,12 @@ internal sealed class AppLeagueService(
         }
 
         EnsureNothingDependsOn(competition, fixture);
+        foreach (var e in await competitions.ListEventsAsync(fixture.Id, ct))
+        {
+            competitions.RemoveEvent(e);
+        }
+
+        fixture.GameState = null;
         fixture.GameRef = null;
         fixture.Status = FixtureStatus.Scheduled;
         fixture.HomeScore = 0;

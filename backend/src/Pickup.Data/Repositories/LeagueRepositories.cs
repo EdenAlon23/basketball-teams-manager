@@ -128,6 +128,16 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
 
     public void RemoveRange(IEnumerable<Fixture> fixtures) => db.Fixtures.RemoveRange(fixtures);
 
+    public async Task<IReadOnlyList<GameEvent>> ListEventsAsync(Guid fixtureId, CancellationToken ct) =>
+        await db.GameEvents.Where(e => e.FixtureId == fixtureId).OrderBy(e => e.CreatedAt).ThenBy(e => e.Id).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<Guid>> EventIdsElsewhereAsync(Guid fixtureId, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        await db.GameEvents.Where(e => ids.Contains(e.Id) && e.FixtureId != fixtureId).Select(e => e.Id).ToListAsync(ct);
+
+    public void AddEvents(IEnumerable<GameEvent> events) => db.GameEvents.AddRange(events);
+
+    public void RemoveEvent(GameEvent gameEvent) => db.GameEvents.Remove(gameEvent);
+
     private IQueryable<Competition> AppGraph() =>
         db.Competitions
             .Include(c => c.Season)

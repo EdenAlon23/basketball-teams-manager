@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<ISeasonService, SeasonService>();
         services.AddScoped<ICompetitionService, CompetitionService>();
         services.AddScoped<IAppLeagueService, AppLeagueService>();
+        services.AddScoped<IAppLeagueGameService, AppLeagueGameService>();
         services.AddScoped<IWorkspaceService, WorkspaceService>();
         services.AddScoped<IGameRecorderService, GameRecorderService>();
         services.AddScoped<Profiles.IProfileService, Profiles.ProfileService>();

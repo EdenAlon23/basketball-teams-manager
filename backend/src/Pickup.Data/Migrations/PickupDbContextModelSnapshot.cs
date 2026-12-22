@@ -194,6 +194,9 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("GameState")
+                        .HasColumnType("jsonb");
+
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uuid");
 
@@ -284,6 +287,10 @@ namespace Pickup.Data.Migrations
 
                     b.Property<Guid?>("PlayerId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("PlayerRef")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<string>("Side")
                         .IsRequired()

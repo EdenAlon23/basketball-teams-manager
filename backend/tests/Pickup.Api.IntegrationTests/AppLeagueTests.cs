@@ -166,6 +166,114 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{Url(theirs)}/{league.Id}")).StatusCode);
     }
 
+    [Fact]
+    public async Task ALeagueGameIsRecordedEventByEventAndAResendCountsOnce()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var league = await CreateAsync(owner, team, League("cup", ["t1", "t2"]));
+        var final = Assert.Single(league.Fixtures);
+        await StartAsync(owner, team, league, final.Id, "game-1");
+        var game = $"{Url(team)}/{league.Id}/fixtures/{final.Id}/game";
+
+        // The recorder's phone sends the game's state (sides, clock), then its events.
+        var state = await owner.PutAsJsonAsync($"{game}/state", new SaveAppGameStateRequest(GameState("t1", "t2", 125)), Json);
+        Assert.Equal(HttpStatusCode.OK, state.StatusCode);
+        var three = Event("home", "made3");
+        var two = Event("away", "made2");
+        var sent = await AddEventsAsync(owner, game, [three, two, Event("away", "foul")]);
+        Assert.Equal((3, 2, 3), (sent.HomeScore, sent.AwayScore, sent.EventCount));
+
+        // The answer was lost and the phone sends everything again, plus one more: only the new one counts.
+        sent = await AddEventsAsync(owner, game, [three, two, Event("home", "made2")]);
+        Assert.Equal((5, 2, 4), (sent.HomeScore, sent.AwayScore, sent.EventCount));
+
+        // Undo takes one event away; undoing it again changes nothing.
+        Assert.Equal(3, (await (await owner.DeleteAsync($"{game}/events/{two.Id}")).Content.ReadFromJsonAsync<AppLeagueGameDto>(Json))!.EventCount);
+        Assert.Equal(3, (await (await owner.DeleteAsync($"{game}/events/{two.Id}")).Content.ReadFromJsonAsync<AppLeagueGameDto>(Json))!.EventCount);
+
+        // The whole game comes back in the app's shape, events included.
+        var loaded = (await owner.GetFromJsonAsync<AppLeagueGameDto>(game, Json))!;
+        Assert.Equal("game-1", loaded.Game!.Value.GetProperty("id").GetString());
+        Assert.Equal(125, loaded.Game!.Value.GetProperty("elapsedSec").GetInt32());
+        Assert.Equal(3, loaded.Game!.Value.GetProperty("events").GetArrayLength());
+
+        // Finishing takes the score from the events: 5-0 to the home team, the cup's champion.
+        var done = await owner.PostAsync($"{game}/finish", null);
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        var result = (await done.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+        Assert.Equal((5, 0, "t1"), (result.Fixtures[0].HomeScore!.Value, result.Fixtures[0].AwayScore!.Value, result.Standings.ChampionId));
+
+        // A finished game takes no more events until it is reopened.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest([Event("away", "made3")]), Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task OnlyTheRecorderWritesTheGame()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var other = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var fixture = league.Fixtures[0];
+        await StartAsync(owner, team, league, fixture.Id, "game-7");
+        var game = $"{Url(team)}/{league.Id}/fixtures/{fixture.Id}/game";
+
+        // The owner takes the recorder lock: another member's events and finish are refused, reading is fine.
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/recorders/game-7", new ClaimRecorderRequest(), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await other.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest([Event("home", "made2")]), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await other.PostAsync($"{game}/finish", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await other.GetAsync(game)).StatusCode);
+        Assert.Equal(1, (await AddEventsAsync(owner, game, [Event("home", "made2")])).EventCount);
+    }
+
+    [Theory]
+    [InlineData("""{"id":"not-a-uuid","side":"home","playerId":null,"kind":"made2","atSec":0,"createdAt":0}""")]
+    [InlineData("""{"id":"00000000-0000-4000-8000-000000000001","side":"middle","playerId":null,"kind":"made2","atSec":0,"createdAt":0}""")]
+    [InlineData("""{"id":"00000000-0000-4000-8000-000000000001","side":"home","playerId":null,"kind":"dunk","atSec":0,"createdAt":0}""")]
+    [InlineData("""{"id":"00000000-0000-4000-8000-000000000001","side":"home","playerId":null,"kind":"made2","atSec":-5,"createdAt":0}""")]
+    public async Task AnEventTheAppCouldNotHaveMadeIsRefused(string json)
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        await StartAsync(owner, team, league, league.Fixtures[0].Id);
+        var bad = JsonSerializer.Deserialize<AppGameEventDto>(json, Json)!;
+        var response = await owner.PostAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{league.Fixtures[0].Id}/game/events", new AddAppGameEventsRequest([bad]), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AGameStateMustBeTheAppsGameForThisFixture()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(3);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2", "t3"]));
+        var fixture = league.Fixtures[0];
+        await StartAsync(owner, team, league, fixture.Id);
+        var url = $"{Url(team)}/{league.Id}/fixtures/{fixture.Id}/game/state";
+
+        // Other teams than the fixture's, or a field the app can't load, are refused.
+        var third = new[] { "t1", "t2", "t3" }.First(t => t != fixture.HomeTeamId && t != fixture.AwayTeamId);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(GameState(fixture.HomeTeamId, third, 0)), Json)).StatusCode);
+        var broken = JsonDocument.Parse(GameState(fixture.HomeTeamId, fixture.AwayTeamId, 0).GetRawText().Replace("\"classic\"", "\"bowling\"", StringComparison.Ordinal)).RootElement;
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(broken), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveAppGameStateRequest(GameState(fixture.HomeTeamId, fixture.AwayTeamId, 30)), Json)).StatusCode);
+    }
+
+    private static JsonElement GameState(string home, string away, int elapsedSec) => JsonDocument.Parse($$"""
+        {"id":"x","nightId":null,"format":"5v5","scoring":"classic",
+         "home":{"teamId":"{{home}}","name":"H","color":"orange","playerIds":[]},
+         "away":{"teamId":"{{away}}","name":"A","color":"blue","playerIds":[]},
+         "durationSec":600,"targetScore":null,"elapsedSec":{{elapsedSec}},"secondsPlayed":{},"onCourt":[],
+         "status":"live","startedAt":0,"endedAt":null,"createdAt":0}
+        """).RootElement;
+
+    private static AppGameEventDto Event(string side, string kind) => new(Guid.NewGuid().ToString(), side, null, kind, 10, 1_766_000_000_000);
+
+    private static async Task<AppLeagueGameDto> AddEventsAsync(HttpClient client, string game, AppGameEventDto[] events)
+    {
+        var response = await client.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest(events), Json);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AppLeagueGameDto>(Json))!;
+    }
+
     private static CreateAppLeagueRequest League(string kind, string[] teamIds, int playoffSize = 0, int groupCount = 0, int advance = 2) =>
         new(null, "ליגה", kind, teamIds, "5v5", "classic", 10, null, 1, playoffSize, groupCount, advance, 1, null);
 

@@ -168,6 +168,7 @@ internal sealed class FixtureConfiguration : IEntityTypeConfiguration<Fixture>
         b.Ignore(f => f.IsStarted);
         b.Property(f => f.AppRef).HasMaxLength(Player.MaxAppRefLength);
         b.Property(f => f.GameRef).HasMaxLength(Player.MaxAppRefLength);
+        b.Property(f => f.GameState).HasColumnType("jsonb");
         b.HasIndex(f => new { f.StageId, f.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasIndex(f => new { f.StageId, f.Round, f.Slot, f.GameNumber, f.IsThirdPlace });
         b.HasIndex(f => f.ScheduledAt);
@@ -195,6 +196,7 @@ internal sealed class GameEventConfiguration : IEntityTypeConfiguration<GameEven
         b.ToTable("game_events");
         // The id comes from the device (client-generated UUID), which makes offline re-uploads idempotent.
         b.Property(e => e.Id).ValueGeneratedNever();
+        b.Property(e => e.PlayerRef).HasMaxLength(Player.MaxAppRefLength);
         b.HasIndex(e => new { e.FixtureId, e.AtSecond });
         b.HasIndex(e => e.PlayerId);
         b.HasOne<Fixture>().WithMany(f => f.Events).HasForeignKey(e => e.FixtureId).OnDelete(DeleteBehavior.Cascade);
