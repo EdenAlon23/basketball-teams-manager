@@ -211,49 +211,52 @@ internal sealed partial class AppLeagueService(
     public async Task<AppLeagueDto> UpdateAsync(Guid userId, Guid organizationId, string leagueId, UpdateAppLeagueRequest request, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, ManageRole, ct);
-        var competition = await RequireAsync(organizationId, leagueId, ct);
-
-        // Clock rules shape only the games started from now on: each game keeps a copy of its own.
-        RequireClock(request.GameMinutes ?? competition.GameMinutes, request.Periods ?? competition.Periods, request.ShotClockSec ?? competition.ShotClockSec);
-        if (!string.IsNullOrWhiteSpace(request.Name))
+        // Under the competition's lock, like every change to its games: a reshape and a result saved at the same
+        // moment run one after the other, so the knockout is drawn from the final table.
+        return await ChangeAsync(organizationId, leagueId, async competition =>
         {
-            competition.Name = RequireName(request.Name);
-        }
-
-        competition.GameMinutes = request.GameMinutes ?? competition.GameMinutes;
-        competition.Periods = request.Periods ?? competition.Periods;
-        competition.ShotClockSec = request.ShotClockSec ?? competition.ShotClockSec;
-
-        var playoffSize = competition.Kind == CompetitionKind.League ? request.PlayoffSize ?? competition.PlayoffSize : 0;
-        var advance = competition.Kind == CompetitionKind.Tournament ? request.Advance ?? Advance(competition) : Advance(competition);
-        var reshape = playoffSize != competition.PlayoffSize || advance != Advance(competition);
-        if (reshape)
-        {
-            if (AllFixtures(competition).Any(f => KnockoutStage(competition).Id == f.StageId && f.IsStarted))
+            // Clock rules shape only the games started from now on: each game keeps a copy of its own.
+            RequireClock(request.GameMinutes ?? competition.GameMinutes, request.Periods ?? competition.Periods, request.ShotClockSec ?? competition.ShotClockSec);
+            if (!string.IsNullOrWhiteSpace(request.Name))
             {
-                throw new InvalidStateException("The knockout's shape is fixed once a knockout game has started.");
+                competition.Name = RequireName(request.Name);
             }
 
-            var groupCount = competition.Kind == CompetitionKind.Tournament ? QualifyingStage(competition)!.Groups.Count : 0;
-            if (LeagueRules.ShapeError(competition.Kind, competition.Teams.Count, playoffSize, groupCount, advance) is { } shapeError)
+            competition.GameMinutes = request.GameMinutes ?? competition.GameMinutes;
+            competition.Periods = request.Periods ?? competition.Periods;
+            competition.ShotClockSec = request.ShotClockSec ?? competition.ShotClockSec;
+
+            var playoffSize = competition.Kind == CompetitionKind.League ? request.PlayoffSize ?? competition.PlayoffSize : 0;
+            var advance = competition.Kind == CompetitionKind.Tournament ? request.Advance ?? Advance(competition) : Advance(competition);
+            var reshape = playoffSize != competition.PlayoffSize || advance != Advance(competition);
+            if (reshape)
             {
-                throw Invalid(competition.Kind == CompetitionKind.League ? "playoffSize" : "advance", shapeError);
+                if (AllFixtures(competition).Any(f => KnockoutStage(competition).Id == f.StageId && f.IsStarted))
+                {
+                    throw new InvalidStateException("The knockout's shape is fixed once a knockout game has started.");
+                }
+
+                var groupCount = competition.Kind == CompetitionKind.Tournament ? QualifyingStage(competition)!.Groups.Count : 0;
+                if (LeagueRules.ShapeError(competition.Kind, competition.Teams.Count, playoffSize, groupCount, advance) is { } shapeError)
+                {
+                    throw Invalid(competition.Kind == CompetitionKind.League ? "playoffSize" : "advance", shapeError);
+                }
+
+                competition.PlayoffSize = playoffSize;
+                if (QualifyingStage(competition) is { } qualifying && competition.Kind == CompetitionKind.Tournament)
+                {
+                    qualifying.AdvancePerGroup = advance;
+                }
+
+                var knockout = KnockoutStage(competition);
+                competitions.RemoveRange(knockout.Fixtures);
+                knockout.Fixtures.Clear();
+                Sync(competition);
             }
 
-            competition.PlayoffSize = playoffSize;
-            if (QualifyingStage(competition) is { } qualifying && competition.Kind == CompetitionKind.Tournament)
-            {
-                qualifying.AdvancePerGroup = advance;
-            }
-
-            var knockout = KnockoutStage(competition);
-            competitions.RemoveRange(knockout.Fixtures);
-            knockout.Fixtures.Clear();
-            Sync(competition);
-        }
-
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition);
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition);
+        }, ct);
     }
 
     public async Task DeleteAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct)
