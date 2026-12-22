@@ -56,6 +56,10 @@ public sealed class AppLeaguesController(IAppLeagueService leagues, IAppLeagueGa
     public Task<AppLeagueDto> Reopen(Guid orgId, string leagueId, string fixtureId, CancellationToken ct) =>
         leagues.ReopenAsync(User.GetUserId(), orgId, leagueId, fixtureId, ct);
 
+    [HttpGet("{leagueId}/history")]
+    public Task<IReadOnlyList<AppResultChangeDto>> History(Guid orgId, string leagueId, CancellationToken ct) =>
+        leagues.HistoryAsync(User.GetUserId(), orgId, leagueId, ct);
+
     [HttpDelete("{leagueId}/fixtures/{fixtureId}/game")]
     public Task<AppLeagueDto> Unlink(Guid orgId, string leagueId, string fixtureId, CancellationToken ct) =>
         leagues.UnlinkGameAsync(User.GetUserId(), orgId, leagueId, fixtureId, ct);

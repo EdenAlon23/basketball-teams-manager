@@ -155,6 +155,15 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
 
     public void RemoveEvent(GameEvent gameEvent) => db.GameEvents.Remove(gameEvent);
 
+    public void AddResultChange(FixtureResultChange change) => db.FixtureResultChanges.Add(change);
+
+    public async Task<IReadOnlyList<FixtureResultChange>> ListResultChangesAsync(Guid competitionId, int limit, CancellationToken ct) =>
+        await db.FixtureResultChanges.AsNoTracking().Include(c => c.User)
+            .Where(c => c.CompetitionId == competitionId)
+            .OrderByDescending(c => c.At).ThenByDescending(c => c.Id)
+            .Take(limit)
+            .ToListAsync(ct);
+
     private IQueryable<Competition> AppGraph() =>
         db.Competitions
             .Include(c => c.Season)

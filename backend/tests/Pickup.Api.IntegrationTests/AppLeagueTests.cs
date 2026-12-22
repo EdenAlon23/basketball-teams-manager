@@ -131,6 +131,44 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task EveryResultChangeIsInTheHistoryWithWhoMadeIt()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(3);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var manager = await JoinAsync(owner, team, OrgRole.LeagueManager);
+        var league = await CreateAsync(manager, team, League("league", ["t1", "t2", "t3"]));
+        var fixture = league.Fixtures[0];
+        var game = $"{Url(team)}/{league.Id}/fixtures/{fixture.Id}";
+
+        // Finished, sent again (a retry adds nothing), corrected, reopened, finished again, then the game deleted.
+        await PlayAsync(player, team, league, fixture.Id, 12, 10);
+        await ResultAsync(player, team, league, fixture.Id, 12, 10);
+        await ResultAsync(player, team, league, fixture.Id, 12, 11);
+        Assert.Equal(HttpStatusCode.OK, (await player.DeleteAsync($"{game}/result")).StatusCode);
+        await ResultAsync(player, team, league, fixture.Id, 13, 11);
+        Assert.Equal(HttpStatusCode.OK, (await player.DeleteAsync($"{game}/game")).StatusCode);
+
+        // Only league managers and up read it; it is newest first, with the fixture and its teams as the app knows them.
+        Assert.Equal(HttpStatusCode.Forbidden, (await player.GetAsync($"{Url(team)}/{league.Id}/history")).StatusCode);
+        var history = (await manager.GetFromJsonAsync<List<AppResultChangeDto>>($"{Url(team)}/{league.Id}/history", Json))!;
+        Assert.Equal(
+            [
+                ("cleared", new AppScoreDto(13, 11), (AppScoreDto?)null),
+                ("finished", null, new AppScoreDto(13, 11)),
+                ("reopened", new AppScoreDto(12, 11), null),
+                ("corrected", new AppScoreDto(12, 10), new AppScoreDto(12, 11)),
+                ("finished", null, new AppScoreDto(12, 10)),
+            ],
+            history.Select(h => (h.Kind, h.Before, h.After)).ToList());
+        Assert.All(history, h => Assert.Equal((fixture.Id, fixture.HomeTeamId, fixture.AwayTeamId, "חבר"), (h.FixtureId, h.HomeTeamId, h.AwayTeamId, h.ByName)));
+        Assert.True(history.Zip(history.Skip(1)).All(p => p.First.At >= p.Second.At));
+
+        // To another team it doesn't exist.
+        var (stranger, _) = await SignUpTeamAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{Url(team)}/{league.Id}/history")).StatusCode);
+    }
+
+    [Fact]
     public async Task TeamsCanChangeBeforeTheFirstGameAndTheScheduleFollows()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(4);

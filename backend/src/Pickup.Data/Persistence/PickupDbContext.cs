@@ -31,6 +31,7 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<StageGroupTeam> StageGroupTeams => Set<StageGroupTeam>();
     public DbSet<Fixture> Fixtures => Set<Fixture>();
     public DbSet<GameEvent> GameEvents => Set<GameEvent>();
+    public DbSet<FixtureResultChange> FixtureResultChanges => Set<FixtureResultChange>();
     public DbSet<PlayerMinutes> PlayerMinutes => Set<PlayerMinutes>();
     public DbSet<TeamWorkspace> TeamWorkspaces => Set<TeamWorkspace>();
     public DbSet<TeamWorkspaceSnapshot> TeamWorkspaceSnapshots => Set<TeamWorkspaceSnapshot>();

@@ -457,6 +457,17 @@ function online<T>(p: Promise<T>): Promise<T> {
   })
 }
 
+/**
+ * The league's result history from the server; null when the team's leagues are not on the server. A finish or
+ * reopen this phone has not sent yet is sent first, so the history includes it.
+ */
+export async function loadResultHistory(leagueId: Id): Promise<leagueApi.ResultChangeDto[] | null> {
+  const teamId = activeServerTeam()
+  if (!teamId) return null
+  await pushGames()
+  return online(leagueApi.leagueHistory(teamId, leagueId))
+}
+
 export async function createLeague(input: NewLeagueInput): Promise<Id> {
   const teamId = activeServerTeam()
   if (!teamId) return useData.getState().createLeague(input)
