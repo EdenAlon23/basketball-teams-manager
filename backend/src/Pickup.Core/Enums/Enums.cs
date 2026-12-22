@@ -47,7 +47,10 @@ public enum SeasonStatus
 public enum CompetitionKind
 {
     League,
+    /// <summary>Groups, then a knockout.</summary>
     Tournament,
+    /// <summary>A knockout only; byes go to the top seeds.</summary>
+    Cup,
 }
 
 public enum StageKind
