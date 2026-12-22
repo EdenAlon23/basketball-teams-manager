@@ -46,7 +46,7 @@ public sealed class PickupApiFactory : WebApplicationFactory<Program>, IAsyncLif
     {
         var client = CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
         email ??= $"user-{Guid.NewGuid():N}@example.com";
-        var response = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Test User", email, "a-strong-password-1"), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Test User", email, "a-strong-password-1", Consent: TestConsent.Adult), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);

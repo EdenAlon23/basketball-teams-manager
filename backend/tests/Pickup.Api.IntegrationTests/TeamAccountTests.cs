@@ -20,13 +20,13 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     {
         var name = $"שלישיסל{Random.Shared.Next(100000)}";
         var client = NewClient();
-        var created = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(name, Password), Json);
+        var created = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(name, Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var auth = (await created.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         Assert.Null(auth.User.Email);
         Assert.Equal(name, auth.User.FullName);
 
-        var again = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"  {name} ", Password), Json);
+        var again = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"  {name} ", Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
 
         var login = await NewClient().PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(name, Password), Json);
@@ -41,7 +41,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     [InlineData("a  b")]
     public async Task InvalidTeamNamesAreRejected(string name)
     {
-        var response = await NewClient().PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(name, Password), Json);
+        var response = await NewClient().PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(name, Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
@@ -141,7 +141,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
 
         var username = $"yossi{Guid.NewGuid():N}"[..16];
         var guest = NewClient();
-        var response = await guest.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "  יוסי  ", username, Password), Json);
+        var response = await guest.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "  יוסי  ", username, Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         Assert.Equal("יוסי", auth.User.FullName);
@@ -158,6 +158,10 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.NotFound, (await NewClient().GetAsync($"/api/v1/profiles/{username}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await guest.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{auth.User.Id}/approve", null)).StatusCode);
         (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{auth.User.Id}/approve", null)).EnsureSuccessStatusCode();
+
+        // A manager's approval alone publishes nothing: only the person can make their page public.
+        Assert.Equal(HttpStatusCode.NotFound, (await NewClient().GetAsync($"/api/v1/profiles/{username}")).StatusCode);
+        (await guest.PutAsJsonAsync("/api/v1/account/profile-visibility", new SetProfileVisibilityRequest(true), Json)).EnsureSuccessStatusCode();
 
         // The public profile holds this player and their games, never the other player.
         var profileJson = await NewClient().GetStringAsync($"/api/v1/profiles/{username.ToUpperInvariant()}");
@@ -180,9 +184,9 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
 
         // Taken username, wrong code and missing name are refused.
-        Assert.Equal(HttpStatusCode.Conflict, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "אחר", username, Password), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest("not-a-real-code", "דני", "danny123", Password), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, " ", "danny124", Password), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "אחר", username, Password, Consent: TestConsent.Adult), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest("not-a-real-code", "דני", "danny123", Password, Consent: TestConsent.Adult), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, " ", "danny124", Password, Consent: TestConsent.Adult), Json)).StatusCode);
     }
 
     [Fact]
@@ -251,7 +255,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     private async Task<(HttpClient Client, Guid UserId)> RegisterAsync(string token, string name)
     {
         var client = NewClient();
-        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(token, name, $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(token, name, $"u{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         return (client, auth.User.Id);
@@ -262,7 +266,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     {
         var client = NewClient();
         var username = $"eden{Guid.NewGuid():N}"[..14];
-        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(username, Password, "שלישיסל בדיקה", "עדן"), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(username, Password, "שלישיסל בדיקה", "עדן", Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         Assert.Equal("עדן", auth.User.FullName);
@@ -270,7 +274,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var team = Assert.Single((await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!);
         Assert.Equal("שלישיסל בדיקה", team.Name);
         Assert.Equal(OrgRole.Owner, team.Role);
-        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest("other" + username, Password, "x", "עדן"), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await NewClient().PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest("other" + username, Password, "x", "עדן", Consent: TestConsent.Adult), Json)).StatusCode);
     }
 
     [Fact]
@@ -280,7 +284,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
             .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
         var player = NewClient();
-        var reg = await player.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await player.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         player.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!.AccessToken);
         var url = $"/api/v1/organizations/{team.Id}/recorders";
 
@@ -324,7 +328,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     private async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync()
     {
         var client = NewClient();
-        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, Consent: TestConsent.Adult), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
