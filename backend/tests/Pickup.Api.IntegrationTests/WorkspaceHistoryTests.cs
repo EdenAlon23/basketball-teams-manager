@@ -308,7 +308,7 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, role), Json))
             .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
         var client = NewClient();
-        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, name, $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, name, $"u{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         return (client, auth.User.Id);
@@ -316,7 +316,7 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
 
     private static async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync(HttpClient client)
     {
-        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, "קבוצה", "בעלים"), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, "קבוצה", "בעלים", Consent: TestConsent.Adult), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);

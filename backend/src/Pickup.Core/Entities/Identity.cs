@@ -18,6 +18,22 @@ public sealed class User
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? LastLoginAt { get; set; }
 
+    /// <summary>The privacy policy version this person accepted (<see cref="PrivacyPolicy.CurrentVersion"/>), or null.</summary>
+    public string? PrivacyPolicyVersion { get; set; }
+
+    public DateTimeOffset? PrivacyConsentAt { get; set; }
+
+    /// <summary>Said they are under 18. A minor's profile can never be public.</summary>
+    public bool IsMinor { get; set; }
+
+    /// <summary>When a minor confirmed that a parent or guardian agreed. Null for adults.</summary>
+    public DateTimeOffset? GuardianConsentAt { get; set; }
+
+    /// <summary>The person chose to show their player page (#/p/username) to anyone with the link. Off by default.</summary>
+    public bool ProfileIsPublic { get; set; }
+
+    public bool HasCurrentConsent => PrivacyPolicyVersion == PrivacyPolicy.CurrentVersion;
+
     public ICollection<Membership> Memberships { get; set; } = [];
 
     public bool IsLockedOut(DateTimeOffset now) => LockoutEndUtc is { } end && end > now;
@@ -55,4 +71,12 @@ public sealed class RefreshToken
     public string? CreatedByIp { get; set; }
 
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && ExpiresAt > now;
+}
+
+/// <summary>The privacy policy the app shows. A new version makes everyone accept again on their next visit.</summary>
+public static class PrivacyPolicy
+{
+    public const string CurrentVersion = "2026-12-22";
+
+    public const int MaxVersionLength = 20;
 }

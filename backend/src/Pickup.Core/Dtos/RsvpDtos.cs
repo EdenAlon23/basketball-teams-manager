@@ -33,4 +33,4 @@ public sealed record RsvpPreviewDto(
 
 public sealed record RespondRsvpRequest(RsvpStatus Status);
 
-public sealed record RsvpRegisterRequest(string Token, string DisplayName, string Username, string Password);
+public sealed record RsvpRegisterRequest(string Token, string DisplayName, string Username, string Password, PrivacyConsent? Consent = null);

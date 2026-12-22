@@ -66,7 +66,8 @@ public sealed class Invitation
     public string TokenHash { get; set; } = string.Empty;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? AcceptedAt { get; set; }
-    public Guid CreatedByUserId { get; set; }
+    /// <summary>Null once the person who made it deleted their account; the link keeps working for the team.</summary>
+    public Guid? CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     public bool IsOpenLink => Email is null;

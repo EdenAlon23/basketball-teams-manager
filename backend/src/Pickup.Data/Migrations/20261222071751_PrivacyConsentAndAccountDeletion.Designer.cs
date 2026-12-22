@@ -12,8 +12,8 @@ using Pickup.Data.Persistence;
 namespace Pickup.Data.Migrations
 {
     [DbContext(typeof(PickupDbContext))]
-    [Migration("20261221170839_MirrorPlayersAndClubs")]
-    partial class MirrorPlayersAndClubs
+    [Migration("20261222071751_PrivacyConsentAndAccountDeletion")]
+    partial class PrivacyConsentAndAccountDeletion
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -31,10 +31,6 @@ namespace Pickup.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("AppRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
                     b.Property<string>("Color")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -51,18 +47,10 @@ namespace Pickup.Data.Migrations
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateTimeOffset?>("RemovedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("OrganizationId", "AppRef")
-                        .IsUnique()
-                        .HasFilter("\"AppRef\" IS NOT NULL");
-
                     b.HasIndex("OrganizationId", "Name")
-                        .IsUnique()
-                        .HasFilter("\"RemovedAt\" IS NULL");
+                        .IsUnique();
 
                     b.ToTable("clubs", (string)null);
                 });
@@ -291,7 +279,7 @@ namespace Pickup.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("CreatedByUserId")
+                    b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Email")
@@ -425,7 +413,7 @@ namespace Pickup.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("CreatedByUserId")
+                    b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
 
                     b.Property<DateOnly>("Date")
@@ -516,10 +504,6 @@ namespace Pickup.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("AppRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -533,8 +517,8 @@ namespace Pickup.Data.Migrations
 
                     b.Property<string>("Nickname")
                         .IsRequired()
-                        .HasMaxLength(60)
-                        .HasColumnType("character varying(60)");
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uuid");
@@ -544,19 +528,12 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
-                    b.Property<DateTimeOffset?>("RemovedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
-
-                    b.HasIndex("OrganizationId", "AppRef")
-                        .IsUnique()
-                        .HasFilter("\"AppRef\" IS NOT NULL");
 
                     b.HasIndex("OrganizationId", "FullName");
 
@@ -938,7 +915,13 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTimeOffset?>("GuardianConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsMinor")
                         .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset?>("LastLoginAt")
@@ -951,6 +934,16 @@ namespace Pickup.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("PrivacyConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PrivacyPolicyVersion")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("ProfileIsPublic")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Username")
                         .HasMaxLength(64)
@@ -1070,8 +1063,7 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Pickup.Core.Entities.Organization", "Organization")
                         .WithMany()
@@ -1136,8 +1128,7 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Pickup.Core.Entities.Organization", null)
                         .WithMany()

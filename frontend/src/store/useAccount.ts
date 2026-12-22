@@ -475,6 +475,17 @@ export async function signOutAndClear(): Promise<boolean> {
   return true
 }
 
+/** The server sent a newer copy of the signed-in person (after accepting the policy or changing the public page). */
+export function updateUser(user: api.AccountUser): void {
+  if (get().user?.id === user.id) set({ user })
+}
+
+/** After the account was deleted on the server: nothing to save any more, just clear this device. */
+export function forgetDeletedAccount(): void {
+  clearDevice()
+  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
+}
+
 let started = false
 
 /** Restores the session, then keeps the active team in sync. Call once at app start. */

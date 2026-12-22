@@ -13,7 +13,7 @@ public sealed class AuthEndpointsTests(PickupApiFactory factory) : IClassFixture
     public async Task RegisterSetsAHardenedRefreshCookieAndNeverReturnsItInTheBody()
     {
         var client = factory.CreateClient();
-        var response = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", $"d-{Guid.NewGuid():N}@example.com", "a-strong-password-1"), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", $"d-{Guid.NewGuid():N}@example.com", "a-strong-password-1", Consent: TestConsent.Adult), Json);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"));
@@ -30,12 +30,12 @@ public sealed class AuthEndpointsTests(PickupApiFactory factory) : IClassFixture
     public async Task WeakPasswordAndDuplicateEmailAreRejected()
     {
         var client = factory.CreateClient();
-        var weak = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", "weak@example.com", "short"), Json);
+        var weak = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", "weak@example.com", "short", Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.BadRequest, weak.StatusCode);
 
         var email = $"dup-{Guid.NewGuid():N}@example.com";
-        (await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("A", email, "a-strong-password-1"), Json)).EnsureSuccessStatusCode();
-        var again = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("B", email.ToUpperInvariant(), "a-strong-password-1"), Json);
+        (await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("A", email, "a-strong-password-1", Consent: TestConsent.Adult), Json)).EnsureSuccessStatusCode();
+        var again = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("B", email.ToUpperInvariant(), "a-strong-password-1", Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
 
@@ -73,7 +73,7 @@ public sealed class AuthEndpointsTests(PickupApiFactory factory) : IClassFixture
     public async Task ARefreshRaceKeepsTheSessionButALoggedOutTokenIsDead()
     {
         var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
-        var register = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", $"r-{Guid.NewGuid():N}@example.com", "a-strong-password-1"), Json);
+        var register = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest("Dana", $"r-{Guid.NewGuid():N}@example.com", "a-strong-password-1", Consent: TestConsent.Adult), Json);
         var cookie = CookieOf(register);
 
         // Two requests refresh with the same cookie at once (or the first answer was lost): both keep the session.
