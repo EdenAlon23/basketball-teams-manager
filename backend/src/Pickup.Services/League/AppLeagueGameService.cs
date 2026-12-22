@@ -52,37 +52,40 @@ internal sealed class AppLeagueGameService(
     public async Task<AppLeagueGameDto> SaveStateAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, SaveAppGameStateRequest request, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, AppLeagueService.PlayRole, ct);
-        var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
-        if (request.State.ValueKind != JsonValueKind.Object || Encoding.UTF8.GetByteCount(request.State.GetRawText()) > Fixture.MaxGameStateBytes)
+        return await LockedAsync(async () =>
         {
-            throw Invalid("state", $"The game's state is a JSON object of at most {Fixture.MaxGameStateBytes / 1024} KB.");
-        }
-
-        // The state is the app's game without its events, which travel apart; it is checked as the app's game.
-        var state = JsonNode.Parse(request.State.GetRawText())!.AsObject();
-        state.Remove("events");
-        state["id"] = fixture.GameRef;
-        var asGame = state.DeepClone().AsObject();
-        asGame["events"] = new JsonArray();
-        using (var check = JsonDocument.Parse(asGame.ToJsonString()))
-        {
-            var problems = TeamDataSchema.CheckGame(check.RootElement);
-            if (problems.Count > 0)
+            var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
+            if (request.State.ValueKind != JsonValueKind.Object || Encoding.UTF8.GetByteCount(request.State.GetRawText()) > Fixture.MaxGameStateBytes)
             {
-                throw new RequestValidationException(new Dictionary<string, string[]> { ["state"] = [.. problems] });
+                throw Invalid("state", $"The game's state is a JSON object of at most {Fixture.MaxGameStateBytes / 1024} KB.");
             }
-        }
 
-        var (home, away) = TeamRefs(competition, fixture);
-        if ((string?)state["home"]?["teamId"] != home || (string?)state["away"]?["teamId"] != away)
-        {
-            throw Invalid("state", "The game's teams must be the fixture's teams, home and away.");
-        }
+            // The state is the app's game without its events, which travel apart; it is checked as the app's game.
+            var state = JsonNode.Parse(request.State.GetRawText())!.AsObject();
+            state.Remove("events");
+            state["id"] = fixture.GameRef;
+            var asGame = state.DeepClone().AsObject();
+            asGame["events"] = new JsonArray();
+            using (var check = JsonDocument.Parse(asGame.ToJsonString()))
+            {
+                var problems = TeamDataSchema.CheckGame(check.RootElement);
+                if (problems.Count > 0)
+                {
+                    throw new RequestValidationException(new Dictionary<string, string[]> { ["state"] = [.. problems] });
+                }
+            }
 
-        fixture.GameState = state.ToJsonString();
-        fixture.ElapsedSeconds = (int)Math.Min(int.MaxValue, Math.Floor((double?)state["elapsedSec"] ?? 0));
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(competition, fixture, await competitions.ListEventsAsync(fixture.Id, ct));
+            var (home, away) = TeamRefs(competition, fixture);
+            if ((string?)state["home"]?["teamId"] != home || (string?)state["away"]?["teamId"] != away)
+            {
+                throw Invalid("state", "The game's teams must be the fixture's teams, home and away.");
+            }
+
+            fixture.GameState = state.ToJsonString();
+            fixture.ElapsedSeconds = (int)Math.Min(int.MaxValue, Math.Floor((double?)state["elapsedSec"] ?? 0));
+            await unitOfWork.SaveChangesAsync(ct);
+            return ToDto(competition, fixture, await competitions.ListEventsAsync(fixture.Id, ct));
+        }, ct);
     }
 
     public async Task<AppLeagueGameDto> AddEventsAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, AddAppGameEventsRequest request, CancellationToken ct)
@@ -93,69 +96,93 @@ internal sealed class AppLeagueGameService(
             throw Invalid("events", $"At most {MaxEventsPerRequest} events at a time.");
         }
 
-        var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
-        var parsed = request.Events.Select((e, i) => Parse(e, i)).ToList();
-        var events = await competitions.ListEventsAsync(fixture.Id, ct);
-        var known = events.Select(e => e.Id).ToHashSet();
-
-        // A resend of an event the server already has is skipped, so a phone may send again whenever it isn't sure.
-        var fresh = parsed.Where(e => known.Add(e.Id)).ToList();
-        if (events.Count + fresh.Count > GameEvent.MaxPerFixture)
+        return await LockedAsync(async () =>
         {
-            throw Invalid("events", $"A game has at most {GameEvent.MaxPerFixture} events.");
-        }
+            var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
+            var parsed = request.Events.Select((e, i) => Parse(e, i)).ToList();
+            var events = await competitions.ListEventsAsync(fixture.Id, ct);
+            var known = events.Select(e => e.Id).ToHashSet();
 
-        if (fresh.Count > 0)
-        {
-            var taken = await competitions.EventIdsElsewhereAsync(fixture.Id, [.. fresh.Select(e => e.Id)], ct);
-            if (taken.Count > 0)
+            // A resend of an event the server already has is skipped, so a phone may send again whenever it isn't sure.
+            var fresh = parsed.Where(e => known.Add(e.Id)).ToList();
+            if (events.Count + fresh.Count > GameEvent.MaxPerFixture)
             {
-                throw new ConflictException($"Event id {taken[0]} belongs to another game.");
+                throw Invalid("events", $"A game has at most {GameEvent.MaxPerFixture} events.");
             }
 
-            var players = (await people.ListMirroredPlayersAsync(organizationId, ct)).ToDictionary(p => p.AppRef!, p => p.Id, StringComparer.Ordinal);
-            foreach (var e in fresh)
+            if (fresh.Count > 0)
             {
-                e.FixtureId = fixture.Id;
-                e.PlayerId = e.PlayerRef is { } r && players.TryGetValue(r, out var id) ? id : null;
+                var taken = await competitions.EventIdsElsewhereAsync(fixture.Id, [.. fresh.Select(e => e.Id)], ct);
+                if (taken.Count > 0)
+                {
+                    throw new ConflictException($"Event id {taken[0]} belongs to another game.");
+                }
+
+                var players = (await people.ListMirroredPlayersAsync(organizationId, ct)).ToDictionary(p => p.AppRef!, p => p.Id, StringComparer.Ordinal);
+                foreach (var e in fresh)
+                {
+                    e.FixtureId = fixture.Id;
+                    e.PlayerId = e.PlayerRef is { } r && players.TryGetValue(r, out var id) ? id : null;
+                }
+
+                competitions.AddEvents(fresh);
+                await unitOfWork.SaveChangesAsync(ct);
+                events = await competitions.ListEventsAsync(fixture.Id, ct);
             }
 
-            competitions.AddEvents(fresh);
-            await unitOfWork.SaveChangesAsync(ct);
-            events = await competitions.ListEventsAsync(fixture.Id, ct);
-        }
-
-        return ToDto(competition, fixture, events);
+            return ToDto(competition, fixture, events);
+        }, ct);
     }
 
     public async Task<AppLeagueGameDto> RemoveEventAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, string eventId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, AppLeagueService.PlayRole, ct);
-        var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
-        var events = await competitions.ListEventsAsync(fixture.Id, ct);
-        if (Guid.TryParse(eventId, out var id) && events.FirstOrDefault(e => e.Id == id) is { } found)
+        return await LockedAsync(async () =>
         {
-            competitions.RemoveEvent(found);
-            await unitOfWork.SaveChangesAsync(ct);
-            events = [.. events.Where(e => e.Id != id)];
-        }
+            var (competition, fixture) = await RequirePlayableAsync(userId, organizationId, leagueId, fixtureId, ct);
+            var events = await competitions.ListEventsAsync(fixture.Id, ct);
+            if (Guid.TryParse(eventId, out var id) && events.FirstOrDefault(e => e.Id == id) is { } found)
+            {
+                competitions.RemoveEvent(found);
+                await unitOfWork.SaveChangesAsync(ct);
+                events = [.. events.Where(e => e.Id != id)];
+            }
 
-        return ToDto(competition, fixture, events);
+            return ToDto(competition, fixture, events);
+        }, ct);
     }
 
     // ---- rules ----
 
-    private async Task<(Competition, Fixture)> RequireAsync(Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
+    /// <summary>
+    /// Runs a write to a game in one transaction with its competition's row locked (see RequirePlayableAsync), so an
+    /// event upload or undo and a finish of the same game run one after the other: events can't land after the
+    /// game was finished, and the finish counts every event saved before it.
+    /// </summary>
+    private async Task<T> LockedAsync<T>(Func<Task<T>> work, CancellationToken ct)
     {
-        var competition = await competitions.GetAppCompetitionAsync(organizationId, leagueId, ct) ?? throw new NotFoundException(nameof(Competition), leagueId);
+        T result = default!;
+        await unitOfWork.InTransactionAsync(async () => result = await work(), ct);
+        return result;
+    }
+
+    private async Task<(Competition, Fixture)> RequireAsync(Guid organizationId, string leagueId, string fixtureId, CancellationToken ct, bool forChange = false)
+    {
+        var competition = await (forChange
+                ? competitions.GetAppCompetitionForChangeAsync(organizationId, leagueId, ct)
+                : competitions.GetAppCompetitionAsync(organizationId, leagueId, ct))
+            ?? throw new NotFoundException(nameof(Competition), leagueId);
         var fixture = competition.Stages.SelectMany(s => s.Fixtures).FirstOrDefault(f => f.AppRef == fixtureId) ?? throw new NotFoundException(nameof(Fixture), fixtureId);
         return (competition, fixture);
     }
 
-    /// <summary>A started, unfinished game, and the caller holds its recorder lock (or nobody does).</summary>
+    /// <summary>
+    /// A started, unfinished game, and the caller holds its recorder lock (or nobody does). Its competition's row
+    /// stays locked until the caller's transaction ends.
+    /// </summary>
     private async Task<(Competition, Fixture)> RequirePlayableAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
     {
-        var (competition, fixture) = await RequireAsync(organizationId, leagueId, fixtureId, ct);
+        var (competition, fixture) = await RequireAsync(organizationId, leagueId, fixtureId, ct, forChange: true);
         if (fixture.GameRef is null)
         {
             throw new InvalidStateException("Start the game first.");

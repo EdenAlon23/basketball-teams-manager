@@ -219,6 +219,40 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.Equal(6, dto.Fixtures.Count);
     }
 
+    [Fact]
+    public async Task ATournamentsTeamsCanChangeBeforeTheFirstGameAndTheGroupsAreDrawnAgain()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(5);
+        var league = await CreateAsync(owner, team, League("tournament", ["t1", "t2", "t3", "t4"], groupCount: 2, advance: 1));
+        var changed = await owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/teams", new SetAppLeagueTeamsRequest(["t5", "t4", "t3", "t2", "t1"]), Json);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        var dto = (await changed.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+        Assert.Equal(["t5", "t4", "t3", "t2", "t1"], dto.TeamIds);
+        Assert.Equal(4, dto.Fixtures.Count); // groups of 3 and 2: three games and one
+    }
+
+    [Fact]
+    public async Task TwoSemifinalsFinishedAtTheSameMomentStillBringTheFinal()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var (owner, team) = await TeamWithSavedTeamsAsync(4);
+            var league = await CreateAsync(owner, team, League("cup", ["t1", "t2", "t3", "t4"]));
+            var semis = league.Fixtures.Where(f => f.Round == 1).ToList();
+            Assert.Equal(2, semis.Count);
+            foreach (var semi in semis)
+            {
+                await StartAsync(owner, team, league, semi.Id);
+            }
+
+            var results = await Task.WhenAll(semis.Select(s =>
+                owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{s.Id}/result", new AppFixtureResultRequest(10, 8), Json)));
+            Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+            var now = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!;
+            Assert.Single(now.Fixtures, f => f.Round == 2);
+        }
+    }
+
     [Theory]
     [InlineData("league", new[] { "t1" }, 0, 0, 2)] // one team
     [InlineData("league", new[] { "t1", "t2", "t3" }, 4, 0, 2)] // a playoff bigger than the league
@@ -289,6 +323,32 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.Equal("live", reopened.Game!.Value.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, reopened.Game!.Value.GetProperty("endedAt").ValueKind);
         Assert.Equal(4, (await AddEventsAsync(owner, game, [Event("away", "made3")])).EventCount);
+    }
+
+    [Fact]
+    public async Task EventsSentWhileTheGameIsFinishedEitherCountOrAreRefused()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var (owner, team) = await TeamWithSavedTeamsAsync(2);
+            var league = await CreateAsync(owner, team, League("cup", ["t1", "t2"]));
+            var final = Assert.Single(league.Fixtures);
+            await StartAsync(owner, team, league, final.Id, "game-1");
+            var game = $"{Url(team)}/{league.Id}/fixtures/{final.Id}/game";
+            await AddEventsAsync(owner, game, [Event("home", "made2")]);
+
+            var late = Enumerable.Range(0, 20).Select(_ => Event("away", "made3")).ToArray();
+            var sending = owner.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest(late), Json);
+            var finishing = owner.PostAsync($"{game}/finish", null);
+            var (sent, done) = (await sending, await finishing);
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+            var result = (await done.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!.Fixtures[0];
+            var loaded = (await owner.GetFromJsonAsync<AppLeagueGameDto>(game, Json))!;
+
+            // The final score is always the score of the events the server keeps.
+            Assert.Equal((loaded.HomeScore, loaded.AwayScore), (result.HomeScore!.Value, result.AwayScore!.Value));
+            Assert.Equal(sent.StatusCode == HttpStatusCode.OK ? 21 : 1, loaded.EventCount);
+        }
     }
 
     [Fact]
