@@ -40,6 +40,14 @@ public sealed class Fixture
     /// </summary>
     public string? GameRef { get; set; }
 
+    /// <summary>
+    /// The app game's state apart from its events (sides and lineups, clock, minutes, on court, status), as the app's
+    /// JSON. The recorder's phone sends it as the game goes; the events are rows of their own.
+    /// </summary>
+    public string? GameState { get; set; }
+
+    public const int MaxGameStateBytes = 64 * 1024;
+
     /// <summary>A game was started for it: a later game may depend on it, and the team list is fixed.</summary>
     public bool IsStarted => GameRef is not null || Status is not FixtureStatus.Scheduled;
 
@@ -64,6 +72,11 @@ public sealed class GameEvent
     public Guid FixtureId { get; set; }
     public Side Side { get; set; }
     public Guid? PlayerId { get; set; }
+
+    /// <summary>The player's id in the app (kept even before the player's row is mirrored); null = a team event.</summary>
+    public string? PlayerRef { get; set; }
+
+    public const int MaxPerFixture = 2000;
     public StatKind Kind { get; set; }
     public int AtSecond { get; set; }
     public DateTimeOffset CreatedAt { get; set; }

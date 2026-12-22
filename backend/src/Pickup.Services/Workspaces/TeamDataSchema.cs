@@ -19,12 +19,20 @@ internal static class TeamDataSchema
 
     private static readonly Lazy<JsonSchema> Schema = new(Load);
 
+    /// <summary>One game of the team's data (the schema's games item): a league game's state is checked against it.</summary>
+    private static readonly Lazy<JsonSchema> GameSchema = new(LoadGame);
+
     private static readonly EvaluationOptions Options = new() { OutputFormat = OutputFormat.Hierarchical };
 
     /// <summary>Returns the problems found, as "location: message" (empty when the document is valid).</summary>
-    public static IReadOnlyList<string> Check(JsonElement data)
+    public static IReadOnlyList<string> Check(JsonElement data) => Check(Schema.Value, data);
+
+    /// <summary>The same for one game, as the app keeps it in its games list.</summary>
+    public static IReadOnlyList<string> CheckGame(JsonElement game) => Check(GameSchema.Value, game);
+
+    private static List<string> Check(JsonSchema schema, JsonElement data)
     {
-        var result = Schema.Value.Evaluate(data, Options);
+        var result = schema.Evaluate(data, Options);
         if (result.IsValid)
         {
             return [];
@@ -67,11 +75,21 @@ internal static class TeamDataSchema
         }
     }
 
-    private static JsonSchema Load()
+    private static JsonSchema Load() => JsonSchema.FromText(ReadResource());
+
+    private static JsonSchema LoadGame()
+    {
+        // The generated schema inlines every part (no $defs), so the games item stands on its own.
+        using var doc = JsonDocument.Parse(ReadResource());
+        var item = doc.RootElement.GetProperty("properties").GetProperty("games").GetProperty("items");
+        return JsonSchema.FromText(item.GetRawText());
+    }
+
+    private static string ReadResource()
     {
         using var stream = typeof(TeamDataSchema).Assembly.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException($"Embedded resource {ResourceName} is missing.");
         using var reader = new StreamReader(stream);
-        return JsonSchema.FromText(reader.ReadToEnd());
+        return reader.ReadToEnd();
     }
 }
