@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 using Pickup.Core.Abstractions;
 using Pickup.Core.Entities;
+using Pickup.Core.Enums;
 using Pickup.Data.Persistence;
 
 namespace Pickup.Data.Repositories;
@@ -74,6 +75,12 @@ internal sealed class SeasonRepository(PickupDbContext db) : ISeasonRepository
             .Select(r => r.PlayerId)
             .ToListAsync(ct);
 
+    public Task<Season?> GetCurrentAsync(Guid organizationId, CancellationToken ct) =>
+        db.Seasons
+            .Where(s => s.OrganizationId == organizationId && s.Status == SeasonStatus.Active)
+            .OrderByDescending(s => s.StartsOn).ThenByDescending(s => s.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+
     public void Add(Season season) => db.Seasons.Add(season);
 
     public void Add(SeasonTeam team) => db.SeasonTeams.Add(team);
@@ -107,7 +114,25 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
             .Include(f => f.Stage).ThenInclude(s => s!.Competition).ThenInclude(c => c!.Season)
             .FirstOrDefaultAsync(f => f.Id == fixtureId && f.Stage!.Competition!.Season!.OrganizationId == organizationId, ct);
 
+    public async Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
+        await AppGraph().Where(c => c.Season!.OrganizationId == organizationId && c.AppRef != null).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+
+    public Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct) =>
+        AppGraph().FirstOrDefaultAsync(c => c.Season!.OrganizationId == organizationId && c.AppRef == appRef, ct);
+
     public void Add(Competition competition) => db.Competitions.Add(competition);
 
+    public void Remove(Competition competition) => db.Competitions.Remove(competition);
+
     public void AddRange(IEnumerable<Fixture> fixtures) => db.Fixtures.AddRange(fixtures);
+
+    public void RemoveRange(IEnumerable<Fixture> fixtures) => db.Fixtures.RemoveRange(fixtures);
+
+    private IQueryable<Competition> AppGraph() =>
+        db.Competitions
+            .Include(c => c.Season)
+            .Include(c => c.Teams).ThenInclude(t => t.SeasonTeam).ThenInclude(t => t!.Club)
+            .Include(c => c.Stages).ThenInclude(s => s.Groups).ThenInclude(g => g.Teams)
+            .Include(c => c.Stages).ThenInclude(s => s.Fixtures)
+            .AsSplitQuery();
 }

@@ -31,6 +31,18 @@ public sealed class Fixture
     public Guid? ScorekeeperUserId { get; set; }
     public DateTimeOffset? FinalizedAt { get; set; }
 
+    /// <summary>The fixture's id in the app, when the competition came from or is used by the app.</summary>
+    public string? AppRef { get; set; }
+
+    /// <summary>
+    /// The id of the app game started for this fixture. Until league games move to the server (stage 3 of the move to
+    /// tables), the game itself lives in the team's data and this links the two.
+    /// </summary>
+    public string? GameRef { get; set; }
+
+    /// <summary>A game was started for it: a later game may depend on it, and the team list is fixed.</summary>
+    public bool IsStarted => GameRef is not null || Status is not FixtureStatus.Scheduled;
+
     public ICollection<GameEvent> Events { get; set; } = [];
     public ICollection<PlayerMinutes> Minutes { get; set; } = [];
 

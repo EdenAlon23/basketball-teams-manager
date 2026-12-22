@@ -1,0 +1,232 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+using Microsoft.AspNetCore.Mvc.Testing;
+
+using Pickup.Core.Dtos;
+using Pickup.Core.Enums;
+
+namespace Pickup.Api.IntegrationTests;
+
+/// <summary>Leagues, tournaments and cups through the API in the app's shape (stage 2 of moving them to tables).</summary>
+public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<PickupApiFactory>
+{
+    private const string Password = "a-strong-password-1";
+    private static readonly JsonSerializerOptions Json = PickupApiFactory.Json;
+
+    [Fact]
+    public async Task ALeagueRunsFromScheduleToChampionOnTheServer()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(4);
+        var created = await owner.PostAsJsonAsync(Url(team), League("league", ["t1", "t2", "t3", "t4"], playoffSize: 2), Json);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var league = (await created.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+
+        // Round robin: every pair once, three rounds; the table lists every team; no knockout game yet.
+        Assert.Equal(("league", 6), (league.Kind, league.Fixtures.Count));
+        Assert.All(league.Fixtures, f => Assert.Equal(("regular", "scheduled"), (f.Stage, f.Status)));
+        Assert.Equal(["t1", "t2", "t3", "t4"], league.Standings.Table!.Select(r => r.TeamId));
+        Assert.Equal("season", league.Standings.Phase);
+
+        // The scores make t4 first and t3 second (every team plays each other team once).
+        int Points(string teamId) => teamId switch { "t4" => 40, "t3" => 30, "t2" => 20, _ => 10 };
+        foreach (var f in league.Fixtures)
+        {
+            league = await PlayAsync(owner, team, league, f.Id, Points(f.HomeTeamId), Points(f.AwayTeamId));
+        }
+
+        Assert.Equal(["t4", "t3", "t2", "t1"], league.Standings.Table!.Select(r => r.TeamId));
+        var final = Assert.Single(league.Fixtures, f => f.Stage == "ko");
+        Assert.Equal(("t4", "t3", 1, 0), (final.HomeTeamId, final.AwayTeamId, final.Round, final.Slot));
+        Assert.Equal("knockout", league.Standings.Phase);
+
+        // A knockout game needs a winner; a season result can't change once the knockout started.
+        await StartAsync(owner, team, league, final.Id);
+        var tie = await owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{final.Id}/result", new AppFixtureResultRequest(50, 50), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, tie.StatusCode);
+        var reopen = await owner.DeleteAsync($"{Url(team)}/{league.Id}/fixtures/{league.Fixtures[0].Id}/result");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reopen.StatusCode);
+
+        league = await ResultAsync(owner, team, league, final.Id, 60, 61);
+        Assert.Equal(("t3", "done"), (league.Standings.ChampionId, league.Standings.Phase));
+
+        // Every member sees the same, from the server.
+        var again = (await owner.GetFromJsonAsync<List<AppLeagueDto>>(Url(team), Json))!;
+        Assert.Equal("t3", Assert.Single(again).Standings.ChampionId);
+    }
+
+    [Fact]
+    public async Task ATournamentSplitsGroupsAndSeedsWinnersApart()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(6);
+        var league = await CreateAsync(owner, team, League("tournament", ["t1", "t2", "t3", "t4", "t5", "t6"], groupCount: 2, advance: 2));
+
+        // Snake draft by seed: A = 1, 4, 5 and B = 2, 3, 6; three games in each group.
+        Assert.Equal([["t1", "t4", "t5"], ["t2", "t3", "t6"]], league.Groups.Select(g => g.ToList()).ToList());
+        Assert.Equal([3, 3], league.Fixtures.GroupBy(f => f.Group).Select(g => g.Count()));
+        Assert.Equal(2, league.Standings.GroupTables!.Count);
+
+        // The lower seed wins every game: A1 = t1, A2 = t4, B1 = t2, B2 = t3. Semis: A1 v B2 and B1 v A2.
+        foreach (var f in league.Fixtures)
+        {
+            var homeWins = string.CompareOrdinal(f.HomeTeamId, f.AwayTeamId) < 0;
+            league = await PlayAsync(owner, team, league, f.Id, homeWins ? 30 : 20, homeWins ? 20 : 30);
+        }
+
+        var semis = league.Fixtures.Where(f => f.Stage == "ko").OrderBy(f => f.Slot).Select(f => (f.HomeTeamId, f.AwayTeamId)).ToList();
+        Assert.Equal([("t1", "t3"), ("t2", "t4")], semis);
+    }
+
+    [Fact]
+    public async Task ACupGivesByesToTheTopSeedsAndMovesThemOn()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(5);
+        var league = await CreateAsync(owner, team, League("cup", ["t1", "t2", "t3", "t4", "t5"]));
+
+        // Eight places for five teams: seeds 1 to 3 go through and only 4 v 5 is played in round one. Seeds 2 and 3
+        // meet in round two straight away, since both had a bye; seed 1 waits for the winner of 4 v 5.
+        Assert.Equal(3, league.Standings.Bracket![0].Count(m => m.Bye));
+        Assert.Equal([("ko", 1, "t4", "t5"), ("ko", 2, "t2", "t3")], league.Fixtures.Select(f => (f.Stage, f.Round, f.HomeTeamId, f.AwayTeamId)));
+        var first = league.Fixtures[0];
+
+        league = await PlayAsync(owner, team, league, first.Id, 10, 12);
+        var next = league.Fixtures.Where(f => f.Round == 2).Select(f => (f.HomeTeamId, f.AwayTeamId)).ToList();
+        Assert.Equal([("t1", "t5"), ("t2", "t3")], next.OrderBy(x => x.HomeTeamId).ToList());
+    }
+
+    [Fact]
+    public async Task OnlyLeagueManagersShapeCompetitionsButEveryMemberPlays()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(4);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var manager = await JoinAsync(owner, team, OrgRole.LeagueManager);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await player.PostAsJsonAsync(Url(team), League("league", ["t1", "t2"]), Json)).StatusCode);
+        var league = await CreateAsync(manager, team, League("league", ["t1", "t2", "t3"]));
+        Assert.Equal(HttpStatusCode.Forbidden, (await player.DeleteAsync($"{Url(team)}/{league.Id}")).StatusCode);
+
+        // Any member starts a game and records it; a retry of the same start is harmless, another game is refused.
+        var fixture = league.Fixtures[0];
+        await StartAsync(player, team, league, fixture.Id, "game-1");
+        await StartAsync(player, team, league, fixture.Id, "game-1");
+        var other = await player.PostAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{fixture.Id}/start", new StartAppFixtureRequest("game-2"), Json);
+        Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
+        league = await ResultAsync(player, team, league, fixture.Id, 12, 10);
+        Assert.Equal("final", league.Fixtures.Single(f => f.Id == fixture.Id).Status);
+
+        // Once a game started the teams are fixed; the manager can still rename it and change the clock.
+        var teams = await manager.PutAsJsonAsync($"{Url(team)}/{league.Id}/teams", new SetAppLeagueTeamsRequest(["t1", "t2", "t3", "t4"]), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, teams.StatusCode);
+        var renamed = await manager.PatchAsJsonAsync($"{Url(team)}/{league.Id}", new UpdateAppLeagueRequest("ליגת החורף", null, null, 12, 4, 24), Json);
+        var dto = (await renamed.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+        Assert.Equal(("ליגת החורף", 12, 4, 24), (dto.Name, dto.GameMinutes, dto.Periods, dto.ShotClockSec));
+
+        // Deleting the game makes the fixture unplayed again; deleting the competition removes it for everyone.
+        var unlinked = await player.DeleteAsync($"{Url(team)}/{league.Id}/fixtures/{fixture.Id}/game");
+        Assert.Equal("scheduled", (await unlinked.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!.Fixtures.Single(f => f.Id == fixture.Id).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await manager.DeleteAsync($"{Url(team)}/{league.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await player.GetAsync($"{Url(team)}/{league.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task TeamsCanChangeBeforeTheFirstGameAndTheScheduleFollows()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(4);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2", "t3"]));
+        Assert.Equal(3, league.Fixtures.Count);
+        var changed = await owner.PutAsJsonAsync($"{Url(team)}/{league.Id}/teams", new SetAppLeagueTeamsRequest(["t4", "t3", "t2", "t1"]), Json);
+        var dto = (await changed.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+        Assert.Equal(["t4", "t3", "t2", "t1"], dto.TeamIds);
+        Assert.Equal(6, dto.Fixtures.Count);
+    }
+
+    [Theory]
+    [InlineData("league", new[] { "t1" }, 0, 0, 2)] // one team
+    [InlineData("league", new[] { "t1", "t2", "t3" }, 4, 0, 2)] // a playoff bigger than the league
+    [InlineData("tournament", new[] { "t1", "t2", "t3" }, 0, 2, 2)] // two groups need four teams
+    [InlineData("league", new[] { "t1", "t1" }, 0, 0, 2)] // the same team twice
+    [InlineData("league", new[] { "t1", "nope" }, 0, 0, 2)] // a team that isn't saved
+    [InlineData("league", new[] { "t1", "t9" }, 0, 0, 2)] // a team that isn't in the team's data at all
+    public async Task ACompetitionThatCantBePlayedIsRefused(string kind, string[] teamIds, int playoffSize, int groupCount, int advance)
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(4);
+        var response = await owner.PostAsJsonAsync(Url(team), League(kind, teamIds, playoffSize, groupCount, advance), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AnotherTeamsCompetitionsAreOutOfReach()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var (stranger, theirs) = await TeamWithSavedTeamsAsync(2);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{Url(team)}/{league.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{Url(theirs)}/{league.Id}")).StatusCode);
+    }
+
+    private static CreateAppLeagueRequest League(string kind, string[] teamIds, int playoffSize = 0, int groupCount = 0, int advance = 2) =>
+        new(null, "ליגה", kind, teamIds, "5v5", "classic", 10, null, 1, playoffSize, groupCount, advance, 1, null);
+
+    private static async Task<AppLeagueDto> CreateAsync(HttpClient client, MyOrganizationDto team, CreateAppLeagueRequest request)
+    {
+        var response = await client.PostAsJsonAsync(Url(team), request, Json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+    }
+
+    private static async Task<AppLeagueDto> PlayAsync(HttpClient client, MyOrganizationDto team, AppLeagueDto league, string fixtureId, int home, int away)
+    {
+        await StartAsync(client, team, league, fixtureId);
+        return await ResultAsync(client, team, league, fixtureId, home, away);
+    }
+
+    private static async Task StartAsync(HttpClient client, MyOrganizationDto team, AppLeagueDto league, string fixtureId, string? gameId = null)
+    {
+        var response = await client.PostAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{fixtureId}/start", new StartAppFixtureRequest(gameId ?? $"g-{fixtureId}"), Json);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<AppLeagueDto> ResultAsync(HttpClient client, MyOrganizationDto team, AppLeagueDto league, string fixtureId, int home, int away)
+    {
+        var response = await client.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{fixtureId}/result", new AppFixtureResultRequest(home, away), Json);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!;
+    }
+
+    private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/leagues";
+
+    /// <summary>A team whose data holds saved teams t1..tN (mirrored as clubs on save) and one team that isn't saved.</summary>
+    private async Task<(HttpClient Client, MyOrganizationDto Team)> TeamWithSavedTeamsAsync(int count)
+    {
+        var (client, team) = await SignUpTeamAsync();
+        var teams = string.Join(",", Enumerable.Range(1, count).Select(i => $$"""{"id":"t{{i}}","name":"קבוצה {{i}}","saved":true}""").Append("""{"id":"nope","name":"ערב","saved":false}"""));
+        var save = await client.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/workspace", new SaveWorkspaceRequest(0, TeamDocs.Complete($$"""{"teams":[{{teams}}]}""")), Json);
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        return (client, team);
+    }
+
+    private async Task<HttpClient> JoinAsync(HttpClient owner, MyOrganizationDto team, OrgRole role)
+    {
+        var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, role), Json))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+        var client = NewClient();
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "חבר", $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return client;
+    }
+
+    private HttpClient NewClient() => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+
+    private async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync()
+    {
+        var client = NewClient();
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password), Json);
+        response.EnsureSuccessStatusCode();
+        var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (client, Assert.Single((await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!));
+    }
+}
