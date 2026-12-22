@@ -74,7 +74,7 @@ public sealed class PrivacyTests(PickupApiFactory factory) : IClassFixture<Picku
     public async Task APublicPageLeavesOutTheTeamsNotesButTheExportKeepsThem()
     {
         var (owner, team) = await SignUpTeamAsync();
-        var players = """{"players":[{"id":"p1","name":"יוסי","skill":8,"traits":["אל תתנו לו לזרוק"]},{"id":"p2","name":"דני","skill":3}],"games":[]}""";
+        var players = """{"players":[{"id":"p1","name":"יוסי","skill":8,"traits":["אל תתנו לו לזרוק"]},{"id":"p2","name":"דני","skill":3}],"games":[{"id":"g1","status":"live","home":{"playerIds":["p1"]},"away":{"playerIds":["p2"]},"events":[]}]}""";
         (await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/workspace", new SaveWorkspaceRequest(0, TeamDocs.Complete(players)), Json)).EnsureSuccessStatusCode();
         var (player, playerId, username) = await JoinAsPlayerAsync(owner, team.Id, "p1");
         (await player.PutAsJsonAsync("/api/v1/account/profile-visibility", new SetProfileVisibilityRequest(true), Json)).EnsureSuccessStatusCode();
@@ -92,6 +92,7 @@ public sealed class PrivacyTests(PickupApiFactory factory) : IClassFixture<Picku
         var card = mine.PlayerData!.Value.GetProperty("players")[0];
         Assert.Equal(8, card.GetProperty("skill").GetInt32());
         Assert.DoesNotContain("דני", mine.PlayerData!.Value.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(1, mine.PlayerData!.Value.GetProperty("games").GetArrayLength()); // a game still being played is theirs too
         Assert.NotEmpty(export.Sessions);
 
         // Hiding the page again takes it offline at once.
@@ -185,5 +186,38 @@ public sealed class PrivacyTests(PickupApiFactory factory) : IClassFixture<Picku
         }
 
         return (client, auth.User.Id, username);
+    }
+}
+
+public sealed class PrivacyClaimTests(PickupApiFactory factory) : IClassFixture<PickupApiFactory>
+{
+    private const string Password = "a-strong-password-1";
+    private static readonly JsonSerializerOptions Json = PickupApiFactory.Json;
+
+    [Fact]
+    public async Task AnUnconfirmedClaimNeitherExportsNorDeletesThatPlayersData()
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, Consent: TestConsent.Adult), Json);
+        var ownerAuth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerAuth.AccessToken);
+        var team = Assert.Single((await client.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!);
+        var players = """{"players":[{"id":"p1","name":"יוסי","skill":8}],"games":[]}""";
+        (await client.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/workspace", new SaveWorkspaceRequest(0, TeamDocs.Complete(players)), Json)).EnsureSuccessStatusCode();
+        (await client.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/photos/p1", new SetPlayerPhotoRequest("data:image/jpeg;base64,a"), Json)).EnsureSuccessStatusCode();
+        var invite = (await (await client.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
+
+        var claimant = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var joined = await claimant.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(invite.Token, "מתחזה", $"u{Guid.NewGuid():N}"[..14], Password, TestConsent.Adult), Json);
+        claimant.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await joined.Content.ReadFromJsonAsync<AuthResponse>(Json))!.AccessToken);
+        (await claimant.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+
+        var export = (await claimant.GetFromJsonAsync<AccountExportDto>("/api/v1/account/export", Json))!;
+        Assert.Null(Assert.Single(export.Teams).PlayerData);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await claimant.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<PickupDbContext>().TeamPlayerPhotos.AnyAsync(p => p.OrganizationId == team.Id && p.PlayerRef == "p1"));
     }
 }

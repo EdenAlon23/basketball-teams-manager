@@ -71,11 +71,13 @@ internal sealed class AccountService(
         foreach (var m in await accounts.ListMembershipsAsync(userId, ct))
         {
             System.Text.Json.JsonElement? playerData = null;
-            if (m.PlayerRef is not null && await workspaces.GetAsync(m.OrganizationId, ct) is { } workspace)
+            // Only a link a manager confirmed: an unconfirmed claim could name someone else's card.
+            if (m.PlayerRef is not null && m.PlayerApproved && await workspaces.GetAsync(m.OrganizationId, ct) is { } workspace)
             {
                 var photo = await workspaces.GetPhotoAsync(m.OrganizationId, m.PlayerRef, ct);
-                // The same cut as the public page, but with everything the team keeps on this player's card.
-                playerData = ProfileService.Redact(workspace.Data, m.PlayerRef, photo?.DataUrl, keepTeamNotes: true);
+                // The same cut as the public page, but with everything the team keeps on this player's card and every
+                // game they are in, finished or not.
+                playerData = ProfileService.Redact(workspace.Data, m.PlayerRef, photo?.DataUrl, keepTeamNotes: true, finishedOnly: false);
             }
 
             teams.Add(new AccountExportTeamDto(m.OrganizationName, m.Role.ToString(), m.JoinedAt, m.PlayerRef, m.PlayerApproved, playerData));
@@ -129,7 +131,8 @@ internal sealed class AccountService(
         }
 
         var photos = memberships
-            .Where(m => m.PlayerRef is not null && !soleMemberTeams.Contains(m.OrganizationId))
+            // Only the photo of a player confirmed as this person: an unconfirmed claim may be someone else.
+            .Where(m => m.PlayerRef is not null && m.PlayerApproved && !soleMemberTeams.Contains(m.OrganizationId))
             .Select(m => (m.OrganizationId, m.PlayerRef!))
             .ToList();
         await accounts.DeleteUserAsync(userId, photos, soleMemberTeams, ct);

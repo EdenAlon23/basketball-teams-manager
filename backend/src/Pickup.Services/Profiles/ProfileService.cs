@@ -45,9 +45,10 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
     /// Keeps only what this player's profile needs: their player record and photo, and their finished games with
     /// rosters cut to them and other players' event ids removed. Team totals stay (scores, wins), names of others go.
     /// The team's own notes on the player (the 1-10 rating used to split teams, and the scouting traits others wrote)
-    /// stay inside the team: they go only into the player's own data export (<paramref name="keepTeamNotes"/>).
+    /// stay inside the team: they go only into the player's own data export (<paramref name="keepTeamNotes"/>), which
+    /// also takes games that are not finished yet (<paramref name="finishedOnly"/> false).
     /// </summary>
-    internal static JsonElement? Redact(string json, string playerRef, string? photoDataUrl = null, bool keepTeamNotes = false)
+    internal static JsonElement? Redact(string json, string playerRef, string? photoDataUrl = null, bool keepTeamNotes = false, bool finishedOnly = true)
     {
         if (JsonNode.Parse(json) is not JsonObject root)
         {
@@ -85,7 +86,7 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
         var games = new JsonArray();
         foreach (var g in Items(root["games"]))
         {
-            if (g is not JsonObject game || Str(game["status"]) != "final" || !(OnSide(game["home"], playerRef) || OnSide(game["away"], playerRef)))
+            if (g is not JsonObject game || (finishedOnly && Str(game["status"]) != "final") || !(OnSide(game["home"], playerRef) || OnSide(game["away"], playerRef)))
             {
                 continue;
             }
