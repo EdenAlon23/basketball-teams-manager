@@ -20,8 +20,10 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
     public async Task<PublicProfileDto> GetPublicAsync(string username, CancellationToken ct)
     {
         var user = string.IsNullOrWhiteSpace(username) || username.Length > 64 ? null : await users.GetByUsernameAsync(AuthService.NormalizeUsername(username.Trim()), ct);
-        var linked = user is null ? [] : (await organizations.ListForUserAsync(user.Id, ct)).Where(m => m.PlayerRef is not null && m.PlayerApproved).ToList();
-        // A login that never said "this is me" in any team has nothing to show: answer as if it did not exist.
+        // Only the person can make their page public (never a manager's approval alone), and never under 18.
+        var visible = user is { ProfileIsPublic: true, IsMinor: false } && user.HasCurrentConsent;
+        var linked = !visible ? [] : (await organizations.ListForUserAsync(user!.Id, ct)).Where(m => m.PlayerRef is not null && m.PlayerApproved).ToList();
+        // A hidden page, or a login that never said "this is me" in any team, answers as if it did not exist.
         if (user is null || linked.Count == 0)
         {
             throw new NotFoundException("Profile", username);
@@ -42,8 +44,11 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
     /// <summary>
     /// Keeps only what this player's profile needs: their player record and photo, and their finished games with
     /// rosters cut to them and other players' event ids removed. Team totals stay (scores, wins), names of others go.
+    /// The team's own notes on the player (the 1-10 rating used to split teams, and the scouting traits others wrote)
+    /// stay inside the team: they go only into the player's own data export (<paramref name="keepTeamNotes"/>), which
+    /// also takes games that are not finished yet (<paramref name="finishedOnly"/> false).
     /// </summary>
-    internal static JsonElement? Redact(string json, string playerRef, string? photoDataUrl = null)
+    internal static JsonElement? Redact(string json, string playerRef, string? photoDataUrl = null, bool keepTeamNotes = false, bool finishedOnly = true)
     {
         if (JsonNode.Parse(json) is not JsonObject root)
         {
@@ -53,9 +58,17 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
         var players = new JsonArray();
         foreach (var p in Items(root["players"]))
         {
-            if (Str(p?["id"]) == playerRef)
+            if (Str(p?["id"]) == playerRef && p!.DeepClone() is JsonObject card)
             {
-                players.Add(p!.DeepClone());
+                if (!keepTeamNotes)
+                {
+                    foreach (var note in TeamNotes)
+                    {
+                        card.Remove(note);
+                    }
+                }
+
+                players.Add(card);
             }
         }
 
@@ -73,7 +86,7 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
         var games = new JsonArray();
         foreach (var g in Items(root["games"]))
         {
-            if (g is not JsonObject game || Str(game["status"]) != "final" || !(OnSide(game["home"], playerRef) || OnSide(game["away"], playerRef)))
+            if (g is not JsonObject game || (finishedOnly && Str(game["status"]) != "final") || !(OnSide(game["home"], playerRef) || OnSide(game["away"], playerRef)))
             {
                 continue;
             }
@@ -110,6 +123,9 @@ internal sealed class ProfileService(IUserRepository users, IOrganizationReposit
         var result = new JsonObject { ["players"] = players, ["games"] = games, ["photos"] = photos };
         return JsonSerializer.SerializeToElement(result);
     }
+
+    /// <summary>Fields of a player card that are the team's view of the player, not the player's own stats.</summary>
+    private static readonly string[] TeamNotes = ["skill", "traits"];
 
     private static JsonArray Items(JsonNode? node) => node as JsonArray ?? [];
 
