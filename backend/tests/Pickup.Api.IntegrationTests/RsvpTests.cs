@@ -44,7 +44,7 @@ public sealed class RsvpTests(PickupApiFactory factory) : IClassFixture<PickupAp
         Assert.Null(anon.OrganizationId);
 
         var guest = NewClient();
-        var reg = await guest.PostAsJsonAsync("/api/v1/auth/rsvp/register", new RsvpRegisterRequest(token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await guest.PostAsJsonAsync("/api/v1/auth/rsvp/register", new RsvpRegisterRequest(token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.Created, reg.StatusCode);
         guest.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!.AccessToken);
         var joined = Assert.Single((await guest.GetFromJsonAsync<List<MyOrganizationDto>>("/api/v1/organizations/mine", Json))!);
@@ -94,7 +94,7 @@ public sealed class RsvpTests(PickupApiFactory factory) : IClassFixture<PickupAp
 
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/nights/n3/rsvp-link")).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await NewClient().GetAsync($"/api/v1/rsvp?token={second}")).StatusCode);
-        var reg = await NewClient().PostAsJsonAsync("/api/v1/auth/rsvp/register", new RsvpRegisterRequest(second, "דני", $"dani{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await NewClient().PostAsJsonAsync("/api/v1/auth/rsvp/register", new RsvpRegisterRequest(second, "דני", $"dani{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, reg.StatusCode);
         Assert.False((await owner.GetFromJsonAsync<RsvpBoardDto>($"/api/v1/organizations/{team.Id}/nights/n3/rsvps", Json))!.Link!.Active);
     }
@@ -111,7 +111,7 @@ public sealed class RsvpTests(PickupApiFactory factory) : IClassFixture<PickupAp
         var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
             .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
         var player = NewClient();
-        var reg = await player.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await player.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, "דני", $"dani{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         player.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!.AccessToken);
         return player;
     }
@@ -121,7 +121,7 @@ public sealed class RsvpTests(PickupApiFactory factory) : IClassFixture<PickupAp
     private async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync()
     {
         var client = NewClient();
-        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, Consent: TestConsent.Adult), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
