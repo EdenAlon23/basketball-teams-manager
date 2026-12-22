@@ -153,6 +153,14 @@ internal sealed class WorkspaceService(
             workspace.UpdatedByUserId = null;
             workspace.UpdatedByName = LeagueMoveName;
             using var document = JsonDocument.Parse(workspace.Data);
+
+            // Data last saved before players and saved teams had rows of their own gets them first, so the leagues
+            // point at the real teams and their events at the real players.
+            await unitOfWork.InTransactionAsync(async () =>
+            {
+                await MirrorAsync(organizationId, document.RootElement, ct);
+                await unitOfWork.SaveChangesAsync(ct);
+            }, ct);
             problems.AddRange((await MoveLeaguesAsync(workspace, document.RootElement, mayCreate: true, ct)).Select(p => $"Team {organizationId}: {p}"));
             await unitOfWork.SaveChangesAsync(ct);
         }
