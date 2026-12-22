@@ -1,0 +1,66 @@
+name: Uptime
+
+# Checks once an hour that the site loads and that the API answers with its database reachable (through the site's
+# /api rewrite, so the whole path a phone uses is tested). On failure the run fails and one open issue labelled
+# "uptime" says so; the next good run closes it.
+#
+# Hourly, not more often: the API runs on Render's free plan, which sleeps after 15 idle minutes and counts the
+# hours it is awake. A check wakes it (the first answer can take about a minute, hence the long timeout).
+# Scheduled runs only start from the default branch.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+env:
+  SITE: https://basketball-teams-manager.vercel.app
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Site loads
+        id: site
+        continue-on-error: true
+        run: curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 10 --output /dev/null "$SITE/"
+
+      - name: API and database answer
+        id: api
+        continue-on-error: true
+        run: |
+          body=$(curl --fail --silent --show-error --max-time 120 --retry 3 --retry-delay 20 --retry-all-errors "$SITE/api/v1/health/ready")
+          echo "$body"
+          echo "$body" | grep -q '"status":"Healthy"'
+
+      - name: Open or close the uptime issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_OK: ${{ steps.site.outcome }}
+          API_OK: ${{ steps.api.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=uptime&state=open" --jq '.[0].number // empty')
+          if [ "$SITE_OK" = success ] && [ "$API_OK" = success ]; then
+            if [ -n "$open" ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="Back up: $RUN_URL" > /dev/null
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$open" -f state=closed > /dev/null
+            fi
+            exit 0
+          fi
+          msg="Down at $(date -u +%FT%TZ): site=$SITE_OK, api+database=$API_OK. $RUN_URL"
+          if [ -n "$open" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="$msg" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="The app is down" -f body="$msg" -f 'labels[]=uptime' > /dev/null
+          fi
+          exit 1
