@@ -203,16 +203,18 @@ internal sealed partial class AppLeagueService
             };
             if (f.GameId is not null && context.Games.TryGetValue(f.GameId, out var played))
             {
-                var gameEvents = ImportEvents(context, fixture, played.Game);
-                events.AddRange(gameEvents);
-                fixture.GameState = StateOf(played.Raw);
-                var score = GameScore.Of(gameEvents, competition.Scoring);
+                // A game played with the fixture's sides the other way round is turned to the fixture's sides: the
+                // server keeps a game's home as its fixture's home (state saves check it, finish scores by it).
                 var flipped = played.Game.Home.TeamId != f.HomeTeamId;
+                var gameEvents = ImportEvents(context, fixture, played.Game, flipped);
+                events.AddRange(gameEvents);
+                fixture.GameState = StateOf(played.Raw, flipped);
+                var score = GameScore.Of(gameEvents, competition.Scoring);
                 if (played.Game.Status == "final")
                 {
                     fixture.Status = FixtureStatus.Final;
-                    fixture.HomeScore = flipped ? score.Away : score.Home;
-                    fixture.AwayScore = flipped ? score.Home : score.Away;
+                    fixture.HomeScore = score.Home;
+                    fixture.AwayScore = score.Away;
                     fixture.FinalizedAt = played.Game.EndedAt is { } ended ? DateTimeOffset.FromUnixTimeMilliseconds((long)ended) : clock.UtcNow;
                 }
                 else
@@ -276,7 +278,7 @@ internal sealed partial class AppLeagueService
         return result;
     }
 
-    private static List<GameEvent> ImportEvents(ImportContext context, Fixture fixture, DocGame game)
+    private static List<GameEvent> ImportEvents(ImportContext context, Fixture fixture, DocGame game, bool flipped)
     {
         var events = new List<GameEvent>(game.Events.Count);
         foreach (var e in game.Events.Take(GameEvent.MaxPerFixture))
@@ -291,7 +293,7 @@ internal sealed partial class AppLeagueService
             {
                 Id = id,
                 FixtureId = fixture.Id,
-                Side = e.Side == "away" ? Side.Away : Side.Home,
+                Side = (e.Side == "away") != flipped ? Side.Away : Side.Home,
                 PlayerRef = e.PlayerId is { Length: > 0 and <= Player.MaxAppRefLength } ? e.PlayerId : null,
                 PlayerId = e.PlayerId is not null && context.Players!.TryGetValue(e.PlayerId, out var playerId) ? playerId : null,
                 Kind = kind,
@@ -348,11 +350,18 @@ internal sealed partial class AppLeagueService
         return games;
     }
 
-    /// <summary>The game as the app keeps it, without its events (those are rows now).</summary>
-    private static string StateOf(JsonElement game)
+    /// <summary>The game as the app keeps it, without its events (those are rows now), and turned to the fixture's sides.</summary>
+    private static string StateOf(JsonElement game, bool flipped)
     {
         var node = JsonNode.Parse(game.GetRawText())!.AsObject();
         node["events"] = new JsonArray();
+        if (flipped)
+        {
+            var home = node["home"]?.DeepClone();
+            node["home"] = node["away"]?.DeepClone();
+            node["away"] = home;
+        }
+
         return node.ToJsonString();
     }
 
