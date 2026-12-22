@@ -18,6 +18,7 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         b.ToTable(t => t.HasCheckConstraint("ck_users_login", "\"Email\" IS NOT NULL OR \"Username\" IS NOT NULL"));
         b.Property(u => u.FullName).HasMaxLength(100).IsRequired();
         b.Property(u => u.PasswordHash).HasMaxLength(200).IsRequired();
+        b.Property(u => u.PrivacyPolicyVersion).HasMaxLength(PrivacyPolicy.MaxVersionLength);
     }
 }
 
@@ -81,7 +82,7 @@ internal sealed class InvitationConfiguration : IEntityTypeConfiguration<Invitat
         b.HasIndex(i => i.TokenHash).IsUnique();
         b.HasIndex(i => new { i.OrganizationId, i.AcceptedAt });
         b.HasOne(i => i.Organization).WithMany().HasForeignKey(i => i.OrganizationId).OnDelete(DeleteBehavior.Cascade);
-        b.HasOne<User>().WithMany().HasForeignKey(i => i.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<User>().WithMany().HasForeignKey(i => i.CreatedByUserId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -113,7 +114,7 @@ internal sealed class NightRsvpLinkConfiguration : IEntityTypeConfiguration<Nigh
         // Two people joining through one link at once must not both pass the join limit.
         b.Property<uint>("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
         b.HasOne<Organization>().WithMany().HasForeignKey(l => l.OrganizationId).OnDelete(DeleteBehavior.Cascade);
-        b.HasOne<User>().WithMany().HasForeignKey(l => l.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<User>().WithMany().HasForeignKey(l => l.CreatedByUserId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 
