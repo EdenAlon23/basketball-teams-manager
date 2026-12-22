@@ -54,7 +54,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal(0, empty!.Version);
         Assert.Null(empty.Data);
 
-        var data = JsonElement.Parse("""{"players":[{"id":"p1","name":"רוי"}],"nights":[]}""");
+        var data = TeamDocs.Complete("""{"players":[{"id":"p1","name":"רוי"}],"nights":[]}""");
         var saved = await client.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         var v1 = (await saved.Content.ReadFromJsonAsync<WorkspaceDto>(Json))!;
@@ -78,7 +78,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var (first, firstTeam) = await SignUpTeamAsync();
         var (second, secondTeam) = await SignUpTeamAsync();
         var url = $"/api/v1/organizations/{firstTeam.Id}/workspace";
-        var data = JsonElement.Parse("""{"secret":"first team"}""");
+        var data = TeamDocs.Complete("""{"secret":"first team"}""");
         (await first.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, data), Json)).EnsureSuccessStatusCode();
 
         Assert.Equal(HttpStatusCode.NotFound, (await second.GetAsync(url)).StatusCode);
@@ -110,7 +110,7 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
             // A player sees the team's data and can record games in it.
             var url = $"/api/v1/organizations/{team.Id}/workspace";
             var current = (await member.GetFromJsonAsync<WorkspaceDto>(url, Json))!;
-            var data = JsonElement.Parse("""{"x":1}""");
+            var data = TeamDocs.Complete("""{"x":1}""");
             Assert.Equal(HttpStatusCode.OK, (await member.PutAsJsonAsync(url, new SaveWorkspaceRequest(current.Version, data), Json)).StatusCode);
         }
 
@@ -124,9 +124,9 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     public async Task AnInviteLinkCreatesAProfileThatLinksToAPlayerAndSharesOnlyThatPlayer()
     {
         var (owner, team) = await SignUpTeamAsync();
-        var data = JsonElement.Parse("""
+        var data = TeamDocs.Complete("""
             {"players":[{"id":"p1","name":"יוסי"},{"id":"p2","name":"דני"}],
-             "photos":{"p1":"data:a","p2":"data:b"},
+             "photos":{"p1":"data:image/jpeg;base64,a","p2":"data:image/jpeg;base64,b"},
              "nights":[{"id":"n1","attendeeIds":["p1","p2"]}],
              "games":[
                {"id":"g1","status":"final","home":{"teamId":"t1","name":"A","playerIds":["p1"]},"away":{"teamId":"t2","name":"B","playerIds":["p2"]},
@@ -171,6 +171,9 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         var games = shared.Data!.Value.GetProperty("games");
         Assert.Equal(1, games.GetArrayLength());
         Assert.Equal(2, games[0].GetProperty("events").GetArrayLength()); // team totals stay: the score is still 2-3
+        var photos = shared.Data!.Value.GetProperty("photos"); // photos live in their own table now; only this player's is shared
+        Assert.Equal("data:image/jpeg;base64,a", photos.GetProperty("p1").GetString());
+        Assert.False(photos.TryGetProperty("p2", out _));
 
         // The profile signs in again with its username and password on any device.
         var again = await NewClient().PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(username, Password), Json);
@@ -186,9 +189,9 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
     public async Task AnApprovedPlayerBelongsToThatPersonOnly()
     {
         var (owner, team) = await SignUpTeamAsync();
-        var players = """{"players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}],"photos":{"p1":"data:a"},"games":[]}""";
+        var players = """{"players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}],"photos":{"p1":"data:image/jpeg;base64,a"},"games":[]}""";
         var url = $"/api/v1/organizations/{team.Id}/workspace";
-        (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, JsonElement.Parse(players)), Json)).EnsureSuccessStatusCode();
+        (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(0, TeamDocs.Complete(players)), Json)).EnsureSuccessStatusCode();
         var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, OrgRole.Player), Json))
             .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
         var (a, aId) = await RegisterAsync(link.Token, "אבי");
@@ -207,38 +210,38 @@ public sealed class TeamAccountTests(PickupApiFactory factory) : IClassFixture<P
         // While pending, others may still edit p1; once approved, only A may.
         var v = (await b.GetFromJsonAsync<WorkspaceDto>(url, Json))!.Version;
         var renamed = players.Replace("\"name\":\"A\"", "\"name\":\"AA\"", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamed)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(renamed)), Json)).StatusCode);
         (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
         v++;
         links = (await b.GetFromJsonAsync<List<PlayerLinkDto>>($"/api/v1/organizations/{team.Id}/player-links", Json))!;
         Assert.Equal(2, links.Count);
         Assert.DoesNotContain(links, l => l.PlayerRef == "p1" && l.UserId != aId);
         Assert.Equal(HttpStatusCode.Conflict, (await b.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(players)), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamed.Replace("data:a", "data:x", StringComparison.Ordinal))), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(players)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(players)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(renamed.Replace("data:image/jpeg;base64,a", "data:image/jpeg;base64,x", StringComparison.Ordinal))), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(players)), Json)).StatusCode);
         v++;
 
         // Other parts of the data stay open to everyone; removing A's player takes a team manager.
         var withGame = players.Replace("\"games\":[]", "\"games\":[{\"id\":\"g1\"}]", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withGame)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(withGame)), Json)).StatusCode);
         v++;
         var withoutA = """{"players":[{"id":"p2","name":"B"}],"photos":{},"games":[]}""";
-        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withoutA)), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withoutA)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await b.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(withoutA)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(withoutA)), Json)).StatusCode);
         v++;
 
         // A member whose own player is approved edits only that one (A may add a player, not change another),
         // but a team manager keeps editing the players nobody owns, own player or not (Eden, 2026-12-20).
         var withNew = withoutA.Replace("[{\"id\":\"p2\",\"name\":\"B\"}]", "[{\"id\":\"p2\",\"name\":\"B\"},{\"id\":\"p3\",\"name\":\"C\"}]", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(withNew)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(withNew)), Json)).StatusCode);
         v++;
         var renamedNew = withNew.Replace("\"name\":\"C\"", "\"name\":\"CC\"", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedNew)), Json)).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedNew)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await a.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(renamedNew)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(renamedNew)), Json)).StatusCode);
         v++;
         var renamedOwn = renamedNew.Replace("\"name\":\"B\"", "\"name\":\"BB\"", StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, JsonElement.Parse(renamedOwn)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(url, new SaveWorkspaceRequest(v, TeamDocs.Complete(renamedOwn)), Json)).StatusCode);
 
         // A manager can unlink a member, who can then pick again.
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}")).StatusCode);

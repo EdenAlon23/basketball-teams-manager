@@ -8,6 +8,15 @@ public sealed record WorkspaceDto(long Version, JsonElement? Data, DateTimeOffse
 /// <summary>BaseVersion is the version the client last read; the save is refused (409) if someone saved since.</summary>
 public sealed record SaveWorkspaceRequest(long BaseVersion, JsonElement Data);
 
+/// <summary>An earlier copy of the team's data, listed without its content.</summary>
+public sealed record WorkspaceSnapshotDto(Guid Id, long Version, DateTimeOffset SavedAt, string SavedByName, int SizeBytes);
+
+/// <summary>Puts an earlier copy back as a new version. BaseVersion guards against a save in between, as in a save.</summary>
+public sealed record RestoreWorkspaceRequest(long BaseVersion);
+
+/// <summary>Sets a player's photo: a JPEG data URL (data:image/jpeg;base64,...), as the app makes it.</summary>
+public sealed record SetPlayerPhotoRequest(string DataUrl);
+
 /// <summary>Who records a game. Active is false once the holder stopped sending heartbeats.</summary>
 public sealed record GameRecorderDto(string GameId, Guid UserId, string DisplayName, DateTimeOffset HeartbeatAt, bool Active);
 

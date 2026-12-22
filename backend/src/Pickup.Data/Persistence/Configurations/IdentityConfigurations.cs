@@ -139,6 +139,33 @@ internal sealed class TeamWorkspaceConfiguration : IEntityTypeConfiguration<Team
         b.HasKey(w => w.OrganizationId);
         b.Property(w => w.Data).HasColumnType("jsonb").IsRequired();
         b.Property(w => w.Version).IsConcurrencyToken();
+        b.Property(w => w.UpdatedByName).HasMaxLength(200).IsRequired();
         b.HasOne<Organization>().WithOne().HasForeignKey<TeamWorkspace>(w => w.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(w => w.UpdatedByUserId).OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
+internal sealed class TeamWorkspaceSnapshotConfiguration : IEntityTypeConfiguration<TeamWorkspaceSnapshot>
+{
+    public void Configure(EntityTypeBuilder<TeamWorkspaceSnapshot> b)
+    {
+        b.ToTable("team_workspace_snapshots");
+        b.HasKey(s => s.Id);
+        b.Property(s => s.Data).HasColumnType("jsonb").IsRequired();
+        b.Property(s => s.SavedByName).HasMaxLength(200).IsRequired();
+        b.HasIndex(s => new { s.OrganizationId, s.TakenAt });
+        b.HasOne<Organization>().WithMany().HasForeignKey(s => s.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class TeamPlayerPhotoConfiguration : IEntityTypeConfiguration<TeamPlayerPhoto>
+{
+    public void Configure(EntityTypeBuilder<TeamPlayerPhoto> b)
+    {
+        b.ToTable("team_player_photos");
+        b.HasKey(p => new { p.OrganizationId, p.PlayerRef });
+        b.Property(p => p.PlayerRef).HasMaxLength(64);
+        b.Property(p => p.DataUrl).HasMaxLength(TeamPlayerPhoto.MaxLength).IsRequired();
+        b.HasOne<Organization>().WithMany().HasForeignKey(p => p.OrganizationId).OnDelete(DeleteBehavior.Cascade);
     }
 }

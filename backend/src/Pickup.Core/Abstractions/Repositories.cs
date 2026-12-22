@@ -103,4 +103,22 @@ public interface IWorkspaceRepository
     Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct);
 
     void Add(TeamWorkspace workspace);
+
+    /// <summary>The team's earlier copies, newest first.</summary>
+    Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
+
+    Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct);
+
+    void AddSnapshot(TeamWorkspaceSnapshot snapshot);
+
+    void RemoveSnapshot(TeamWorkspaceSnapshot snapshot);
+
+    /// <summary>Every player photo of the team (tracked, so a save can change them).</summary>
+    Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct);
+
+    Task<TeamPlayerPhoto?> GetPhotoAsync(Guid organizationId, string playerRef, CancellationToken ct);
+
+    void AddPhoto(TeamPlayerPhoto photo);
+
+    void RemovePhoto(TeamPlayerPhoto photo);
 }

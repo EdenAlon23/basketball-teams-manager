@@ -3,6 +3,10 @@
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
     <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
+    <PackageReference Include="JsonSchema.Net" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Workspaces\TeamData.schema.json" LogicalName="Pickup.Services.Workspaces.TeamData.schema.json" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Pickup.Core\Pickup.Core.csproj" />

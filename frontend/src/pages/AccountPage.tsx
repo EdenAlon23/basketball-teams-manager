@@ -9,7 +9,7 @@ import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import * as api from '../services/api'
 import { shareText } from '../services/share'
-import { activeTeam, createAndOpenTeam, pushNow, signOutAndClear, switchTeam, useAccount, type SyncState } from '../store/useAccount'
+import { activeTeam, createAndOpenTeam, pushNow, restoreSnapshot, signOutAndClear, switchTeam, useAccount, type SyncState } from '../store/useAccount'
 import { friendlyError, teamNameError } from '../utils/accountValidation'
 
 const ROLE_LABEL = api.ROLE_LABEL
@@ -134,6 +134,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'TeamManager') && <InviteCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <PlayerLinksCard />}
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
+        {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
       </div>
     </>
   )
@@ -218,6 +219,80 @@ function NewTeamForm({ disabled, onCreate }: { disabled: boolean; onCreate: (nam
     </form>
   )
 }
+
+/**
+ * Earlier copies of the team's data, for undoing a bad save (a deleted session, a wrong merge). The server keeps one
+ * copy per hour of activity, the newest ten, and keeps the replaced data whenever a copy is put back.
+ */
+function HistoryCard({ team }: { team: api.MyTeam }) {
+  const toast = useToast((s) => s.show)
+  const version = useAccount((s) => s.version)
+  const [copies, setCopies] = useState<api.WorkspaceSnapshot[] | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api
+      .listWorkspaceSnapshots(team.id)
+      .then((list) => live && setCopies(list))
+      .catch((e: unknown) => live && toast(errorText(e)))
+    return () => {
+      live = false
+    }
+  }, [team.id, version, toast])
+
+  const restore = async (copy: api.WorkspaceSnapshot) => {
+    setBusy(true)
+    try {
+      await restoreSnapshot(copy.id)
+      toast(`הנתונים הוחזרו למצב של ${when(copy.savedAt)}`)
+    } catch (e) {
+      toast(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card p-5 md:col-span-2" aria-labelledby="history-title">
+      <h2 id="history-title" className="mb-1 text-lg font-bold">
+        גרסאות קודמות
+      </h2>
+      <p className="mb-3 text-sm text-muted">
+        השרת שומר עותק של נתוני הקבוצה פעם בשעה של פעילות (עשרת האחרונים). אם משהו נמחק או השתבש, אפשר להחזיר עותק. הנתונים הנוכחיים נשמרים גם הם כעותק, כך
+        שאפשר לבטל את ההחזרה. שחקנים שאושרו לחברים אחרים והתמונות נשארים כמו שהם עכשיו.
+      </p>
+      {copies === null ? (
+        <p className="text-sm text-muted">טוען…</p>
+      ) : copies.length === 0 ? (
+        <p className="text-sm text-muted">עוד אין עותקים. העותק הראשון נשמר בשמירה הבאה.</p>
+      ) : (
+        <ul className="grid gap-2">
+          {copies.map((copy) => (
+            <li key={copy.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-panel-2 px-3 py-2">
+              <span>
+                <span className="font-semibold">{when(copy.savedAt)}</span>
+                {copy.savedByName && <span className="text-sm text-muted"> · נשמר על ידי {copy.savedByName}</span>}
+              </span>
+              <ConfirmButton
+                label="החזרה"
+                className="btn"
+                title="להחזיר את העותק הזה?"
+                body={`נתוני הקבוצה יחזרו למצב של ${when(copy.savedAt)} בכל הטלפונים. מה שנשמר מאז נשאר בעותק, ואפשר לחזור אליו מכאן.`}
+                confirmLabel="החזרה"
+                onConfirm={() => {
+                  if (!busy) void restore(copy)
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+const when = (iso: string) => new Date(iso).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })
 
 /** Members and their roles. Admins change roles below their own; the owner changes anyone. */
 function MembersCard({ team }: { team: api.MyTeam }) {

@@ -32,6 +32,8 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<GameEvent> GameEvents => Set<GameEvent>();
     public DbSet<PlayerMinutes> PlayerMinutes => Set<PlayerMinutes>();
     public DbSet<TeamWorkspace> TeamWorkspaces => Set<TeamWorkspace>();
+    public DbSet<TeamWorkspaceSnapshot> TeamWorkspaceSnapshots => Set<TeamWorkspaceSnapshot>();
+    public DbSet<TeamPlayerPhoto> TeamPlayerPhotos => Set<TeamPlayerPhoto>();
 
     Task IUnitOfWork.SaveChangesAsync(CancellationToken ct) => SaveChangesAsync(ct);
 

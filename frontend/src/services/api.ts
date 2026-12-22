@@ -62,6 +62,17 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return (await res.json()) as T
 }
 
+/** Like request, for calls that answer 204 with no body. */
+async function requestVoid(path: string, init: RequestInit = {}): Promise<void> {
+  let res = await send(path, init)
+  if (res.status === 401) {
+    const refreshed = await refreshSession()
+    if (refreshed === 'down') throw new ApiError(0, 'השרת לא זמין')
+    if (refreshed === 'ok') res = await send(path, init)
+  }
+  if (!res.ok) throw await readError(res)
+}
+
 async function authenticate(path: string, body: unknown): Promise<AccountUser> {
   const res = await send(path, { method: 'POST', body: JSON.stringify(body) }, false)
   if (!res.ok) throw await readError(res)
@@ -291,6 +302,32 @@ export const getWorkspace = (teamId: string) => request<Workspace>(`/organizatio
 
 export const saveWorkspace = (teamId: string, baseVersion: number, data: unknown) =>
   request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`, { method: 'PUT', ...json({ baseVersion, data }) })
+
+const photoPath = (teamId: string, playerId: string) => `/organizations/${encodeURIComponent(teamId)}/photos/${encodeURIComponent(playerId)}`
+
+/** Player photos are saved one by one, apart from the team's data; they come back inside it on every load. */
+export const setPlayerPhoto = (teamId: string, playerId: string, dataUrl: string) =>
+  requestVoid(photoPath(teamId, playerId), { method: 'PUT', ...json({ dataUrl }) })
+
+export const removePlayerPhoto = (teamId: string, playerId: string) => requestVoid(photoPath(teamId, playerId), { method: 'DELETE' })
+
+/** An earlier copy of the team's data (kept at most hourly; the newest ten stay). Team manager and up. */
+export interface WorkspaceSnapshot {
+  id: string
+  version: number
+  savedAt: string
+  savedByName: string
+  sizeBytes: number
+}
+
+export const listWorkspaceSnapshots = (teamId: string) => request<WorkspaceSnapshot[]>(`/organizations/${encodeURIComponent(teamId)}/workspace/snapshots`)
+
+/** Puts a copy back as a new version; the server keeps the replaced data as a copy too, so this can be undone. */
+export const restoreWorkspaceSnapshot = (teamId: string, snapshotId: string, baseVersion: number) =>
+  request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace/snapshots/${encodeURIComponent(snapshotId)}/restore`, {
+    method: 'POST',
+    ...json({ baseVersion }),
+  })
 
 // ---- session RSVP links ("are you coming?") ----
 

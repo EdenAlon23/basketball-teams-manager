@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Pickup.Core.Abstractions;
 using Pickup.Core.Dtos;
@@ -16,10 +17,28 @@ public interface IWorkspaceService
     Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct);
 
     Task<WorkspaceDto> SaveAsync(Guid userId, Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct);
+
+    /// <summary>The earlier copies a team manager can put back, newest first.</summary>
+    Task<IReadOnlyList<WorkspaceSnapshotDto>> ListSnapshotsAsync(Guid userId, Guid organizationId, CancellationToken ct);
+
+    /// <summary>Puts an earlier copy back as a new version; the replaced data is kept as a copy, so it can be undone.</summary>
+    Task<WorkspaceDto> RestoreAsync(Guid userId, Guid organizationId, Guid snapshotId, RestoreWorkspaceRequest request, CancellationToken ct);
+
+    /// <summary>Sets (or, with null, removes) one player's photo, by the same rules as editing that player.</summary>
+    Task SetPhotoAsync(Guid userId, Guid organizationId, string playerRef, string? dataUrl, CancellationToken ct);
 }
 
-internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganizationRepository organizations, IOrgAccess access, IUnitOfWork unitOfWork, IClock clock) : IWorkspaceService
+internal sealed class WorkspaceService(
+    IWorkspaceRepository workspaces,
+    IOrganizationRepository organizations,
+    IUserRepository users,
+    IOrgAccess access,
+    IUnitOfWork unitOfWork,
+    IClock clock) : IWorkspaceService
 {
+    /// <summary>Putting an earlier copy back overwrites everyone's latest work, so it is the team manager's call.</summary>
+    public const OrgRole RestoreRole = OrgRole.TeamManager;
+
     /// <summary>
     /// Every member can see and save the team's data: any player may record a game. Who records which game at a
     /// time is settled by the recorder lock (GameRecorderService); finer rules (leagues, members) live in the app.
@@ -31,7 +50,7 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
     {
         await access.RequireAsync(organizationId, userId, ReadRole, ct);
         var workspace = await workspaces.GetAsync(organizationId, ct);
-        return workspace is null ? new WorkspaceDto(0, null, null) : ToDto(workspace);
+        return workspace is null ? new WorkspaceDto(0, null, null) : await ToDtoAsync(workspace, ct);
     }
 
     public async Task<WorkspaceDto> SaveAsync(Guid userId, Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct)
@@ -54,6 +73,12 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
 
         EnsureCollectionsWellFormed(request.Data);
 
+        // Photos travel apart (SetPhotoAsync). A save that still carries them (an app from before) is applied as
+        // photo changes; one without them leaves the photos as they are.
+        var sentPhotos = request.Data.TryGetProperty(PhotosProperty, out var photosElement) ? ReadPhotos(photosElement) : null;
+        var document = WithoutPhotos(request.Data);
+        EnsureMatchesAppSchema(document);
+
         var workspace = await workspaces.GetAsync(organizationId, ct);
         var currentVersion = workspace?.Version ?? 0;
         if (request.BaseVersion != currentVersion)
@@ -61,25 +86,307 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
             throw new ConflictException($"The team data changed on another device (version {currentVersion}). Load it first.");
         }
 
+        var photos = (await workspaces.ListPhotosAsync(organizationId, ct)).ToDictionary(p => p.PlayerRef, StringComparer.Ordinal);
         if (workspace is not null)
         {
-            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, ct);
+            var nextPhotos = sentPhotos ?? photos.ToDictionary(p => p.Key, p => p.Value.DataUrl, StringComparer.Ordinal);
+            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => nextPhotos.GetValueOrDefault(r), ct);
         }
 
+        if (sentPhotos is not null)
+        {
+            ApplyPhotos(organizationId, photos, sentPhotos);
+        }
+
+        var stored = document.GetRawText();
+        var storedSize = Encoding.UTF8.GetByteCount(stored);
+        var saverName = await NameOfAsync(userId, ct);
         if (workspace is null)
         {
             workspace = new TeamWorkspace { OrganizationId = organizationId };
             workspaces.Add(workspace);
         }
+        else
+        {
+            await KeepCopyAsync(workspace, force: false, ct);
+        }
 
+        Write(workspace, stored, storedSize, currentVersion + 1, userId, saverName);
+        await unitOfWork.SaveChangesAsync(ct);
+        return await ToDtoAsync(workspace, ct);
+    }
+
+    public async Task SetPhotoAsync(Guid userId, Guid organizationId, string playerRef, string? dataUrl, CancellationToken ct)
+    {
+        var caller = await access.RequireAsync(organizationId, userId, WriteRole, ct);
+        if (playerRef.Length is 0 or > MaxIdLength)
+        {
+            throw Invalid("playerRef", "Unknown player.");
+        }
+
+        if (dataUrl is not null && !IsPhoto(dataUrl))
+        {
+            throw Invalid("dataUrl", $"A photo is a JPEG data URL of at most {TeamPlayerPhoto.MaxLength} characters.");
+        }
+
+        // The same rules as changing the player in a save: someone's own player is theirs, and below team manager a
+        // member with an approved player of their own changes only that one. A player not saved yet is free.
+        var workspace = await workspaces.GetAsync(organizationId, ct);
+        if (workspace is not null)
+        {
+            using var doc = JsonDocument.Parse(workspace.Data);
+            if (PlayersById(doc.RootElement).ContainsKey(playerRef))
+            {
+                var owner = (await organizations.ListMembersWithPlayerAsync(organizationId, ct))
+                    .FirstOrDefault(m => m.PlayerApproved && m.PlayerRef == playerRef && m.UserId != userId);
+                if (owner is not null)
+                {
+                    throw new ForbiddenException($"Only {owner.FullName} can edit their own player.");
+                }
+
+                if (caller.PlayerApproved && caller.PlayerRef is not null && caller.PlayerRef != playerRef && caller.Role < EditUnclaimedPlayersWithOwnRole)
+                {
+                    throw new ForbiddenException("You can edit only your own player.");
+                }
+            }
+        }
+
+        var photo = await workspaces.GetPhotoAsync(organizationId, playerRef, ct);
+        if (dataUrl is null)
+        {
+            if (photo is not null)
+            {
+                workspaces.RemovePhoto(photo);
+            }
+        }
+        else if (photo is null)
+        {
+            workspaces.AddPhoto(new TeamPlayerPhoto { OrganizationId = organizationId, PlayerRef = playerRef, DataUrl = dataUrl, UpdatedAt = clock.UtcNow });
+        }
+        else if (photo.DataUrl != dataUrl)
+        {
+            photo.DataUrl = dataUrl;
+            photo.UpdatedAt = clock.UtcNow;
+        }
+
+        await unitOfWork.SaveChangesAsync(ct);
+    }
+
+    private const string PhotosProperty = "photos";
+
+    private static bool IsPhoto(string value) =>
+        value.Length <= TeamPlayerPhoto.MaxLength && value.StartsWith(TeamPlayerPhoto.Prefix, StringComparison.Ordinal);
+
+    private static Dictionary<string, string> ReadPhotos(JsonElement photos)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in photos.EnumerateObject())
+        {
+            if (p.Name.Length is 0 or > MaxIdLength || p.Value.ValueKind != JsonValueKind.String || !IsPhoto(p.Value.GetString()!))
+            {
+                throw Invalid("photos", $"/photos/{p.Name}: a photo is a JPEG data URL of at most {TeamPlayerPhoto.MaxLength} characters.");
+            }
+
+            map[p.Name] = p.Value.GetString()!;
+        }
+
+        return map;
+    }
+
+    /// <summary>The photos a save from an older app carries: the full set, so a missing one was removed.</summary>
+    private void ApplyPhotos(Guid organizationId, Dictionary<string, TeamPlayerPhoto> current, Dictionary<string, string> sent)
+    {
+        foreach (var (playerRef, photo) in current)
+        {
+            if (!sent.ContainsKey(playerRef))
+            {
+                workspaces.RemovePhoto(photo);
+            }
+        }
+
+        foreach (var (playerRef, dataUrl) in sent)
+        {
+            if (current.TryGetValue(playerRef, out var photo))
+            {
+                if (photo.DataUrl != dataUrl)
+                {
+                    photo.DataUrl = dataUrl;
+                    photo.UpdatedAt = clock.UtcNow;
+                }
+            }
+            else
+            {
+                workspaces.AddPhoto(new TeamPlayerPhoto { OrganizationId = organizationId, PlayerRef = playerRef, DataUrl = dataUrl, UpdatedAt = clock.UtcNow });
+            }
+        }
+    }
+
+    /// <summary>The document as stored: everything but the photos, which live in their own table.</summary>
+    private static JsonElement WithoutPhotos(JsonElement data)
+    {
+        if (!data.TryGetProperty(PhotosProperty, out _))
+        {
+            return data;
+        }
+
+        var node = JsonNode.Parse(data.GetRawText())!.AsObject();
+        node.Remove(PhotosProperty);
+        return JsonElement.Parse(node.ToJsonString());
+    }
+
+    public async Task<IReadOnlyList<WorkspaceSnapshotDto>> ListSnapshotsAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, RestoreRole, ct);
+        return [.. (await workspaces.ListSnapshotsAsync(organizationId, ct)).Select(s => new WorkspaceSnapshotDto(s.Id, s.Version, s.SavedAt, s.SavedByName, s.SizeBytes))];
+    }
+
+    public async Task<WorkspaceDto> RestoreAsync(Guid userId, Guid organizationId, Guid snapshotId, RestoreWorkspaceRequest request, CancellationToken ct)
+    {
+        var caller = await access.RequireAsync(organizationId, userId, RestoreRole, ct);
+        var snapshot = await workspaces.GetSnapshotAsync(organizationId, snapshotId, ct)
+            ?? throw new NotFoundException(nameof(TeamWorkspaceSnapshot), snapshotId);
+        var workspace = await workspaces.GetAsync(organizationId, ct)
+            ?? throw new NotFoundException(nameof(TeamWorkspace), organizationId);
+        if (request.BaseVersion != workspace.Version)
+        {
+            throw new ConflictException($"The team data changed on another device (version {workspace.Version}). Load it first.");
+        }
+
+        var json = await KeepOwnedPlayersAsync(caller, workspace.Data, snapshot.Data, ct);
+        using (var restored = JsonDocument.Parse(json))
+        {
+            // A copy passed the checks when it was saved, but the app's format may have moved on since.
+            // Photos are not part of the copies: they stay as they are now.
+            var document = WithoutPhotos(restored.RootElement);
+            EnsureCollectionsWellFormed(document);
+            EnsureMatchesAppSchema(document);
+            json = document.GetRawText();
+        }
+
+        var size = Encoding.UTF8.GetByteCount(json);
+        if (size > TeamWorkspace.MaxBytes)
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]> { ["data"] = ["Data is too large."] });
+        }
+
+        var name = await NameOfAsync(userId, ct);
+        await KeepCopyAsync(workspace, force: true, ct);
+        Write(workspace, json, size, workspace.Version + 1, userId, name);
+        await unitOfWork.SaveChangesAsync(ct);
+        return await ToDtoAsync(workspace, ct);
+    }
+
+    private void Write(TeamWorkspace workspace, string json, int size, long version, Guid userId, string name)
+    {
         // Version is also the EF concurrency token, so a save racing this one between the read and the write
         // fails with a concurrency error (409) instead of overwriting.
         workspace.Data = json;
         workspace.SizeBytes = size;
-        workspace.Version = currentVersion + 1;
+        workspace.Version = version;
         workspace.UpdatedAt = clock.UtcNow;
-        await unitOfWork.SaveChangesAsync(ct);
-        return ToDto(workspace);
+        workspace.UpdatedByUserId = userId;
+        workspace.UpdatedByName = name;
+    }
+
+    private async Task<string> NameOfAsync(Guid userId, CancellationToken ct) =>
+        (await users.GetByIdAsync(userId, ct))?.FullName ?? string.Empty;
+
+    /// <summary>
+    /// Keeps the version about to be replaced as a copy. The app saves every few seconds during a game, so a copy is
+    /// taken only when the newest one is at least <see cref="TeamWorkspaceSnapshot.Every"/> old (always before a
+    /// restore, so a restore can itself be undone); only the newest <see cref="TeamWorkspaceSnapshot.Keep"/> stay.
+    /// </summary>
+    private async Task KeepCopyAsync(TeamWorkspace current, bool force, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var copies = await workspaces.ListSnapshotsAsync(current.OrganizationId, ct);
+        if (copies.Any(c => c.Version == current.Version) || (!force && copies.Count > 0 && now - copies[0].TakenAt < TeamWorkspaceSnapshot.Every))
+        {
+            return;
+        }
+
+        workspaces.AddSnapshot(new TeamWorkspaceSnapshot
+        {
+            Id = Guid.NewGuid(),
+            OrganizationId = current.OrganizationId,
+            Version = current.Version,
+            Data = current.Data,
+            SizeBytes = current.SizeBytes,
+            SavedAt = current.UpdatedAt,
+            SavedByName = current.UpdatedByName,
+            TakenAt = now,
+        });
+        foreach (var old in copies.Skip(TeamWorkspaceSnapshot.Keep - 1))
+        {
+            workspaces.RemoveSnapshot(old);
+        }
+    }
+
+    /// <summary>
+    /// A restore must not undo what only a player's owner may change: every approved player of another member keeps
+    /// its current record (and comes back if the copy predates it). The rest of the copy is put back as is.
+    /// </summary>
+    private async Task<string> KeepOwnedPlayersAsync(Membership caller, string currentJson, string copyJson, CancellationToken ct)
+    {
+        var owned = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
+            .Where(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId)
+            .Select(m => m.PlayerRef!)
+            .ToHashSet(StringComparer.Ordinal);
+        if (owned.Count == 0)
+        {
+            return copyJson;
+        }
+
+        var current = JsonNode.Parse(currentJson)!.AsObject();
+        var copy = JsonNode.Parse(copyJson)!.AsObject();
+        var nowPlayers = current["players"] as JsonArray ?? [];
+        if (copy["players"] is not JsonArray players)
+        {
+            players = [];
+            copy["players"] = players;
+        }
+
+        foreach (var playerRef in owned)
+        {
+            var now = nowPlayers.OfType<JsonObject>().FirstOrDefault(p => IdOf(p) == playerRef);
+            if (now is null)
+            {
+                continue;
+            }
+
+            var index = players.Select((p, i) => (p, i)).FirstOrDefault(x => x.p is JsonObject o && IdOf(o) == playerRef, (null, -1)).i;
+            if (index >= 0)
+            {
+                players[index] = now.DeepClone();
+            }
+            else
+            {
+                players.Add(now.DeepClone());
+            }
+        }
+
+        return copy.ToJsonString();
+    }
+
+    private static string? IdOf(JsonObject player) =>
+        player["id"] is JsonValue id && id.TryGetValue<string>(out var value) ? value : null;
+
+    /// <summary>The whole document, every field, by the rules the app loads it with (see <see cref="TeamDataSchema"/>).</summary>
+    private static void EnsureMatchesAppSchema(JsonElement data)
+    {
+        // The stored document leaves the photos out (they are checked one by one); the app's schema expects the key.
+        if (!data.TryGetProperty(PhotosProperty, out _))
+        {
+            var node = JsonNode.Parse(data.GetRawText())!.AsObject();
+            node[PhotosProperty] = new JsonObject();
+            data = JsonElement.Parse(node.ToJsonString());
+        }
+
+        var problems = TeamDataSchema.Check(data);
+        if (problems.Count > 0)
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]> { ["data"] = [.. problems] });
+        }
     }
 
     /// <summary>A team manager may remove a member's player from the team, but not change it.</summary>
@@ -104,7 +411,8 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
     /// except its level, which is the coaches'. Below team manager, someone whose own player is approved edits only
     /// that player, and removing anyone else's player takes a team manager. The rest of the document stays free for every member.
     /// </summary>
-    private async Task EnsureOwnPlayersUntouchedAsync(Membership caller, string oldJson, JsonElement next, CancellationToken ct)
+    private async Task EnsureOwnPlayersUntouchedAsync(
+        Membership caller, string oldJson, JsonElement next, Func<string, string?> photoBefore, Func<string, string?> photoAfter, CancellationToken ct)
     {
         var owned = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
             .Where(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId)
@@ -134,7 +442,7 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
             }
 
             var detailsChanged = !EqualIgnoring(was, now, SkillProperty)
-                || !string.Equals(Photo(old.RootElement, playerRef), Photo(next, playerRef), StringComparison.Ordinal);
+                || !string.Equals(photoBefore(playerRef), photoAfter(playerRef), StringComparison.Ordinal);
             if (guarded && detailsChanged)
             {
                 throw new ForbiddenException(ownerName is not null ? $"Only {ownerName} can edit their own player." : "You can edit only your own player.");
@@ -239,14 +547,17 @@ internal sealed class WorkspaceService(IWorkspaceRepository workspaces, IOrganiz
         return map;
     }
 
-    private static string? Photo(JsonElement root, string playerRef) =>
-        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("photos", out var photos) && photos.ValueKind == JsonValueKind.Object && photos.TryGetProperty(playerRef, out var photo)
-            ? photo.GetRawText()
-            : null;
-
-    private static WorkspaceDto ToDto(TeamWorkspace workspace)
+    /// <summary>The document with the team's photos put back in, the shape every app version loads.</summary>
+    private async Task<WorkspaceDto> ToDtoAsync(TeamWorkspace workspace, CancellationToken ct)
     {
-        using var document = JsonDocument.Parse(workspace.Data);
-        return new WorkspaceDto(workspace.Version, document.RootElement.Clone(), workspace.UpdatedAt);
+        var node = JsonNode.Parse(workspace.Data)!.AsObject();
+        var photos = new JsonObject();
+        foreach (var photo in (await workspaces.ListPhotosAsync(workspace.OrganizationId, ct)).OrderBy(p => p.PlayerRef, StringComparer.Ordinal))
+        {
+            photos[photo.PlayerRef] = photo.DataUrl;
+        }
+
+        node[PhotosProperty] = photos;
+        return new WorkspaceDto(workspace.Version, JsonElement.Parse(node.ToJsonString()), workspace.UpdatedAt);
     }
 }

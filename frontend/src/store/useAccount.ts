@@ -28,6 +28,8 @@ interface AccountState {
   pendingChoice: { teamId: string; version: number; data: AppData } | null
   /** Who claimed which player in the active team (approved or waiting for a manager). */
   links: api.PlayerLink[]
+  /** A fingerprint of each photo as the server has it, so a save uploads only the photos that changed. */
+  photoBase: Record<string, string>
 }
 
 const DEBOUNCE_MS = 1500
@@ -46,12 +48,19 @@ export const useAccount = create<AccountState>()(
       lastSyncedAt: null,
       pendingChoice: null,
       links: [],
+      photoBase: {},
     }),
     {
       name: 'pickup:account',
       storage: createJSONStorage(() => localStorage),
       // Only sync bookkeeping is kept on the device; never a token or password.
-      partialize: (s) => ({ activeTeamId: s.activeTeamId, version: s.version, dirty: s.dirty, lastSyncedAt: s.lastSyncedAt }),
+      partialize: (s) => ({
+        activeTeamId: s.activeTeamId,
+        version: s.version,
+        dirty: s.dirty,
+        lastSyncedAt: s.lastSyncedAt,
+        photoBase: s.photoBase,
+      }),
     },
   ),
 )
@@ -106,6 +115,7 @@ function applyToDevice(data: AppData): void {
 }
 
 function clearDevice(): void {
+  set({ photoBase: {} })
   applyToDevice({ version: 1, players: [], teams: [], nights: [], games: [], settings: DEFAULT_SETTINGS, photos: {} })
 }
 
@@ -113,13 +123,79 @@ function parseRemote(ws: api.Workspace): AppData | null {
   if (ws.data === null || ws.data === undefined) return null
   const r = parseAppData(ws.data)
   if (!r.ok) throw new api.ApiError(422, r.error)
+  set({ photoBase: fingerprints(r.data.photos) })
   return r.data
+}
+
+/** FNV-1a over the data URL: enough to notice that a photo changed, without keeping a second copy of it. */
+export function photoFingerprint(dataUrl: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < dataUrl.length; i++) {
+    h ^= dataUrl.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return `${dataUrl.length}:${(h >>> 0).toString(36)}`
+}
+
+function fingerprints(photos: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(photos).map(([id, url]) => [id, photoFingerprint(url)]))
+}
+
+/** Which photos to upload or remove: those that differ from what the server last had. */
+export function photoChanges(local: Record<string, string>, base: Record<string, string>): { upload: [string, string][]; remove: string[] } {
+  const upload = Object.entries(local).filter(([id, url]) => base[id] !== photoFingerprint(url))
+  const remove = Object.keys(base).filter((id) => !(id in local))
+  return { upload, remove }
+}
+
+/** Set when the server has no photo endpoints yet (an older API): photos then travel inside the team's data. */
+let photosInData = false
+
+/**
+ * Sends this phone's photo changes. New and changed photos go before the team's data (a player this member just
+ * added is not saved yet, so its photo is theirs to set); removals go after it, so a manager who deletes another
+ * member's player removes its photo once the player is gone from the saved data, which the server then allows.
+ */
+async function pushPhotos(teamId: string, part: 'upload' | 'remove'): Promise<void> {
+  if (photosInData) return
+  const { upload, remove } = photoChanges(usePhotos.getState().photos, get().photoBase)
+  try {
+    if (part === 'upload') {
+      for (const [id, url] of upload) {
+        await api.setPlayerPhoto(teamId, id, url)
+        set((s) => ({ photoBase: { ...s.photoBase, [id]: photoFingerprint(url) } }))
+      }
+      return
+    }
+    for (const id of remove) {
+      await api.removePlayerPhoto(teamId, id)
+      set((s) => {
+        const photoBase = { ...s.photoBase }
+        delete photoBase[id]
+        return { photoBase }
+      })
+    }
+  } catch (e) {
+    if (e instanceof api.ApiError && (e.status === 404 || e.status === 405)) photosInData = true
+    else throw e
+  }
+}
+
+/** The team's data as saved: photos go separately, unless the server is an older one. */
+function dataToSave(): Omit<AppData, 'photos'> & { photos?: AppData['photos'] } {
+  const { photos, ...rest } = exportAll()
+  return photosInData ? { ...rest, photos } : rest
 }
 
 // ---- saving ----
 
 let timer: number | undefined
 let saving: Promise<void> | null = null
+/**
+ * True while a restore is on its way. Saving then would send the copy from before the restore on the old version,
+ * and the 409 merge would put it back over the restored data, so saves wait and the restored data replaces it.
+ */
+let restoring = false
 
 function onNetworkError(e: unknown): void {
   if (e instanceof api.ApiError && e.status === 401) {
@@ -138,11 +214,14 @@ export function pushNow(): Promise<void> {
 
 async function doPush(attempt = 0): Promise<void> {
   const { activeTeamId, version, user } = get()
-  if (!user || !activeTeamId || !canWrite()) return
+  if (!user || !activeTeamId || !canWrite() || restoring) return
   set({ sync: 'saving' })
   try {
-    const saved = await api.saveWorkspace(activeTeamId, version, exportAll())
+    await pushPhotos(activeTeamId, 'upload')
+    const saved = await api.saveWorkspace(activeTeamId, version, dataToSave())
     if (get().activeTeamId !== activeTeamId) return
+    set({ version: saved.version })
+    await pushPhotos(activeTeamId, 'remove')
     set({ version: saved.version, dirty: false, sync: 'idle', lastSyncedAt: Date.now() })
   } catch (e) {
     // 409: another phone saved first. 403: this copy holds a player this member may not change (an old copy of
@@ -217,7 +296,7 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
   const write = canWrite()
   if (!data) {
     if (!carryLocal) clearDevice()
-    set({ version: remote.version, dirty: write && !isEmptyData(local) && carryLocal })
+    set({ version: remote.version, photoBase: {}, dirty: write && !isEmptyData(local) && carryLocal })
     if (get().dirty) await pushNow()
   } else if (carryLocal && !isEmptyData(local) && write) {
     set({ pendingChoice: { teamId, version: remote.version, data } })
@@ -226,6 +305,29 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
     set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
   }
   set({ sync: write ? 'idle' : 'readonly' })
+}
+
+/**
+ * Puts an earlier copy of the team's data back (team manager and up). Unsaved changes on this phone are saved first,
+ * so the restore applies to the latest version and nothing of this phone's is lost silently: it stays in the copy
+ * the server keeps of the replaced data.
+ */
+export async function restoreSnapshot(snapshotId: string): Promise<void> {
+  const teamId = get().activeTeamId
+  if (!get().user || !teamId) return
+  if (get().dirty) await pushNow()
+  if (get().dirty) throw new api.ApiError(0, 'יש שינויים שעוד לא נשמרו בשרת. התחברו לאינטרנט ונסו שוב.')
+  restoring = true
+  try {
+    const restored = await api.restoreWorkspaceSnapshot(teamId, snapshotId, get().version)
+    if (get().activeTeamId !== teamId) return
+    window.clearTimeout(timer)
+    const data = parseRemote(restored)
+    if (data) applyToDevice(data)
+    set({ version: restored.version, dirty: false, lastSyncedAt: Date.now() })
+  } finally {
+    restoring = false
+  }
 }
 
 /** The person's answer when the team already has data and so does this device. */
