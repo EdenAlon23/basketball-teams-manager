@@ -13,6 +13,10 @@ namespace Pickup.Services.League;
 /// the tables and the knockout tree (<see cref="LeagueRules"/>); a phone sends what happened (a game started, a
 /// result) and gets back the whole competition as every phone will see it.
 /// </summary>
+/// <param name="Document">The team's data without the leagues that moved and their games; null when nothing moved.</param>
+/// <param name="Problems">Leagues that stayed in the data, and why (for the log).</param>
+public sealed record LeagueImportResult(System.Text.Json.JsonElement? Document, IReadOnlyList<string> Problems);
+
 public interface IAppLeagueService
 {
     Task<IReadOnlyList<AppLeagueDto>> ListAsync(Guid userId, Guid organizationId, CancellationToken ct);
@@ -46,9 +50,17 @@ public interface IAppLeagueService
 
     /// <summary>The game was deleted: the fixture is unplayed again, unless a later game already depends on it.</summary>
     Task<AppLeagueDto> UnlinkGameAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
+
+    /// <summary>
+    /// Moves leagues saved inside the team's data into the tables (stage 5) and returns the data without them and
+    /// their games, or null when it holds none. With <paramref name="mayCreate"/> false (the saver may not make
+    /// leagues) a league the server does not have leaves the data without becoming a competition. The caller saves.
+    /// </summary>
+    /// <returns>The data without the moved leagues (null when nothing moved), and why any league could not move.</returns>
+    Task<LeagueImportResult> ImportFromTeamDataAsync(Guid organizationId, System.Text.Json.JsonElement document, bool mayCreate, CancellationToken ct);
 }
 
-internal sealed class AppLeagueService(
+internal sealed partial class AppLeagueService(
     ICompetitionRepository competitions,
     ISeasonRepository seasons,
     IPeopleRepository people,
@@ -620,9 +632,9 @@ internal sealed class AppLeagueService(
 
     private static void RequireClock(int gameMinutes, int periods, int? shotClockSec)
     {
-        if (gameMinutes is < 1 or > 60)
+        if (gameMinutes is < 0 or > 60)
         {
-            throw Invalid("gameMinutes", "Game minutes are 1 to 60.");
+            throw Invalid("gameMinutes", "Game minutes are 0 (no clock, play to the target score) to 60.");
         }
 
         if (periods is not (1 or 2 or 4))

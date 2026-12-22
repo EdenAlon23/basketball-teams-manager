@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using Pickup.Api.Infrastructure;
 using Pickup.Api.Infrastructure.Auth;
 using Pickup.Core.Dtos;
 using Pickup.Core.Entities;
@@ -23,10 +24,12 @@ public sealed class WorkspaceController(IWorkspaceService workspaces) : Controll
 
     /// <summary>Saves the data. Refused with 409 when another device saved after BaseVersion.</summary>
     [HttpPut]
+    [RequiresAppVersion]
     [RequestSizeLimit(MaxRequestBytes)]
     [ProducesResponseType<WorkspaceDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status426UpgradeRequired)]
     public Task<WorkspaceDto> Save(Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct) =>
         workspaces.SaveAsync(User.GetUserId(), organizationId, request, ct);
 
@@ -38,6 +41,7 @@ public sealed class WorkspaceController(IWorkspaceService workspaces) : Controll
 
     /// <summary>Puts an earlier copy back as a new version (team manager and up). 409 when BaseVersion is stale.</summary>
     [HttpPost("snapshots/{snapshotId:guid}/restore")]
+    [RequiresAppVersion]
     [ProducesResponseType<WorkspaceDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<WorkspaceDto> Restore(Guid organizationId, Guid snapshotId, RestoreWorkspaceRequest request, CancellationToken ct) =>
@@ -56,6 +60,7 @@ public sealed class PlayerPhotosController(IWorkspaceService workspaces) : Contr
     private const long MaxRequestBytes = TeamPlayerPhoto.MaxLength + (16 * 1024);
 
     [HttpPut]
+    [RequiresAppVersion]
     [RequestSizeLimit(MaxRequestBytes)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]

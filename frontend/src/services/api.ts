@@ -4,6 +4,13 @@
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
 
+/**
+ * The version of the saved data's shape this app writes. The server refuses saves from an older app (426), so a
+ * phone that still has an old page open can't write data the server has moved on from. Raise it with the server's
+ * RequiresAppVersionAttribute.Minimum. 2: leagues live on the server.
+ */
+export const APP_VERSION = 2
+
 export class ApiError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
@@ -30,6 +37,7 @@ let accessToken: string | null = null
 async function send(path: string, init: RequestInit = {}, auth = true): Promise<Response> {
   const headers = new Headers(init.headers)
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
+  headers.set('X-App-Version', String(APP_VERSION))
   if (auth && accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
   try {
     return await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'same-origin' })
