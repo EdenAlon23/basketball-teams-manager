@@ -242,6 +242,32 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task EventsSentWhileTheGameIsFinishedEitherCountOrAreRefused()
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var (owner, team) = await TeamWithSavedTeamsAsync(2);
+            var league = await CreateAsync(owner, team, League("cup", ["t1", "t2"]));
+            var final = Assert.Single(league.Fixtures);
+            await StartAsync(owner, team, league, final.Id, "game-1");
+            var game = $"{Url(team)}/{league.Id}/fixtures/{final.Id}/game";
+            await AddEventsAsync(owner, game, [Event("home", "made2")]);
+
+            var late = Enumerable.Range(0, 20).Select(_ => Event("away", "made3")).ToArray();
+            var sending = owner.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest(late), Json);
+            var finishing = owner.PostAsync($"{game}/finish", null);
+            var (sent, done) = (await sending, await finishing);
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+            var result = (await done.Content.ReadFromJsonAsync<AppLeagueDto>(Json))!.Fixtures[0];
+            var loaded = (await owner.GetFromJsonAsync<AppLeagueGameDto>(game, Json))!;
+
+            // The final score is always the score of the events the server keeps.
+            Assert.Equal((loaded.HomeScore, loaded.AwayScore), (result.HomeScore!.Value, result.AwayScore!.Value));
+            Assert.Equal(sent.StatusCode == HttpStatusCode.OK ? 21 : 1, loaded.EventCount);
+        }
+    }
+
+    [Fact]
     public async Task OnlyTheRecorderWritesTheGame()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(2);
