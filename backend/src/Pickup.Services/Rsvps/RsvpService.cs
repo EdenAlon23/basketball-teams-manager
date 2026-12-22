@@ -280,6 +280,6 @@ internal sealed class RsvpRegisterRequestValidator : AbstractValidator<RsvpRegis
     public RsvpRegisterRequestValidator()
     {
         // Same profile rules as an invite link.
-        RuleFor(r => new InviteRegisterRequest(r.Token, r.DisplayName, r.Username, r.Password)).SetValidator(new Auth.InviteRegisterRequestValidator()).OverridePropertyName("profile");
+        RuleFor(r => new InviteRegisterRequest(r.Token, r.DisplayName, r.Username, r.Password, r.Consent)).SetValidator(new Auth.InviteRegisterRequestValidator()).OverridePropertyName("profile");
     }
 }
