@@ -49,6 +49,9 @@ public interface ISeasonRepository
     /// <summary>Players of <paramref name="playerIds"/> already on another team of this season.</summary>
     Task<IReadOnlyList<Guid>> PlayersOnOtherTeamsAsync(Guid seasonId, Guid exceptSeasonTeamId, IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
 
+    /// <summary>The organization's newest active season (tracked), or null.</summary>
+    Task<Season?> GetCurrentAsync(Guid organizationId, CancellationToken ct);
+
     void Add(Season season);
 
     void Add(SeasonTeam team);
@@ -72,7 +75,28 @@ public interface ICompetitionRepository
     /// <summary>With stage → competition → season loaded.</summary>
     Task<Fixture?> GetFixtureAsync(Guid organizationId, Guid fixtureId, CancellationToken ct);
 
+    /// <summary>
+    /// The organization's competitions made by or for the app (those with an AppRef), tracked, with everything the
+    /// rules need: season, teams in seed order with their clubs, stages with groups and fixtures.
+    /// </summary>
+    Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>One app competition by its app id, loaded like <see cref="ListAppCompetitionsAsync"/>.</summary>
+    Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct);
+
+    /// <summary>
+    /// Like <see cref="GetAppCompetitionAsync"/>, with the competition's row locked until the current transaction
+    /// ends (call it inside <see cref="IUnitOfWork.InTransactionAsync"/>), so changes to it run one at a time.
+    /// </summary>
+    Task<Competition?> GetAppCompetitionForChangeAsync(Guid organizationId, string appRef, CancellationToken ct);
+
     void Add(Competition competition);
 
+    void Add(StageGroup group);
+
+    void Remove(Competition competition);
+
     void AddRange(IEnumerable<Fixture> fixtures);
+
+    void RemoveRange(IEnumerable<Fixture> fixtures);
 }
