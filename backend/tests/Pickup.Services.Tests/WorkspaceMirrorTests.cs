@@ -12,7 +12,7 @@ public sealed class WorkspaceMirrorTests
     private static readonly Guid Org = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 12, 21, 18, 0, 0, TimeSpan.Zero);
 
-    private static JsonElement Doc(string json) => JsonDocument.Parse(json).RootElement;
+    private static JsonElement Doc(string json) => JsonElement.Parse(json);
 
     [Fact]
     public void NewPlayersAndSavedTeamsBecomeRowsWithTheirFields()
