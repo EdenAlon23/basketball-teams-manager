@@ -17,6 +17,8 @@ import { NightPage } from './pages/NightPage'
 import { NightsPage } from './pages/NightsPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { PlayersPage } from './pages/PlayersPage'
+import { AccessibilityPage } from './pages/AccessibilityPage'
+import { TermsPage } from './pages/TermsPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
@@ -73,13 +75,16 @@ export default function App() {
  * Signed-out visitors land on the welcome screen (sign in or create a team) before the app.
  * Invite links pass through: the join page signs people in itself.
  */
+/** Pages anyone can read, signed in or not (the privacy policy joins them with the privacy work). */
+const LEGAL_PATHS = new Set(['/terms', '/accessibility'])
+
 function Gate({ children }: { children: React.ReactNode }) {
   const status = useAccount((s) => s.status)
   const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
   const [skipped, setSkipped] = useState(false)
   const { pathname } = useLocation()
-  // Invite links and public player profiles open for anyone; the join page signs people in itself.
-  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/')) return children
+  // Invite links, public player profiles and the legal pages open for anyone; the join page signs people in itself.
+  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || LEGAL_PATHS.has(pathname)) return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.
   if (status === 'unknown')
     return knownOnDevice ? (
@@ -117,6 +122,8 @@ function AppRoutes() {
         <Route path="join/:token" element={<JoinPage />} />
         <Route path="rsvp/:token" element={<RsvpPage />} />
         <Route path="p/:username" element={<ProfilePage />} />
+        <Route path="terms" element={<TermsPage />} />
+        <Route path="accessibility" element={<AccessibilityPage />} />
         <Route path="players/:id" element={<PlayerPage />} />
         <Route path="teams" element={<TeamsPage />} />
         <Route path="nights" element={<NightsPage />} />

@@ -1,3 +1,4 @@
+import { LegalLinks } from '../components/LegalPage'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
@@ -137,6 +138,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
       </div>
+      <LegalLinks className="mt-6" />
     </>
   )
 }
