@@ -4,7 +4,7 @@ import type { AppData, Game, GameEvent, GameStatus, Id, League } from '../models
 import { ApiError } from '../services/api'
 import * as leagueApi from '../services/leagueApi'
 import { newId } from '../utils/id'
-import { setBracketsOnDevice, useData, type NewLeagueInput } from './useData'
+import { LEAGUE_SYNC_KEY, setBracketsOnDevice, useData, type NewLeagueInput } from './useData'
 
 // Where a team's leagues live. 'doc': inside the team's data, as before (device-only use, an older server, or a
 // team whose data still holds leagues). 'server': in the server's tables. The server then schedules the games and
@@ -37,7 +37,7 @@ interface LeagueSyncState {
 
 export const useLeagueSync = create<LeagueSyncState>()(
   persist((): LeagueSyncState => ({ teamId: null, mode: 'doc', bases: {}, finals: {} }), {
-    name: 'pickup:league-sync',
+    name: LEAGUE_SYNC_KEY,
     storage: createJSONStorage(() => localStorage),
   }),
 )
@@ -196,6 +196,9 @@ let applyingServer = false
 /** Set once by the account store: which team is open and signed in (null without an account). */
 export function connectLeagueSync(getSession: () => Session | null): void {
   session = getSession
+  // The phone works out knockout games itself only for leagues kept in the team's data. Read from the saved mode
+  // each time, so after a reload a team whose leagues are on the server never makes fixtures the server doesn't know.
+  setBracketsOnDevice(() => currentMode() === 'doc')
 }
 
 /** True while the server's leagues are being put on the device (that is not a change of this phone's). */
@@ -204,13 +207,11 @@ export const isApplyingServer = (): boolean => applyingServer
 function setMode(teamId: string, mode: LeagueMode): void {
   if (sync.getState().teamId !== teamId) sync.setState({ teamId, mode, bases: {}, finals: {} })
   else sync.setState({ mode })
-  setBracketsOnDevice(mode === 'doc')
 }
 
 /** Signing out: the next team starts in 'doc' until its server answers. */
 export function resetLeagueSync(): void {
   sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
-  setBracketsOnDevice(true)
 }
 
 /** The mode of the team the device has open right now. */
