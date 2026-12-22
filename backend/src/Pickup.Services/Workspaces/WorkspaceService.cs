@@ -113,8 +113,11 @@ internal sealed class WorkspaceService(
         }
 
         Write(workspace, stored, storedSize, currentVersion + 1, userId, saverName);
-        await MirrorAsync(organizationId, document, ct);
-        await unitOfWork.SaveChangesAsync(ct);
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            await MirrorAsync(organizationId, document, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return await ToDtoAsync(workspace, ct);
     }
 
@@ -274,22 +277,55 @@ internal sealed class WorkspaceService(
         var name = await NameOfAsync(userId, ct);
         await KeepCopyAsync(workspace, force: true, ct);
         Write(workspace, json, size, workspace.Version + 1, userId, name);
-        using (var restoredDoc = JsonDocument.Parse(json))
+        await unitOfWork.InTransactionAsync(async () =>
         {
+            using var restoredDoc = JsonDocument.Parse(json);
             await MirrorAsync(organizationId, restoredDoc.RootElement, ct);
-        }
-
-        await unitOfWork.SaveChangesAsync(ct);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return await ToDtoAsync(workspace, ct);
     }
 
-    /// <summary>Mirrors the document's players and saved teams as rows, in the same transaction as the save.</summary>
+    /// <summary>
+    /// Mirrors the document's players and saved teams as rows, in the same transaction as the save (the caller's).
+    /// Club names are unique among clubs in use, and the database checks that row by row, so when a club leaves,
+    /// comes back or is renamed, the names are first freed in one step (the clubs that leave are marked removed,
+    /// the ones that are renamed get a placeholder) and the final names are written by the caller's save.
+    /// </summary>
     private async Task MirrorAsync(Guid organizationId, JsonElement document, CancellationToken ct)
     {
         var players = await people.ListMirroredPlayersAsync(organizationId, ct);
         var clubs = await people.ListAllClubsTrackedAsync(organizationId, ct);
+        var before = clubs.ToDictionary(c => c.Id, c => (c.Name, c.RemovedAt));
         var (newPlayers, newClubs) = WorkspaceMirror.Apply(organizationId, document, players, clubs, clock.UtcNow);
         newPlayers.ForEach(people.Add);
+
+        var taking = clubs.Where(c => c.RemovedAt is null && (before[c.Id].RemovedAt is not null || before[c.Id].Name != c.Name)).ToList();
+        var leaving = clubs.Any(c => c.RemovedAt is not null && before[c.Id].RemovedAt is null);
+        if (taking.Count > 0 || (leaving && newClubs.Count > 0))
+        {
+            var final = taking.ToDictionary(c => c, c => c.Name);
+            foreach (var club in taking)
+            {
+                if (before[club.Id].RemovedAt is { } removedAt)
+                {
+                    club.RemovedAt = removedAt;
+                    club.Name = before[club.Id].Name;
+                }
+                else
+                {
+                    club.Name = WorkspaceMirror.Placeholder(club);
+                }
+            }
+
+            await unitOfWork.SaveChangesAsync(ct);
+            foreach (var (club, name) in final)
+            {
+                club.RemovedAt = null;
+                club.Name = name;
+            }
+        }
+
         newClubs.ForEach(people.Add);
     }
 
