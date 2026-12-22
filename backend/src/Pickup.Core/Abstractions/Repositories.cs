@@ -122,3 +122,28 @@ public interface IWorkspaceRepository
 
     void RemovePhoto(TeamPlayerPhoto photo);
 }
+
+public sealed record UserRsvpView(string TeamName, string NightRef, string DisplayName, Entities.RsvpStatus Status, DateTimeOffset RespondedAt);
+
+public sealed record UserSessionView(DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt, string? IpAddress);
+
+public sealed record MembershipDetailView(Guid OrganizationId, string OrganizationName, Enums.OrgRole Role, string? PlayerRef, bool PlayerApproved, DateTimeOffset JoinedAt);
+
+/// <summary>Reads and erases everything kept about one person, for the "export my data" and "delete my account" rights.</summary>
+public interface IAccountRepository
+{
+    Task<IReadOnlyList<MembershipDetailView>> ListMembershipsAsync(Guid userId, CancellationToken ct);
+
+    Task<IReadOnlyList<UserRsvpView>> ListRsvpsAsync(Guid userId, CancellationToken ct);
+
+    Task<IReadOnlyList<UserSessionView>> ListSessionsAsync(Guid userId, CancellationToken ct);
+
+    Task<int> CountMembersAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>
+    /// In one transaction: removes the photos of the players this person was linked to, deletes the teams that only
+    /// they belonged to, then the account itself. The database cascades the rest (memberships, answers, sessions,
+    /// game locks) and clears "created by" on links they made.
+    /// </summary>
+    Task DeleteUserAsync(Guid userId, IReadOnlyCollection<(Guid OrganizationId, string PlayerRef)> photos, IReadOnlyCollection<Guid> soleMemberTeams, CancellationToken ct);
+}
