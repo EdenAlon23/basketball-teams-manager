@@ -104,6 +104,16 @@ internal sealed class OrganizationService(
         var org = await organizations.GetByIdAsync(organizationId, ct) ?? throw new NotFoundException(nameof(Organization), organizationId);
         org.Name = request.Name.Trim();
         org.PublicPagesEnabled = request.PublicPagesEnabled;
+        if (!string.IsNullOrWhiteSpace(request.Slug))
+        {
+            var slug = request.Slug.Trim().ToLowerInvariant();
+            if (slug != org.Slug && await organizations.SlugExistsAsync(slug, ct))
+            {
+                throw new ConflictException("This address is taken. Try another one.");
+            }
+
+            org.Slug = slug;
+        }
         await unitOfWork.SaveChangesAsync(ct);
         return ToDto(org, me.Role);
     }
@@ -399,9 +409,19 @@ internal sealed partial class CreateOrganizationRequestValidator : AbstractValid
     private static partial System.Text.RegularExpressions.Regex SlugPattern();
 }
 
-internal sealed class UpdateOrganizationRequestValidator : AbstractValidator<UpdateOrganizationRequest>
+internal sealed partial class UpdateOrganizationRequestValidator : AbstractValidator<UpdateOrganizationRequest>
 {
-    public UpdateOrganizationRequestValidator() => RuleFor(r => r.Name).NotEmpty().MaximumLength(80);
+    public UpdateOrganizationRequestValidator()
+    {
+        RuleFor(r => r.Name).NotEmpty().MaximumLength(80);
+        RuleFor(r => r.Slug!)
+            .Length(3, 40)
+            .Matches(SlugPattern()).WithMessage("Use lowercase letters, digits and dashes.")
+            .When(r => !string.IsNullOrWhiteSpace(r.Slug));
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$")]
+    private static partial System.Text.RegularExpressions.Regex SlugPattern();
 }
 
 internal sealed class CreateInvitationRequestValidator : AbstractValidator<CreateInvitationRequest>

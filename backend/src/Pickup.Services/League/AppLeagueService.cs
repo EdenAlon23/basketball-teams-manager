@@ -48,6 +48,11 @@ public interface IAppLeagueService
     /// <summary>Opens a finished game again (its result no longer counts), unless a later game already depends on it.</summary>
     Task<AppLeagueDto> ReopenAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
 
+    /// <summary>
+    /// The team's public page, for anyone, when its admins turned public pages on; otherwise it doesn't exist (404).
+    /// </summary>
+    Task<PublicOrganizationDto> GetPublicAsync(string slug, CancellationToken ct);
+
     /// <summary>Who finished, corrected, reopened or cleared which result, newest first (league managers and up).</summary>
     Task<IReadOnlyList<AppResultChangeDto>> HistoryAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct);
 
@@ -68,6 +73,7 @@ internal sealed partial class AppLeagueService(
     ISeasonRepository seasons,
     IPeopleRepository people,
     IGameRecorderRepository recorders,
+    IOrganizationRepository organizations,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
     IClock clock) : IAppLeagueService
@@ -426,6 +432,26 @@ internal sealed partial class AppLeagueService(
     }
 
     public const int HistoryLimit = 200;
+
+    public async Task<PublicOrganizationDto> GetPublicAsync(string slug, CancellationToken ct)
+    {
+        var org = await organizations.GetBySlugAsync(slug.Trim().ToLowerInvariant(), ct);
+        if (org is not { PublicPagesEnabled: true })
+        {
+            // Off and unknown look the same, so a page that was turned off gives nothing away.
+            throw new NotFoundException(nameof(Organization), slug);
+        }
+
+        var list = await competitions.ListAppCompetitionsAsync(org.Id, ct);
+        var names = new Dictionary<string, string>();
+        foreach (var team in list.SelectMany(c => c.Teams).Select(t => t.SeasonTeam).OfType<SeasonTeam>())
+        {
+            var id = team.Club?.AppRef ?? team.ClubId.ToString();
+            names.TryAdd(id, team.Club?.Name ?? string.Empty);
+        }
+
+        return new PublicOrganizationDto(org.Name, org.Slug, names, [.. list.Select(ToDto)]);
+    }
 
     public async Task<IReadOnlyList<AppResultChangeDto>> HistoryAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct)
     {

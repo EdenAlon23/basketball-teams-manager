@@ -3,7 +3,7 @@
 // pages, because it is shared by the whole team.
 
 import type { CompetitionKind, Game, GameEvent, GameFormat, League, PeriodCount, PlayoffSize, ScoringSystem } from '../models'
-import { request, requestVoid } from './api'
+import { request, requestPublic, requestVoid } from './api'
 import { teamDataSchema } from './backup'
 
 export interface AppFixtureDto {
@@ -37,7 +37,35 @@ export interface AppLeagueDto {
   createdAt: number
   periods: number
   shotClockSec: number | null
+  /** The table, groups and bracket as the server worked them out (the app works them out itself). */
+  standings?: AppStandingsDto
 }
+
+export interface AppTableRowDto {
+  teamId: string
+  played: number
+  wins: number
+  losses: number
+  pointsFor: number
+  pointsAgainst: number
+}
+
+export interface AppStandingsDto {
+  table: AppTableRowDto[] | null
+  groupTables: AppTableRowDto[][] | null
+  championId: string | null
+  phase: string
+}
+
+/** A team's public page (#/o/slug): its competitions, and the names of the teams in them. */
+export interface PublicOrganizationDto {
+  name: string
+  slug: string
+  teamNames: Record<string, string>
+  leagues: AppLeagueDto[]
+}
+
+export const getPublicOrganization = (slug: string) => requestPublic<PublicOrganizationDto>(`/public/organizations/${enc(slug)}`)
 
 export interface AppLeagueGameDto {
   fixtureId: string

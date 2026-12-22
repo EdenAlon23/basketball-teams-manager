@@ -19,6 +19,7 @@ import { PlayerPage } from './pages/PlayerPage'
 import { PlayersPage } from './pages/PlayersPage'
 import { AccessibilityPage } from './pages/AccessibilityPage'
 import { TermsPage } from './pages/TermsPage'
+import { PublicOrgPage } from './pages/PublicOrgPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
@@ -83,8 +84,8 @@ function Gate({ children }: { children: React.ReactNode }) {
   const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
   const [skipped, setSkipped] = useState(false)
   const { pathname } = useLocation()
-  // Invite links, public player profiles and the legal pages open for anyone; the join page signs people in itself.
-  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || LEGAL_PATHS.has(pathname)) return children
+  // Invite links, public player profiles, public team pages and the legal pages open for anyone; the join page signs people in itself.
+  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || pathname.startsWith('/o/') || LEGAL_PATHS.has(pathname)) return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.
   if (status === 'unknown')
     return knownOnDevice ? (
@@ -122,6 +123,7 @@ function AppRoutes() {
         <Route path="join/:token" element={<JoinPage />} />
         <Route path="rsvp/:token" element={<RsvpPage />} />
         <Route path="p/:username" element={<ProfilePage />} />
+        <Route path="o/:slug" element={<PublicOrgPage />} />
         <Route path="terms" element={<TermsPage />} />
         <Route path="accessibility" element={<AccessibilityPage />} />
         <Route path="players/:id" element={<PlayerPage />} />

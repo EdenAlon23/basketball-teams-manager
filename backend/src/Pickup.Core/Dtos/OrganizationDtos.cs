@@ -5,7 +5,8 @@ namespace Pickup.Core.Dtos;
 /// <summary>Slug is optional: without one the server makes a random handle (team names are often Hebrew).</summary>
 public sealed record CreateOrganizationRequest(string Name, string? Slug = null);
 
-public sealed record UpdateOrganizationRequest(string Name, bool PublicPagesEnabled);
+/// <param name="Slug">The public page's address (#/o/slug); null keeps the current one.</param>
+public sealed record UpdateOrganizationRequest(string Name, bool PublicPagesEnabled, string? Slug = null);
 
 public sealed record OrganizationDto(Guid Id, string Name, string Slug, bool PublicPagesEnabled, OrgRole MyRole);
 
