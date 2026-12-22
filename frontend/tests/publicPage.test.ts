@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { publicPageUrl, slugError, suggestSlug } from '../src/utils/publicPage'
+import { addressToSave, publicPageUrl, slugError, suggestSlug } from '../src/utils/publicPage'
 
 describe('public page address', () => {
   it('takes what the server takes', () => {
@@ -14,6 +14,13 @@ describe('public page address', () => {
   it('suggests one from an English name and none from a Hebrew one', () => {
     expect(suggestSlug('Hapoel Rishon 2026!')).toBe('hapoel-rishon-2026')
     expect(suggestSlug('הפועל')).toBe('')
+  })
+
+  it('turns the page off with the saved address, whatever was typed', () => {
+    expect(addressToSave(false, 'A B', 'hapoel')).toEqual({ slug: 'hapoel' })
+    expect(addressToSave(false, 'taken-by-others', 'hapoel')).toEqual({ slug: 'hapoel' })
+    expect(addressToSave(true, ' Hapoel-Rishon ', 'old')).toEqual({ slug: 'hapoel-rishon' })
+    expect(addressToSave(true, 'A B', 'old')).toHaveProperty('error')
   })
 
   it('builds the link for the hash router', () => {

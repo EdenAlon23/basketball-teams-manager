@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import * as api from '../services/api'
 import { shareText } from '../services/share'
-import { publicPageUrl, slugError, suggestSlug } from '../utils/publicPage'
+import { addressToSave, publicPageUrl, suggestSlug } from '../utils/publicPage'
 import { Icon } from './Icon'
 import { useToast } from './Toast'
 
@@ -33,13 +33,15 @@ export function PublicPageCard({ team }: { team: api.MyTeam }) {
 
   const url = publicPageUrl(window.location.origin, window.location.pathname, settings.slug)
   const save = async (publicPagesEnabled: boolean) => {
-    const wanted = slug.trim().toLowerCase()
-    const problem = slugError(wanted)
-    if (problem) return setError(problem)
+    const address = addressToSave(publicPagesEnabled, slug, settings.slug)
+    if ('error' in address) return setError(address.error)
+    const wanted = address.slug
     setBusy(true)
     setError(null)
     try {
-      setSettings(await api.updateTeamSettings(team.id, { name: settings.name, publicPagesEnabled, slug: wanted }))
+      const saved = await api.updateTeamSettings(team.id, { name: settings.name, publicPagesEnabled, slug: wanted })
+      setSettings(saved)
+      if (!publicPagesEnabled) setSlug(saved.slug)
       toast(publicPagesEnabled ? 'הדף הציבורי פעיל' : 'הדף הציבורי כבוי')
     } catch (e) {
       setError(e instanceof api.ApiError && e.status === 409 ? 'הכתובת הזאת תפוסה. נסו אחרת.' : e instanceof Error && e.message ? e.message : 'השמירה נכשלה. נסו שוב.')

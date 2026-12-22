@@ -18,3 +18,14 @@ export function suggestSlug(name: string): string {
 export function publicPageUrl(origin: string, pathname: string, slug: string): string {
   return `${origin}${pathname}#/o/${encodeURIComponent(slug)}`
 }
+
+/**
+ * The address a save of the page's switch sends. Turning the page on (or saving a new address) checks what the admin
+ * typed; turning it off keeps the saved address, so an unsaved edit, valid or not, never stands in the way.
+ */
+export function addressToSave(turnOn: boolean, typed: string, saved: string): { slug: string } | { error: string } {
+  if (!turnOn) return { slug: saved }
+  const slug = typed.trim().toLowerCase()
+  const error = slugError(slug)
+  return error ? { error } : { slug }
+}

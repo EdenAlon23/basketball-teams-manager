@@ -139,7 +139,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'TeamManager') && <PlayerLinksCard />}
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
-        {team && api.roleAtLeast(team.role, 'Admin') && <PublicPageCard team={team} />}
+        {team && api.roleAtLeast(team.role, 'Admin') && <PublicPageCard key={team.id} team={team} />}
         <InstallCard />
       </div>
       <LegalLinks className="mt-6" />
