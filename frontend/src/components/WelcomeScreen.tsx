@@ -1,6 +1,7 @@
 import { useAccount } from '../store/useAccount'
 import { AuthForms } from './AuthForms'
 import { Ball } from './Ball'
+import { LegalLinks } from './LegalPage'
 
 /**
  * The first screen for anyone not signed in: sign in to a team, or create one (name + password).
@@ -29,6 +30,7 @@ export function WelcomeScreen({ onSkip }: { onSkip: () => void }) {
             להמשיך בלי חשבון (נשמר רק במכשיר הזה)
           </button>
         )}
+        <LegalLinks />
       </main>
     </div>
   )
