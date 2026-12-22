@@ -35,7 +35,7 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
         using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<TimeProvider>(time)));
         var client = app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), HandleCookies = false });
         var username = $"team{Guid.NewGuid():N}"[..20];
-        var phoneA = CookieOf(await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(username, Password), Json));
+        var phoneA = CookieOf(await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest(username, Password, Consent: TestConsent.Adult), Json));
         var phoneB = CookieOf(await client.PostAsJsonAsync("/api/v1/auth/team/login", new TeamLoginRequest(username, Password), Json));
 
         // Phone A refreshes, but the answer never arrives (the host was waking up); the phone is locked for 10 minutes.
@@ -190,7 +190,7 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
         var link = (await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/invitations", new CreateInvitationRequest(null, role), Json))
             .Content.ReadFromJsonAsync<InvitationCreatedDto>(Json))!;
         var client = NewClient();
-        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, name, $"u{Guid.NewGuid():N}"[..14], Password), Json);
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/invite/register", new InviteRegisterRequest(link.Token, name, $"u{Guid.NewGuid():N}"[..14], Password, Consent: TestConsent.Adult), Json);
         var auth = (await reg.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         return (client, auth.User.Id);
@@ -201,7 +201,7 @@ public sealed class QaAuditTests(PickupApiFactory factory) : IClassFixture<Picku
     private async Task<(HttpClient Client, MyOrganizationDto Team)> SignUpTeamAsync()
     {
         var client = NewClient();
-        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password), Json);
+        var response = await client.PostAsJsonAsync("/api/v1/auth/team/register", new TeamRegisterRequest($"team{Guid.NewGuid():N}"[..20], Password, Consent: TestConsent.Adult), Json);
         response.EnsureSuccessStatusCode();
         var auth = (await response.Content.ReadFromJsonAsync<AuthResponse>(Json))!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);

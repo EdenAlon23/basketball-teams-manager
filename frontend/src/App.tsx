@@ -17,6 +17,8 @@ import { NightPage } from './pages/NightPage'
 import { NightsPage } from './pages/NightsPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { PlayersPage } from './pages/PlayersPage'
+import { PrivacyPage } from './pages/PrivacyPage'
+import { PolicyGate } from './components/PolicyGate'
 import { ProfilePage } from './pages/ProfilePage'
 import { StatsPage } from './pages/StatsPage'
 import { SummaryPage } from './pages/SummaryPage'
@@ -65,6 +67,7 @@ export default function App() {
       <Gate>
         <AppRoutes />
       </Gate>
+      <PolicyGate />
     </HashRouter>
   )
 }
@@ -78,8 +81,8 @@ function Gate({ children }: { children: React.ReactNode }) {
   const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
   const [skipped, setSkipped] = useState(false)
   const { pathname } = useLocation()
-  // Invite links and public player profiles open for anyone; the join page signs people in itself.
-  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/')) return children
+  // Invite links, public player profiles and the privacy policy open for anyone; the join page signs people in itself.
+  if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || pathname === '/privacy') return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.
   if (status === 'unknown')
     return knownOnDevice ? (
@@ -117,6 +120,7 @@ function AppRoutes() {
         <Route path="join/:token" element={<JoinPage />} />
         <Route path="rsvp/:token" element={<RsvpPage />} />
         <Route path="p/:username" element={<ProfilePage />} />
+        <Route path="privacy" element={<PrivacyPage />} />
         <Route path="players/:id" element={<PlayerPage />} />
         <Route path="teams" element={<TeamsPage />} />
         <Route path="nights" element={<NightsPage />} />

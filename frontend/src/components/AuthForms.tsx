@@ -4,6 +4,9 @@ import { useNavigate } from 'react-router'
 import { signIn } from '../store/useAccount'
 import { displayNameError, friendlyError, parseInviteToken, usernameError, MIN_PASSWORD, passwordError, teamNameError } from '../utils/accountValidation'
 import { Icon } from './Icon'
+import { ConsentFields } from './ConsentFields'
+import { EMPTY_CONSENT, type ConsentDraft } from '../models/privacy'
+import { consentError, toConsent } from '../utils/privacy'
 
 export type AuthMode = 'login' | 'newTeam' | 'link'
 
@@ -37,6 +40,7 @@ export function AuthForms({
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [consent, setConsent] = useState<ConsentDraft>(EMPTY_CONSENT)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
@@ -60,13 +64,14 @@ export function AuthForms({
   const validate = (): string | null => {
     if (mode === 'login') return (name.trim() ? null : 'כתבו שם משתמש') ?? (password ? null : 'כתבו סיסמה')
     const common = displayNameError(displayName) ?? usernameError(name) ?? passwordError(password)
-    if (mode === 'link') return common
+    if (mode === 'link') return common ?? consentError(consent)
     return (
       displayNameError(displayName) ??
       teamNameError(teamName) ??
       usernameError(name) ??
       passwordError(password) ??
-      (confirm === password ? null : 'הסיסמאות לא זהות')
+      (confirm === password ? null : 'הסיסמאות לא זהות') ??
+      consentError(consent)
     )
   }
 
@@ -84,10 +89,10 @@ export function AuthForms({
         mode === 'login'
           ? await api.signInTeam(name.trim(), password)
           : mode === 'newTeam'
-            ? await api.registerManager(displayName.trim(), teamName.trim(), name.trim(), password)
+            ? await api.registerManager(displayName.trim(), teamName.trim(), name.trim(), password, toConsent(consent))
             : rsvpToken
-              ? await api.registerWithRsvp(rsvpToken, displayName.trim(), name.trim(), password)
-              : await api.registerWithInvite(inviteToken ?? '', displayName.trim(), name.trim(), password)
+              ? await api.registerWithRsvp(rsvpToken, displayName.trim(), name.trim(), password, toConsent(consent))
+              : await api.registerWithInvite(inviteToken ?? '', displayName.trim(), name.trim(), password, toConsent(consent))
       setPassword('')
       setConfirm('')
       await signIn(user, preferTeamId ? { preferTeamId } : {})
@@ -149,6 +154,7 @@ export function AuthForms({
           autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
         />
         {mode === 'newTeam' && <PasswordField id={`${id}-confirm`} label="אימות סיסמה" value={confirm} onChange={setConfirm} autoComplete="new-password" />}
+        {mode !== 'login' && <ConsentFields value={consent} onChange={setConsent} />}
 
         {error && (
           <p className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm font-semibold text-bad" role="alert">
