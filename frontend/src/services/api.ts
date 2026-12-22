@@ -70,7 +70,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 /** Like request, for calls that answer 204 with no body. */
-async function requestVoid(path: string, init: RequestInit = {}): Promise<void> {
+export async function requestVoid(path: string, init: RequestInit = {}): Promise<void> {
   let res = await send(path, init)
   if (res.status === 401) {
     const refreshed = await refreshSession()

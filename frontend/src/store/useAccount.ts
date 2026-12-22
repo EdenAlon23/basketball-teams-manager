@@ -4,6 +4,19 @@ import { isEmptyData, mergeData, type MergeRules } from '../domain/merge'
 import type { AppData } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
+import {
+  connectLeagueSync,
+  currentMode,
+  isApplyingServer,
+  keepServerLeagues,
+  refreshLeagues,
+  resetLeagueSync,
+  sameParts,
+  savedParts,
+  scheduleGamePush,
+  sendLeagueGamesBeforeLeaving,
+  withoutLeagues,
+} from './leagueSync'
 import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
 
 // Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
@@ -105,7 +118,7 @@ let applying = false
 function applyToDevice(data: AppData): void {
   applying = true
   try {
-    const { photos, ...rest } = data
+    const { photos, ...rest } = keepServerLeagues(data)
     const introSeen = useData.getState().settings.introSeen
     useData.getState().replaceAll({ ...rest, settings: { ...DEFAULT_SETTINGS, ...rest.settings, introSeen } })
     usePhotos.getState().replacePhotos(photos)
@@ -183,7 +196,9 @@ async function pushPhotos(teamId: string, part: 'upload' | 'remove'): Promise<vo
 
 /** The team's data as saved: photos go separately, unless the server is an older one. */
 function dataToSave(): Omit<AppData, 'photos'> & { photos?: AppData['photos'] } {
-  const { photos, ...rest } = exportAll()
+  const { photos, ...all } = exportAll()
+  // Leagues kept on the server are not part of the team's data (nor are their games).
+  const rest = currentMode() === 'server' ? withoutLeagues(all, useData.getState().leagues) : all
   return photosInData ? { ...rest, photos } : rest
 }
 
@@ -281,6 +296,7 @@ export async function pull(): Promise<void> {
   } catch (e) {
     onNetworkError(e)
   }
+  await refreshLeagues()
 }
 
 /**
@@ -305,6 +321,7 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
     set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
   }
   set({ sync: write ? 'idle' : 'readonly' })
+  if (!get().pendingChoice) await refreshLeagues()
 }
 
 /**
@@ -328,6 +345,7 @@ export async function restoreSnapshot(snapshotId: string): Promise<void> {
   } finally {
     restoring = false
   }
+  await refreshLeagues()
 }
 
 /** The person's answer when the team already has data and so does this device. */
@@ -337,6 +355,7 @@ export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> 
   applyToDevice(choice === 'merge' ? mergeData(exportAll(), pending.data, mergeRules()) : pending.data)
   set({ pendingChoice: null, version: pending.version, dirty: choice === 'merge' })
   if (choice === 'merge') await pushNow()
+  await refreshLeagues()
 }
 
 async function loadTeams(preferred: string | null, carryLocal: boolean): Promise<void> {
@@ -369,12 +388,13 @@ export async function signIn(user: api.AccountUser, options: { preferTeamId?: st
 export async function switchTeam(teamId: string): Promise<void> {
   if (teamId === get().activeTeamId) return
   if (get().dirty) await pushNow()
-  if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
+  if (get().dirty || !(await sendLeagueGamesBeforeLeaving())) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
   await openTeam(teamId, false)
 }
 
 export async function createAndOpenTeam(name: string): Promise<void> {
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   const team = await api.createTeam(name)
   set({ teams: [...get().teams, { id: team.id, name: team.name, slug: team.slug, role: team.myRole }] })
   await openTeam(team.id, false)
@@ -451,6 +471,7 @@ export const usePlayerAccess = (playerId: string): PlayerAccess => {
 
 export async function joinWithLink(token: string): Promise<api.MyTeam> {
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   const team = await api.acceptInvitation(token)
   set({ teams: await api.listMyTeams() })
   await openTeam(team.id, false)
@@ -462,14 +483,16 @@ export async function openJoinedTeam(teamId: string): Promise<void> {
   set({ teams: await api.listMyTeams() })
   if (get().activeTeamId === teamId) return
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   await openTeam(teamId, false)
 }
 
 /** Saves what is left, signs out, and clears the team's data from this device (it is kept on the server). */
 export async function signOutAndClear(): Promise<boolean> {
   if (get().dirty) await pushNow()
-  if (get().dirty) return false
+  if (get().dirty || !(await sendLeagueGamesBeforeLeaving())) return false
   await api.signOut()
+  resetLeagueSync()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
   return true
@@ -488,13 +511,18 @@ export function forgetDeletedAccount(): void {
 
 let started = false
 
+connectLeagueSync(() => {
+  const { user, status, activeTeamId } = get()
+  return user && status === 'signedIn' && activeTeamId && activeTeam(get()) ? { teamId: activeTeamId } : null
+})
+
 /** Restores the session, then keeps the active team in sync. Call once at app start. */
 export async function startSync(): Promise<void> {
   if (started) return
   started = true
 
   const markDirty = () => {
-    if (applying) return
+    if (applying || isApplyingServer()) return
     const { status, activeTeamId } = get()
     // While the server is still waking up, a signed-in device keeps recording; it is saved once connected.
     if ((status === 'unknown' || status === 'unavailable') && activeTeamId !== null) {
@@ -505,7 +533,21 @@ export async function startSync(): Promise<void> {
     set({ dirty: true })
     schedulePush()
   }
-  useData.subscribe(markDirty)
+  // In a league game kept on the server, every tap and clock second goes to the server as the game's own save;
+  // the team's data saves only when something in it changed.
+  let lastParts = savedParts(useData.getState(), currentMode())
+  useData.subscribe((state) => {
+    const mode = currentMode()
+    const parts = savedParts(state, mode)
+    const changed = !sameParts(parts, lastParts)
+    lastParts = parts
+    if (applying || isApplyingServer()) return
+    if (mode === 'server') {
+      scheduleGamePush()
+      if (!changed) return
+    }
+    markDirty()
+  })
   usePhotos.subscribe(markDirty)
 
   document.addEventListener('visibilitychange', () => {

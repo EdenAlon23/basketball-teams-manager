@@ -314,17 +314,24 @@ internal sealed class AppLeagueService(
             await AppLeagueGameService.EnsureRecorderAsync(recorders, clock, organizationId, fixture.GameRef, userId, ct);
             var score = GameScore.Of(await competitions.ListEventsAsync(fixture.Id, ct), competition.Scoring);
             ApplyResult(competition, fixture, score.Home, score.Away, userId);
-            if (fixture.GameState is { } stored)
-            {
-                var state = System.Text.Json.Nodes.JsonNode.Parse(stored)!.AsObject();
-                state["status"] = "final";
-                state["endedAt"] ??= clock.UtcNow.ToUnixTimeMilliseconds();
-                fixture.GameState = state.ToJsonString();
-            }
-
+            SetGameStatus(fixture, "final", clock.UtcNow.ToUnixTimeMilliseconds());
             await unitOfWork.SaveChangesAsync(ct);
             return ToDto(competition);
         }, ct);
+    }
+
+    /// <summary>Keeps the stored game in step with the fixture, so a phone that loads it sees the same status.</summary>
+    private static void SetGameStatus(Fixture fixture, string status, long? endedAt)
+    {
+        if (fixture.GameState is not { } stored)
+        {
+            return;
+        }
+
+        var state = System.Text.Json.Nodes.JsonNode.Parse(stored)!.AsObject();
+        state["status"] = status;
+        state["endedAt"] = status == "final" ? state["endedAt"]?.DeepClone() ?? endedAt : null;
+        fixture.GameState = state.ToJsonString();
     }
 
     /// <summary>Records a final score and moves the knockout on. A changed result must not undo a later game.</summary>
@@ -362,6 +369,7 @@ internal sealed class AppLeagueService(
             EnsureNothingDependsOn(competition, fixture);
             fixture.Status = FixtureStatus.Live;
             fixture.FinalizedAt = null;
+            SetGameStatus(fixture, "live", null);
             Sync(competition);
             await unitOfWork.SaveChangesAsync(ct);
             return ToDto(competition);
@@ -725,7 +733,8 @@ internal sealed class AppLeagueService(
                 x.State.Stage == LeagueStage.Knockout ? x.Fixture.Slot : null,
                 x.Fixture.Status switch { FixtureStatus.Final or FixtureStatus.Forfeit => "final", FixtureStatus.Scheduled => "scheduled", _ => "live" },
                 x.State.Final?.Home,
-                x.State.Final?.Away))
+                x.State.Final?.Away,
+                x.Fixture.FinalizedAt?.ToUnixTimeMilliseconds()))
             .ToList();
 
         var bracket = LeagueRules.BuildBracket(spec, states);

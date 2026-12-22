@@ -78,9 +78,11 @@ public sealed record StartAppFixtureRequest(string GameId);
 public sealed record AppFixtureResultRequest(int HomeScore, int AwayScore);
 
 /// <param name="Status">"scheduled", "live" or "final".</param>
+/// <param name="FinishedAt">When the result was last recorded (Unix ms), so a phone can tell a game that was
+/// reopened and finished again elsewhere from the one it has.</param>
 public sealed record AppFixtureDto(
     string Id, string Stage, int Round, string HomeTeamId, string AwayTeamId, string? GameId, int? Group, int? Slot,
-    string Status, int? HomeScore, int? AwayScore);
+    string Status, int? HomeScore, int? AwayScore, long? FinishedAt = null);
 
 public sealed record AppTableRowDto(string TeamId, int Played, int Wins, int Losses, int PointsFor, int PointsAgainst);
 

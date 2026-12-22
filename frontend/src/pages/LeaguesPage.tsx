@@ -27,6 +27,7 @@ import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
 import { switchTeam, useAccount, usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
+import { createLeague } from '../store/leagueSync'
 import { ADVANCE_LABEL, KIND_HINT, KIND_LABEL, LEGS_LABEL, PLAYOFF_LABEL } from '../utils/competitionLabels'
 import { friendlyError } from '../utils/accountValidation'
 import { FORMAT_LABEL, SCORING_LABEL } from '../utils/labels'
@@ -364,7 +365,7 @@ export function TeamPicker({ selected, onChange, ranked = false }: { selected: I
 }
 
 function LeagueForm({ onClose }: { onClose: () => void }) {
-  const createLeague = useData((s) => s.createLeague)
+  const [busy, setBusy] = useState(false)
   const defaultFormat = useData((s) => s.settings.defaultFormat)
   const shotClockDefault = useData((s) => s.settings.shotClockSec)
   const navigate = useNavigate()
@@ -395,7 +396,9 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
     if (!cleanName) return setError('צריך שם')
     const problem = competitionError({ kind, teamCount: teamIds.length, playoffSize: playoff, groupCount, advance })
     if (problem) return setError(problem)
-    const id = createLeague({
+    setBusy(true)
+    setError(null)
+    createLeague({
       name: cleanName,
       teamIds,
       format,
@@ -410,8 +413,12 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
       groupCount,
       advance,
     })
-    onClose()
-    navigate(`/leagues/${id}`)
+      .then((id) => {
+        onClose()
+        navigate(`/leagues/${id}`)
+      })
+      .catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : 'השמירה בשרת נכשלה. נסו שוב.'))
+      .finally(() => setBusy(false))
   }
 
   return (
@@ -424,7 +431,7 @@ function LeagueForm({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" onClick={onClose}>
             ביטול
           </button>
-          <button type="button" className="btn btn-primary" onClick={save}>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
             יצירה
           </button>
         </>

@@ -20,6 +20,7 @@ import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stat
 import type { Game, Id, Side, StatKind } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import { useData } from '../store/useData'
+import * as leagues from '../store/leagueSync'
 import { clock, minutes } from '../utils/format'
 import { STAT_LABEL, TEAM_BG, TEAM_ON, TEAM_TEXT } from '../utils/labels'
 import { sounds } from '../utils/sound'
@@ -46,7 +47,7 @@ const LATER_GAME_LOCK = 'משחק בשלב הבא כבר התחיל לפי הת�
 
 function LiveGame({ game }: { game: Game }) {
   const navigate = useNavigate()
-  const { tick, addEvent, undoEvent, finishGame, reopenGame, removeGame, editLineup } = useData()
+  const { tick, addEvent, undoEvent, finishGame, reopenGame, editLineup } = useData()
   const [subbing, setSubbing] = useState<{ side: Side; inId: Id | null } | null>(null)
   const settings = useData((s) => s.settings)
   const map = usePlayerMap()
@@ -415,11 +416,16 @@ function LiveGame({ game }: { game: Game }) {
                 type="button"
                 className="btn btn-ghost text-bad"
                 onClick={() => {
-                  if (!removeGame(game.id)) {
-                    toast(LATER_GAME_LOCK)
-                    return
-                  }
-                  navigate(backTo)
+                  void leagues
+                    .removeGame(game.id)
+                    .then((removed) => {
+                      if (!removed) {
+                        toast(LATER_GAME_LOCK)
+                        return
+                      }
+                      navigate(backTo)
+                    })
+                    .catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : 'השמירה בשרת נכשלה. נסו שוב.'))
                 }}
               >
                 מחיקת המשחק
