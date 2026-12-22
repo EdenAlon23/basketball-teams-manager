@@ -14,6 +14,7 @@ import {
   sameParts,
   savedParts,
   scheduleGamePush,
+  sendLeagueGamesBeforeLeaving,
   withoutLeagues,
 } from './leagueSync'
 import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
@@ -387,12 +388,13 @@ export async function signIn(user: api.AccountUser, options: { preferTeamId?: st
 export async function switchTeam(teamId: string): Promise<void> {
   if (teamId === get().activeTeamId) return
   if (get().dirty) await pushNow()
-  if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
+  if (get().dirty || !(await sendLeagueGamesBeforeLeaving())) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
   await openTeam(teamId, false)
 }
 
 export async function createAndOpenTeam(name: string): Promise<void> {
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   const team = await api.createTeam(name)
   set({ teams: [...get().teams, { id: team.id, name: team.name, slug: team.slug, role: team.myRole }] })
   await openTeam(team.id, false)
@@ -469,6 +471,7 @@ export const usePlayerAccess = (playerId: string): PlayerAccess => {
 
 export async function joinWithLink(token: string): Promise<api.MyTeam> {
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   const team = await api.acceptInvitation(token)
   set({ teams: await api.listMyTeams() })
   await openTeam(team.id, false)
@@ -480,13 +483,14 @@ export async function openJoinedTeam(teamId: string): Promise<void> {
   set({ teams: await api.listMyTeams() })
   if (get().activeTeamId === teamId) return
   if (get().dirty) await pushNow()
+  await sendLeagueGamesBeforeLeaving()
   await openTeam(teamId, false)
 }
 
 /** Saves what is left, signs out, and clears the team's data from this device (it is kept on the server). */
 export async function signOutAndClear(): Promise<boolean> {
   if (get().dirty) await pushNow()
-  if (get().dirty) return false
+  if (get().dirty || !(await sendLeagueGamesBeforeLeaving())) return false
   await api.signOut()
   resetLeagueSync()
   clearDevice()

@@ -730,7 +730,8 @@ internal sealed class AppLeagueService(
                 x.State.Stage == LeagueStage.Knockout ? x.Fixture.Slot : null,
                 x.Fixture.Status switch { FixtureStatus.Final or FixtureStatus.Forfeit => "final", FixtureStatus.Scheduled => "scheduled", _ => "live" },
                 x.State.Final?.Home,
-                x.State.Final?.Away))
+                x.State.Final?.Away,
+                x.Fixture.FinalizedAt?.ToUnixTimeMilliseconds()))
             .ToList();
 
         var bracket = LeagueRules.BuildBracket(spec, states);
