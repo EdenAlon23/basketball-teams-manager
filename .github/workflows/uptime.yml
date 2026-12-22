@@ -27,16 +27,20 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Each probe has its own limit (worst cases: about 2 and 9 minutes with every retry), and the job's is above
+    # their sum, so the last step always gets to open or update the issue.
+    timeout-minutes: 15
     steps:
       - name: Site loads
         id: site
         continue-on-error: true
+        timeout-minutes: 3
         run: curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 10 --output /dev/null "$SITE/"
 
       - name: API and database answer
         id: api
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           body=$(curl --fail --silent --show-error --max-time 120 --retry 3 --retry-delay 20 --retry-all-errors "$SITE/api/v1/health/ready")
           echo "$body"

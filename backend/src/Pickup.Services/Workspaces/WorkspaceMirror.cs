@@ -67,7 +67,9 @@ internal static class WorkspaceMirror
             gone.RemovedAt = now;
         }
 
-        var all = clubs.Concat(newClubs).ToList();
+        // Every app club still in use is in this document now, so besides clubs made through the API (which the
+        // document does not own) only the names given out in this pass are taken: two saved teams can swap names.
+        var assigned = clubs.Where(c => c.AppRef is null && c.RemovedAt is null).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var item in saved)
         {
             var appRef = Text(item, "id");
@@ -80,23 +82,25 @@ internal static class WorkspaceMirror
             {
                 club = new Club { Id = Guid.CreateVersion7(), OrganizationId = organizationId, AppRef = appRef, CreatedAt = now };
                 newClubs.Add(club);
-                all.Add(club);
                 clubsByRef[appRef] = club;
             }
 
             club.RemovedAt = null;
             club.Color = Text(item, "color") ?? "orange";
-            club.Name = FreeName(Text(item, "name") is { Length: > 0 } n ? n : "קבוצה", club, all);
+            club.Name = FreeName(Text(item, "name") is { Length: > 0 } n ? n : "קבוצה", assigned);
+            assigned.Add(club.Name);
         }
 
         return (newPlayers, newClubs);
     }
 
+    /// <summary>A name no app team will have (it holds the row id), held by a club for a moment while names move between clubs.</summary>
+    public static string Placeholder(Club club) => $"#{club.Id:N}";
+
     /// <summary>Club names are unique among clubs in use: a second "הכתומים" becomes "הכתומים (2)".</summary>
-    private static string FreeName(string wanted, Club self, List<Club> all)
+    private static string FreeName(string wanted, HashSet<string> taken)
     {
         wanted = wanted.Trim();
-        var taken = all.Where(c => c != self && c.RemovedAt is null).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         if (!taken.Contains(wanted))
         {
             return wanted.Length > MaxClubName ? wanted[..MaxClubName] : wanted;
