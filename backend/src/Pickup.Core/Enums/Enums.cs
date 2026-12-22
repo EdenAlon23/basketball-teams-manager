@@ -103,3 +103,16 @@ public enum AwardKind
     TopRebounder,
     TopAssists,
 }
+
+/// <summary>What happened to a league game's result (the result history a manager reads).</summary>
+public enum ResultChangeKind
+{
+    /// <summary>The game ended and its result counts.</summary>
+    Finished,
+    /// <summary>A result that already counted was replaced by another score.</summary>
+    Corrected,
+    /// <summary>A finished game was opened again; its result no longer counts.</summary>
+    Reopened,
+    /// <summary>The game was deleted; the fixture is unplayed again.</summary>
+    Cleared,
+}

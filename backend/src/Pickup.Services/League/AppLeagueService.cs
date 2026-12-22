@@ -48,6 +48,9 @@ public interface IAppLeagueService
     /// <summary>Opens a finished game again (its result no longer counts), unless a later game already depends on it.</summary>
     Task<AppLeagueDto> ReopenAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
 
+    /// <summary>Who finished, corrected, reopened or cleared which result, newest first (league managers and up).</summary>
+    Task<IReadOnlyList<AppResultChangeDto>> HistoryAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct);
+
     /// <summary>The game was deleted: the fixture is unplayed again, unless a later game already depends on it.</summary>
     Task<AppLeagueDto> UnlinkGameAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct);
 
@@ -343,9 +346,22 @@ internal sealed partial class AppLeagueService(
             throw Invalid("score", "A knockout game needs a winner: play on until one team leads.");
         }
 
-        if (fixture.Status == FixtureStatus.Final && (fixture.HomeScore != homeScore || fixture.AwayScore != awayScore))
+        var wasFinal = fixture.Status == FixtureStatus.Final;
+        var changed = !wasFinal || fixture.HomeScore != homeScore || fixture.AwayScore != awayScore;
+        if (wasFinal && changed)
         {
             EnsureNothingDependsOn(competition, fixture);
+        }
+
+        if (changed)
+        {
+            RecordChange(
+                competition,
+                fixture,
+                wasFinal ? ResultChangeKind.Corrected : ResultChangeKind.Finished,
+                wasFinal ? (fixture.HomeScore, fixture.AwayScore) : null,
+                (homeScore, awayScore),
+                userId);
         }
 
         fixture.HomeScore = homeScore;
@@ -367,6 +383,7 @@ internal sealed partial class AppLeagueService(
         }
 
         EnsureNothingDependsOn(competition, fixture);
+        RecordChange(competition, fixture, ResultChangeKind.Reopened, (fixture.HomeScore, fixture.AwayScore), null, userId);
         fixture.Status = FixtureStatus.Live;
         fixture.FinalizedAt = null;
         SetGameStatus(fixture, "live", null);
@@ -386,6 +403,11 @@ internal sealed partial class AppLeagueService(
         }
 
         EnsureNothingDependsOn(competition, fixture);
+        if (fixture.Status == FixtureStatus.Final)
+        {
+            RecordChange(competition, fixture, ResultChangeKind.Cleared, (fixture.HomeScore, fixture.AwayScore), null, userId);
+        }
+
         foreach (var e in await competitions.ListEventsAsync(fixture.Id, ct))
         {
             competitions.RemoveEvent(e);
@@ -401,6 +423,51 @@ internal sealed partial class AppLeagueService(
         Sync(competition);
         await unitOfWork.SaveChangesAsync(ct);
         return ToDto(competition);
+    }
+
+    public const int HistoryLimit = 200;
+
+    public async Task<IReadOnlyList<AppResultChangeDto>> HistoryAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct)
+    {
+        await access.RequireAsync(organizationId, userId, ManageRole, ct);
+        var competition = await RequireAsync(organizationId, leagueId, ct);
+        static AppScoreDto? Score(int? home, int? away) => home is { } h && away is { } a ? new AppScoreDto(h, a) : null;
+        return [.. (await competitions.ListResultChangesAsync(competition.Id, HistoryLimit, ct)).Select(c => new AppResultChangeDto(
+            c.Id.ToString(),
+            c.Kind.ToString().ToLowerInvariant(),
+            c.FixtureRef,
+            c.HomeTeamRef,
+            c.AwayTeamRef,
+            Score(c.HomeBefore, c.AwayBefore),
+            Score(c.HomeAfter, c.AwayAfter),
+            c.User?.FullName,
+            c.At.ToUnixTimeMilliseconds()))];
+    }
+
+    /// <summary>Adds a line to the result history, with the fixture and its teams as the app knows them.</summary>
+    private void RecordChange(Competition competition, Fixture fixture, ResultChangeKind kind, (int Home, int Away)? before, (int Home, int Away)? after, Guid? userId)
+    {
+        string TeamRef(Guid? seasonTeamId)
+        {
+            var team = competition.Teams.FirstOrDefault(t => t.SeasonTeamId == seasonTeamId)?.SeasonTeam;
+            return team?.Club?.AppRef ?? team?.ClubId.ToString() ?? seasonTeamId?.ToString() ?? string.Empty;
+        }
+
+        competitions.AddResultChange(new FixtureResultChange
+        {
+            Id = Guid.CreateVersion7(),
+            CompetitionId = competition.Id,
+            FixtureRef = fixture.AppRef ?? fixture.Id.ToString(),
+            HomeTeamRef = TeamRef(fixture.HomeTeamId),
+            AwayTeamRef = TeamRef(fixture.AwayTeamId),
+            Kind = kind,
+            HomeBefore = before?.Home,
+            AwayBefore = before?.Away,
+            HomeAfter = after?.Home,
+            AwayAfter = after?.Away,
+            UserId = userId,
+            At = clock.UtcNow,
+        });
     }
 
     // ---- shape and schedule ----

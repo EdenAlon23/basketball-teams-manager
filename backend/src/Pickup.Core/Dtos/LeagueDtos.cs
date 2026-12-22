@@ -117,6 +117,26 @@ public sealed record AppLeagueDto(
     int? ShotClockSec,
     AppLeagueStandingsDto Standings);
 
+/// <summary>One line of a competition's result history.</summary>
+/// <param name="Kind">"finished", "corrected", "reopened" or "cleared".</param>
+/// <param name="FixtureId">The fixture's app id (it may no longer exist, e.g. a rebuilt knockout game).</param>
+/// <param name="Before">The score that counted before the change; null when none did.</param>
+/// <param name="After">The score that counts after it; null when none does.</param>
+/// <param name="ByName">Who made the change; null when the server did, or the account was deleted.</param>
+/// <param name="At">Milliseconds since 1970.</param>
+public sealed record AppResultChangeDto(
+    string Id,
+    string Kind,
+    string FixtureId,
+    string HomeTeamId,
+    string AwayTeamId,
+    AppScoreDto? Before,
+    AppScoreDto? After,
+    string? ByName,
+    long At);
+
+public sealed record AppScoreDto(int Home, int Away);
+
 // ---- A league game on the server (stage 3): its events are rows, sent one by one or in a batch with their own ids,
 // so a phone can resend after a lost answer or an offline stretch without anything counting twice.
 

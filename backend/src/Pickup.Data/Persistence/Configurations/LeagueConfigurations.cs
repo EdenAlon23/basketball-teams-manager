@@ -204,6 +204,24 @@ internal sealed class GameEventConfiguration : IEntityTypeConfiguration<GameEven
     }
 }
 
+internal sealed class FixtureResultChangeConfiguration : IEntityTypeConfiguration<FixtureResultChange>
+{
+    public void Configure(EntityTypeBuilder<FixtureResultChange> b)
+    {
+        b.ToTable("fixture_result_changes");
+        b.Property(c => c.FixtureRef).HasMaxLength(Player.MaxAppRefLength).IsRequired();
+        b.Property(c => c.HomeTeamRef).HasMaxLength(Player.MaxAppRefLength).IsRequired();
+        b.Property(c => c.AwayTeamRef).HasMaxLength(Player.MaxAppRefLength).IsRequired();
+        b.Property(c => c.Kind).HasConversion<string>().HasMaxLength(16);
+        // Newest first per competition is the only read.
+        b.HasIndex(c => new { c.CompetitionId, c.At });
+        b.HasIndex(c => c.UserId);
+        b.HasOne<Competition>().WithMany().HasForeignKey(c => c.CompetitionId).OnDelete(DeleteBehavior.Cascade);
+        // A deleted account leaves its changes without a name (privacy), not without the history.
+        b.HasOne(c => c.User).WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
 internal sealed class PlayerMinutesConfiguration : IEntityTypeConfiguration<PlayerMinutes>
 {
     public void Configure(EntityTypeBuilder<PlayerMinutes> b)

@@ -101,4 +101,9 @@ public interface ICompetitionRepository
     void AddEvents(IEnumerable<GameEvent> events);
 
     void RemoveEvent(GameEvent gameEvent);
+
+    void AddResultChange(FixtureResultChange change);
+
+    /// <summary>A competition's result history, newest first, with each change's user loaded.</summary>
+    Task<IReadOnlyList<FixtureResultChange>> ListResultChangesAsync(Guid competitionId, int limit, CancellationToken ct);
 }

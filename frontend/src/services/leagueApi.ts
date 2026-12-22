@@ -157,4 +157,28 @@ export const finishGame = (teamId: string, leagueId: string, fixtureId: string) 
   request<AppLeagueDto>(`${gamePath(teamId, leagueId, fixtureId)}/finish`, { method: 'POST' })
 
 /** True when the error says this server has no leagues API yet (an older one): leagues then stay in the team's data. */
+export type ResultChangeKind = 'finished' | 'corrected' | 'reopened' | 'cleared'
+
+export interface ScoreDto {
+  home: number
+  away: number
+}
+
+/** One line of a competition's result history (league managers and up). */
+export interface ResultChangeDto {
+  id: string
+  kind: ResultChangeKind
+  fixtureId: string
+  homeTeamId: string
+  awayTeamId: string
+  before: ScoreDto | null
+  after: ScoreDto | null
+  /** Null when the server made the change, or the account was deleted. */
+  byName: string | null
+  /** Milliseconds since 1970. */
+  at: number
+}
+
+export const leagueHistory = (teamId: string, leagueId: string) => request<ResultChangeDto[]>(`${leaguePath(teamId, leagueId)}/history`)
+
 export const isMissingApi = (status: number): boolean => status === 404 || status === 405

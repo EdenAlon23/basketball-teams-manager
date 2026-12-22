@@ -266,6 +266,62 @@ namespace Pickup.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pickup.Core.Entities.FixtureResultChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("AwayAfter")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AwayBefore")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AwayTeamRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("CompetitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FixtureRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("HomeAfter")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("HomeBefore")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("HomeTeamRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("CompetitionId", "At");
+
+                    b.ToTable("fixture_result_changes", (string)null);
+                });
+
             modelBuilder.Entity("Pickup.Core.Entities.GameEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1108,6 +1164,22 @@ namespace Pickup.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Stage");
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.FixtureResultChange", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.Competition", null)
+                        .WithMany()
+                        .HasForeignKey("CompetitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Pickup.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.GameEvent", b =>
