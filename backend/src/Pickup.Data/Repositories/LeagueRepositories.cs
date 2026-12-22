@@ -120,7 +120,24 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
     public Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct) =>
         AppGraph().FirstOrDefaultAsync(c => c.Season!.OrganizationId == organizationId && c.AppRef == appRef, ct);
 
+    public async Task<Competition?> GetAppCompetitionForChangeAsync(Guid organizationId, string appRef, CancellationToken ct)
+    {
+        var id = await db.Competitions
+            .Where(c => c.Season!.OrganizationId == organizationId && c.AppRef == appRef)
+            .Select(c => (Guid?)c.Id)
+            .FirstOrDefaultAsync(ct);
+        if (id is null)
+        {
+            return null;
+        }
+
+        await db.Database.ExecuteSqlAsync($"SELECT 1 FROM competitions WHERE \"Id\" = {id.Value} FOR UPDATE", ct);
+        return await AppGraph().FirstOrDefaultAsync(c => c.Id == id.Value, ct);
+    }
+
     public void Add(Competition competition) => db.Competitions.Add(competition);
+
+    public void Add(StageGroup group) => db.StageGroups.Add(group);
 
     public void Remove(Competition competition) => db.Competitions.Remove(competition);
 
