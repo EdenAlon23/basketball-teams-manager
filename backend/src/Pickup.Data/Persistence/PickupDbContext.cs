@@ -39,6 +39,31 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
 
     Task IUnitOfWork.SaveChangesAsync(CancellationToken ct) => SaveChangesAsync(ct);
 
+    async Task IUnitOfWork.InTransactionAsync(Func<Task> work, CancellationToken ct)
+    {
+        if (Database.CurrentTransaction is not null)
+        {
+            await work();
+            return;
+        }
+
+        // The retrying execution strategy only allows a transaction it runs itself. The work changes tracked rows
+        // as it goes, so it cannot be repeated safely: if the strategy wants a second attempt after a dropped
+        // connection, the request fails as a conflict (409) and the app reloads, instead of saving twice.
+        var attempts = 0;
+        await Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            if (++attempts > 1)
+            {
+                throw new DbUpdateConcurrencyException("The connection dropped during a save; it was not repeated.");
+            }
+
+            await using var transaction = await Database.BeginTransactionAsync(ct);
+            await work();
+            await transaction.CommitAsync(ct);
+        });
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(PickupDbContext).Assembly);
 
