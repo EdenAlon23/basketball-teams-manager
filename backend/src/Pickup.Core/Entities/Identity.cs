@@ -17,6 +17,14 @@ public sealed class User
     public string FullName { get; set; } = string.Empty;
     /// <summary>Empty for an account that signs in only with Google, Apple or a code to its e-mail.</summary>
     public string PasswordHash { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Goes up when everything that opened this account so far must stop working (a new password, or its real owner
+    /// taking it back). Sessions and half-finished links carry the number they were made under and die with it, so one
+    /// saved at the same moment can't slip past the clean-up.
+    /// </summary>
+    public int CredentialsVersion { get; set; }
+
     public bool IsActive { get; set; } = true;
     public int FailedLoginCount { get; set; }
     public DateTimeOffset? LockoutEndUtc { get; set; }
@@ -78,6 +86,9 @@ public sealed class RefreshToken
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedByTokenId { get; set; }
+
+    /// <summary><see cref="User.CredentialsVersion"/> when it was issued. An older one no longer works.</summary>
+    public int CredentialsVersion { get; set; }
     public string? CreatedByIp { get; set; }
 
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && ExpiresAt > now;

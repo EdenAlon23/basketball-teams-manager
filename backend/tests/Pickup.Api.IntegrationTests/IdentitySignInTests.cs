@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 
+using Pickup.Core.Abstractions;
 using Pickup.Core.Dtos;
 using Pickup.Core.Entities;
 using Pickup.Data.Persistence;
@@ -248,6 +249,59 @@ public sealed class IdentitySignInTests(PickupApiFactory factory) : IClassFixtur
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await NewClient().PostAsJsonAsync($"{Auth}/login", new LoginRequest(email, Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await attacker.PostAsync($"{Auth}/refresh", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ALinkLeftHalfwayDiesWhenTheRealOwnerTakesTheAccountBack()
+    {
+        var email = NewEmail();
+        var (attacker, auth) = await factory.SignUpAsync(email);
+        var token = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        var (byMail, byGoogle) = (NewClient(), NewClient());
+        byMail.DefaultRequestHeaders.Authorization = byGoogle.DefaultRequestHeaders.Authorization = token;
+        var attackerMail = NewEmail();
+        var started = await byMail.PostAsJsonAsync($"{Auth}/identity/email/start", new StartEmailSignInRequest(attackerMail, SignInPurpose.Link, Password), Json);
+        Assert.Equal(HttpStatusCode.NoContent, started.StatusCode);
+        await GoogleReturnsAsync(byGoogle, await StartAsync(byGoogle, "google", SignInPurpose.Link, Password), NewSubject());
+
+        var victim = NewClient();
+        await SendCodeAsync(victim, email);
+        var back = (await VerifyAsync(victim, email)).Auth!;
+
+        var mailLink = await byMail.PostAsJsonAsync($"{Auth}/identity/email/verify", new VerifyEmailCodeRequest(factory.Mailbox.CodeFor(attackerMail)), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, mailLink.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await byGoogle.PostAsync($"{Auth}/identity/complete", null)).StatusCode);
+
+        victim.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", back.AccessToken);
+        var methods = (await victim.GetFromJsonAsync<SignInMethodsDto>($"{Auth}/methods", Json))!;
+        Assert.Equal((email, true, false), (methods.Email, methods.EmailVerified, methods.HasPassword));
+        Assert.Empty(methods.Linked);
+        Assert.Equal(HttpStatusCode.OK, (await victim.PostAsync($"{Auth}/refresh", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task WorkThatStartedBeforeAPasswordChangeCantFinishAfterIt()
+    {
+        var name = NewName();
+        var (phone, auth) = await RegisterAsync(name);
+        var tablet = NewClient();
+        await tablet.PostAsJsonAsync($"{Auth}/team/login", new TeamLoginRequest(name, Password), Json);
+
+        // A link being finished has already read the user...
+        await using var linking = factory.Services.CreateAsyncScope();
+        var user = (await linking.ServiceProvider.GetRequiredService<IUserRepository>().GetByIdAsync(auth.User.Id, CancellationToken.None))!;
+        Assert.Equal(HttpStatusCode.OK, (await phone.PutAsJsonAsync($"{Auth}/methods/password", new SetPasswordRequest("another-strong-1", CurrentPassword: Password), Json)).StatusCode);
+        linking.ServiceProvider.GetRequiredService<IUserRepository>().RequireUnchangedCredentials(user);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => linking.ServiceProvider.GetRequiredService<PickupDbContext>().SaveChangesAsync());
+
+        // ...and a refresh that raced the change saved its token too late to be revoked.
+        await using var scope = factory.Services.CreateAsyncScope();
+        var late = await scope.ServiceProvider.GetRequiredService<PickupDbContext>().RefreshTokens
+            .Where(t => t.UserId == auth.User.Id && t.ReplacedByTokenId == null && t.CredentialsVersion == 0)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAt, (DateTimeOffset?)null));
+        Assert.True(late > 0);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tablet.PostAsync($"{Auth}/refresh", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await phone.PostAsync($"{Auth}/refresh", null)).StatusCode);
     }
 
     [Fact]

@@ -26,6 +26,7 @@ internal sealed class SessionIssuer(IRefreshTokenRepository refreshTokens, IAcce
             CreatedAt = now,
             ExpiresAt = now.Add(RefreshTokenLifetime),
             CreatedByIp = ipAddress,
+            CredentialsVersion = user.CredentialsVersion,
         };
         refreshTokens.Add(refreshToken);
         var dto = AuthService.ToDto(user);

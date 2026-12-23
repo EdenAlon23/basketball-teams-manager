@@ -32,7 +32,7 @@ internal sealed class Reauthentication(ISignInAttemptRepository attempts, IPassw
         }
 
         var attempt = string.IsNullOrEmpty(attemptSecret) ? null : await attempts.GetByHashAsync(tokenFactory.Hash(attemptSecret), ct);
-        if (attempt is not { Purpose: SignInPurpose.Confirm, VerifiedAt: not null } || attempt.UserId != user.Id || !attempt.IsLive(clock.UtcNow))
+        if (attempt is not { Purpose: SignInPurpose.Confirm, VerifiedAt: not null } || attempt.UserId != user.Id || attempt.CredentialsVersion != user.CredentialsVersion || !attempt.IsLive(clock.UtcNow))
         {
             throw new RequestValidationException(new Dictionary<string, string[]> { ["confirm"] = ["Confirm it is you first."] });
         }

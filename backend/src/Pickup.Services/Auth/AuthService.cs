@@ -189,7 +189,8 @@ internal sealed class AuthService(
         var stored = await refreshTokens.GetByHashAsync(tokenFactory.Hash(rawRefreshToken), ct)
             ?? throw new AuthenticationFailedException("Session expired.");
         var user = stored.User;
-        if (user is null || !user.IsActive)
+        // The successor below is issued under the version read here, so a password change that lands in between ends it too.
+        if (user is null || !user.IsActive || stored.CredentialsVersion != user.CredentialsVersion)
         {
             throw new AuthenticationFailedException("Session expired.");
         }

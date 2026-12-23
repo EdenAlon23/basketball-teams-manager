@@ -10,7 +10,9 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
     public void Configure(EntityTypeBuilder<User> b)
     {
         b.ToTable("users");
-        b.Property(u => u.Email).HasMaxLength(254);
+        // Both are ways in: a change based on an older read of them must fail, not win.
+        b.Property(u => u.Email).HasMaxLength(254).IsConcurrencyToken();
+        b.Property(u => u.CredentialsVersion).IsConcurrencyToken();
         b.HasIndex(u => u.Email).IsUnique();
         b.Property(u => u.Username).HasMaxLength(64);
         b.HasIndex(u => u.Username).IsUnique();

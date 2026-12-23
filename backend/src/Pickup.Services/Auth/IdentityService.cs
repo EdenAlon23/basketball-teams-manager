@@ -230,6 +230,7 @@ internal sealed class IdentityService(
         var result = await authService.LoginTeamAsync(request, ipAddress, ct);
         var user = await RequireUserAsync(result.Response.User.Id, ct);
         await AttachAsync(user, attempt, clock.UtcNow, ct);
+        users.RequireUnchangedCredentials(user);
         attempts.Remove(attempt);
         await unitOfWork.SaveChangesAsync(ct);
         return result with { Response = result.Response with { User = AuthService.ToDto(user) } };
@@ -278,7 +279,13 @@ internal sealed class IdentityService(
     private async Task<SignInOutcome> LinkAsync(SignInAttempt attempt, CancellationToken ct)
     {
         var user = await RequireUserAsync(attempt.UserId, ct);
+        if (attempt.CredentialsVersion != user.CredentialsVersion)
+        {
+            throw new InvalidStateException(ExpiredMessage);
+        }
+
         await AttachAsync(user, attempt, clock.UtcNow, ct);
+        users.RequireUnchangedCredentials(user);
         attempts.Remove(attempt);
         await unitOfWork.SaveChangesAsync(ct);
         return new SignInOutcome(new SignInOutcomeDto(SignInStatus.Linked, attempt.Provider, Email: attempt.Email));
@@ -346,11 +353,15 @@ internal sealed class IdentityService(
 
     /// <summary>
     /// Someone typed this address at sign-up and never proved it. Now its real owner did, so whatever the first person
-    /// set up to get in (a password, links, open sessions) stops working.
+    /// set up to get in (a password, links, half-finished links, open sessions) stops working.
     /// </summary>
     private async Task ReclaimAsync(User user, DateTimeOffset now, CancellationToken ct)
     {
+        // Saved first: a link finishing right now was either saved before (and is removed below) or fails on the new version.
         user.PasswordHash = string.Empty;
+        user.CredentialsVersion++;
+        await unitOfWork.SaveChangesAsync(ct);
+
         user.EmailVerifiedAt = now;
         foreach (var login in await users.ListExternalLoginsAsync(user.Id, ct))
         {
@@ -394,6 +405,7 @@ internal sealed class IdentityService(
     {
         var now = clock.UtcNow;
         await attempts.DeleteOlderThanAsync(now - SignInAttempt.Retention, ct);
+        var user = purpose == SignInPurpose.SignIn ? null : await RequireUserAsync(userId, ct);
         var (secret, hash) = tokenFactory.Create();
         return (secret, new SignInAttempt
         {
@@ -401,7 +413,8 @@ internal sealed class IdentityService(
             SecretHash = hash,
             Provider = provider,
             Purpose = purpose,
-            UserId = purpose == SignInPurpose.SignIn ? null : userId,
+            UserId = user?.Id,
+            CredentialsVersion = user?.CredentialsVersion ?? 0,
             CreatedAt = now,
             ExpiresAt = now.Add(SignInAttempt.Lifetime),
         });

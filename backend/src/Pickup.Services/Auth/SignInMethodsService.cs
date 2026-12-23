@@ -54,6 +54,7 @@ internal sealed class SignInMethodsService(
 
         var now = clock.UtcNow;
         user.PasswordHash = passwordHasher.Hash(request.NewPassword);
+        user.CredentialsVersion++;
         user.FailedLoginCount = 0;
         user.LockoutEndUtc = null;
         await refreshTokens.RevokeAllForUserAsync(user.Id, now, ct);

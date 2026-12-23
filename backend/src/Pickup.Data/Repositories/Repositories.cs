@@ -37,6 +37,9 @@ internal sealed class UserRepository(PickupDbContext db) : IUserRepository
     public void Add(ExternalLogin login) => db.ExternalLogins.Add(login);
 
     public void Remove(ExternalLogin login) => db.ExternalLogins.Remove(login);
+
+    // The version is a concurrency token: writing it, even unchanged, puts the loaded value in the UPDATE's WHERE.
+    public void RequireUnchangedCredentials(User user) => db.Entry(user).Property(u => u.CredentialsVersion).IsModified = true;
 }
 
 internal sealed class SignInAttemptRepository(PickupDbContext db) : ISignInAttemptRepository

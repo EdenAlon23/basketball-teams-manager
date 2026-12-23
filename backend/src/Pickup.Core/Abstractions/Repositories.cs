@@ -28,6 +28,9 @@ public interface IUserRepository
     void Add(ExternalLogin login);
 
     void Remove(ExternalLogin login);
+
+    /// <summary>Makes the next save fail (409) if the account's credentials were reset since this user was loaded.</summary>
+    void RequireUnchangedCredentials(User user);
 }
 
 public interface ISignInAttemptRepository

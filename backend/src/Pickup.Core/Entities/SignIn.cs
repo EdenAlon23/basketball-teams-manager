@@ -63,6 +63,9 @@ public sealed class SignInAttempt
     /// <summary>The signed-in user, for <see cref="SignInPurpose.Link"/> and <see cref="SignInPurpose.Confirm"/>.</summary>
     public Guid? UserId { get; set; }
 
+    /// <summary>The user's <see cref="User.CredentialsVersion"/> when this started. Worth nothing once that moved on.</summary>
+    public int CredentialsVersion { get; set; }
+
     /// <summary>Hash of the browser's secret together with the code, so a copy of this table can't reveal the code.</summary>
     public string? CodeHash { get; set; }
     public int FailedCodes { get; set; }
