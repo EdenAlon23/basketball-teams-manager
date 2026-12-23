@@ -37,7 +37,7 @@ internal sealed class AuthService(
     IRefreshTokenRepository refreshTokens,
     IUnitOfWork unitOfWork,
     IPasswordHasher passwordHasher,
-    IAccessTokenIssuer accessTokenIssuer,
+    ISessionIssuer sessions,
     ISecretTokenFactory tokenFactory,
     IValidator<RegisterRequest> registerValidator,
     IValidator<LoginRequest> loginValidator,
@@ -49,8 +49,6 @@ internal sealed class AuthService(
     Rsvps.IRsvpService rsvpService,
     IClock clock) : IAuthService
 {
-    public static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(14);
-
     /// <summary>
     /// A rotated token presented again this soon is a race, not theft (two requests refreshed at once), even when
     /// its successor was already rotated once more.
@@ -89,7 +87,7 @@ internal sealed class AuthService(
         };
         ApplyConsent(user, request.Consent!, now);
         users.Add(user);
-        var result = IssueTokens(user, ipAddress, now, out _);
+        var result = sessions.Issue(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;
     }
@@ -126,7 +124,7 @@ internal sealed class AuthService(
         users.Add(user);
         // The new team is owned by this login (the manager), so it can invite the players right away.
         Organizations.OrganizationService.AddWithOwner(organizations, user.Id, teamName, tokenFactory.CreateSlug(), now);
-        var result = IssueTokens(user, ipAddress, now, out _);
+        var result = sessions.Issue(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;
     }
@@ -134,7 +132,10 @@ internal sealed class AuthService(
     public async Task<AuthResult> LoginTeamAsync(TeamLoginRequest request, string? ipAddress, CancellationToken ct)
     {
         await teamLoginValidator.EnsureValidAsync(request, ct);
-        var user = await users.GetByUsernameAsync(NormalizeUsername(request.Username), ct);
+        // One sign-in field for both: a username never holds an "@", so it is an e-mail address exactly when it has one.
+        var user = request.Username.Contains('@', StringComparison.Ordinal)
+            ? await users.GetByEmailAsync(NormalizeEmail(request.Username), ct)
+            : await users.GetByUsernameAsync(NormalizeUsername(request.Username), ct);
         return await SignInAsync(user, request.Password, ipAddress, ct);
     }
 
@@ -177,7 +178,7 @@ internal sealed class AuthService(
         };
         ApplyConsent(user, consent, now);
         users.Add(user);
-        var result = IssueTokens(user, ipAddress, now, out _);
+        var result = sessions.Issue(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return (user, result);
     }
@@ -195,7 +196,7 @@ internal sealed class AuthService(
 
         if (stored.IsActive(now))
         {
-            var result = IssueTokens(user, ipAddress, now, out var replacement);
+            var result = sessions.Issue(user, ipAddress, now, out var replacement);
             stored.RevokedAt = now;
             stored.ReplacedByTokenId = replacement.Id;
             await unitOfWork.SaveChangesAsync(ct);
@@ -223,7 +224,7 @@ internal sealed class AuthService(
         var since = now - revokedAt;
         if (tip is not null && tip.IsActive(now) && (since <= RotationGrace || (successorNeverUsed && since <= LostAnswerWindow)))
         {
-            var result = IssueTokens(user, ipAddress, now, out var replacement);
+            var result = sessions.Issue(user, ipAddress, now, out var replacement);
             tip.RevokedAt = now;
             tip.ReplacedByTokenId = replacement.Id;
             await unitOfWork.SaveChangesAsync(ct);
@@ -302,7 +303,8 @@ internal sealed class AuthService(
             throw new AccountLockedException(user.LockoutEndUtc!.Value);
         }
 
-        if (!passwordHasher.Verify(password, user.PasswordHash) || !user.IsActive)
+        // An account with no password still costs one hash, so the answer's timing doesn't tell it apart.
+        if (!passwordHasher.Verify(password, user.HasPassword ? user.PasswordHash : DummyHash.Value) || !user.HasPassword || !user.IsActive)
         {
             user.RegisterFailedLogin(now);
             await unitOfWork.SaveChangesAsync(ct);
@@ -310,26 +312,8 @@ internal sealed class AuthService(
         }
 
         user.RegisterSuccessfulLogin(now);
-        var result = IssueTokens(user, ipAddress, now, out _);
+        var result = sessions.Issue(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
         return result;
-    }
-
-    private AuthResult IssueTokens(User user, string? ipAddress, DateTimeOffset now, out RefreshToken refreshToken)
-    {
-        var (accessToken, accessExpires) = accessTokenIssuer.Issue(user);
-        var (raw, hash) = tokenFactory.Create();
-        refreshToken = new RefreshToken
-        {
-            Id = Guid.CreateVersion7(),
-            UserId = user.Id,
-            TokenHash = hash,
-            CreatedAt = now,
-            ExpiresAt = now.Add(RefreshTokenLifetime),
-            CreatedByIp = ipAddress,
-        };
-        refreshTokens.Add(refreshToken);
-        var dto = ToDto(user);
-        return new AuthResult(new AuthResponse(accessToken, accessExpires, dto), raw, refreshToken.ExpiresAt);
     }
 }

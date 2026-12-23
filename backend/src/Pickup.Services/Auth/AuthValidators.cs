@@ -49,6 +49,9 @@ internal sealed class TeamRegisterRequestValidator : AbstractValidator<TeamRegis
     private static readonly System.Text.RegularExpressions.Regex UsernamePattern =
         new(@"^[\p{L}\p{N}]+([ ._-][\p{L}\p{N}]+)*$", System.Text.RegularExpressions.RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
+    internal static bool IsValidName(string name) =>
+        name.Trim().Length is >= MinUsernameLength and <= MaxUsernameLength && UsernamePattern.IsMatch(name.Trim());
+
     public TeamRegisterRequestValidator()
     {
         RuleFor(r => r.Username)
@@ -74,11 +77,55 @@ internal sealed class TeamRegisterRequestValidator : AbstractValidator<TeamRegis
     }
 }
 
+internal sealed class StartEmailSignInRequestValidator : AbstractValidator<StartEmailSignInRequest>
+{
+    public StartEmailSignInRequestValidator()
+    {
+        RuleFor(r => r.Email).NotEmpty().EmailAddress().MaximumLength(254);
+        RuleFor(r => r.Purpose).IsInEnum();
+    }
+}
+
+internal sealed class IdentityRegisterRequestValidator : AbstractValidator<IdentityRegisterRequest>
+{
+    public IdentityRegisterRequestValidator()
+    {
+        RuleFor(r => r.DisplayName)
+            .NotEmpty()
+            .Must(n => n.Trim().Length is >= 2 and <= InviteRegisterRequestValidator.MaxNameLength)
+            .WithMessage($"Name must be 2-{InviteRegisterRequestValidator.MaxNameLength} characters.");
+        RuleFor(r => r.TeamName!).Must(TeamRegisterRequestValidator.IsValidName).When(r => r.TeamName is not null)
+            .WithMessage($"Team name must be {TeamRegisterRequestValidator.MinUsernameLength}-{TeamRegisterRequestValidator.MaxUsernameLength} letters and digits.");
+        RuleFor(r => r.InviteToken).MaximumLength(200);
+        RuleFor(r => r.RsvpToken).MaximumLength(200);
+        RuleFor(r => r)
+            .Must(r => new[] { r.TeamName, r.InviteToken, r.RsvpToken }.Count(v => !string.IsNullOrWhiteSpace(v)) == 1)
+            .OverridePropertyName("teamName")
+            .WithMessage("Open a team or use an invite link.");
+        RuleFor(r => r.Consent).NotNull().WithMessage(PrivacyConsentValidator.Required).SetValidator(new PrivacyConsentValidator()!);
+    }
+}
+
+internal sealed class SetPasswordRequestValidator : AbstractValidator<SetPasswordRequest>
+{
+    public SetPasswordRequestValidator()
+    {
+        RuleFor(r => r.NewPassword)
+            .NotEmpty()
+            .MinimumLength(RegisterRequestValidator.MinPasswordLength)
+            .MaximumLength(128)
+            .Must(p => !RegisterRequestValidator.IsCommon(p)).WithMessage("Password is too common.");
+        RuleFor(r => r.Username!).Must(TeamRegisterRequestValidator.IsValidName).When(r => !string.IsNullOrWhiteSpace(r.Username))
+            .WithMessage($"Username must be {TeamRegisterRequestValidator.MinUsernameLength}-{TeamRegisterRequestValidator.MaxUsernameLength} letters and digits.");
+    }
+}
+
 internal sealed class TeamLoginRequestValidator : AbstractValidator<TeamLoginRequest>
 {
     public TeamLoginRequestValidator()
     {
-        RuleFor(r => r.Username).NotEmpty().MaximumLength(64);
+        // A username or an e-mail address.
+        RuleFor(r => r.Username).NotEmpty().MaximumLength(254);
         RuleFor(r => r.Password).NotEmpty().MaximumLength(128);
     }
 }

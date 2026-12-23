@@ -78,7 +78,7 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         return Created("/api/v1/auth/me", result.Response);
     }
 
-    /// <summary>Signs in to a team account with its username.</summary>
+    /// <summary>Signs in with a username (a person's or a shared team's) or an e-mail address, and a password.</summary>
     [HttpPost("team/login")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
@@ -139,15 +139,5 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
     private string? ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();
 
     /// <summary>Defense in depth on top of SameSite=Strict: a browser Origin on the cookie call must be ours.</summary>
-    private bool IsTrustedOrigin()
-    {
-        var origin = Request.Headers.Origin.ToString();
-        if (string.IsNullOrEmpty(origin))
-        {
-            return true;
-        }
-
-        var allowed = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-        return allowed.Contains(origin, StringComparer.OrdinalIgnoreCase);
-    }
+    private bool IsTrustedOrigin() => TrustedOrigin.IsTrusted(Request, configuration);
 }

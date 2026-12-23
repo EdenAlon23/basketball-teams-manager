@@ -17,6 +17,9 @@ public sealed class AccountLockedException(DateTimeOffset until) : DomainExcepti
 
 public sealed class ForbiddenException(string message = "You do not have access to this resource.") : DomainException(message);
 
+/// <summary>Asked for too often (e.g. sign-in codes to one address).</summary>
+public sealed class TooManyRequestsException(string message) : DomainException(message);
+
 /// <summary>The action is valid in general but not in the current state (e.g. editing a closed season).</summary>
 public sealed class InvalidStateException(string message) : DomainException(message);
 

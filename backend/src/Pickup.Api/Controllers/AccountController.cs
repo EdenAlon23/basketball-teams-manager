@@ -39,7 +39,7 @@ public sealed class AccountController(IAccountService accountService) : Controll
         return Ok(export);
     }
 
-    /// <summary>Deletes the account for good (password again). Teams only this person belonged to go with it.</summary>
+    /// <summary>Deletes the account for good (password again, or a fresh confirmation without one). Teams only this person belonged to go with it.</summary>
     [HttpPost("delete")]
     [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -47,8 +47,9 @@ public sealed class AccountController(IAccountService accountService) : Controll
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Delete(DeleteAccountRequest request, CancellationToken ct)
     {
-        await accountService.DeleteAsync(User.GetUserId(), request, ct);
+        await accountService.DeleteAsync(User.GetUserId(), request, SignInAttemptCookie.Read(Request), ct);
         RefreshTokenCookie.Clear(Response);
+        SignInAttemptCookie.Clear(Response);
         return NoContent();
     }
 }

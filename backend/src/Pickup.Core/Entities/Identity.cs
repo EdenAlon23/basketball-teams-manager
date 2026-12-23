@@ -6,11 +6,16 @@ public sealed class User
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     public Guid Id { get; set; }
-    /// <summary>Personal accounts sign in with an e-mail.</summary>
+    /// <summary>A personal sign-in address. A code sent to it signs in only once it is verified.</summary>
     public string? Email { get; set; }
+
+    /// <summary>When the person proved the address is theirs (with a code we sent to it).</summary>
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+
     /// <summary>Shared team accounts sign in with a username instead (normalized: NFKC, lower case).</summary>
     public string? Username { get; set; }
     public string FullName { get; set; } = string.Empty;
+    /// <summary>Empty for an account that signs in only with Google, Apple or a code to its e-mail.</summary>
     public string PasswordHash { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
     public int FailedLoginCount { get; set; }
@@ -35,6 +40,11 @@ public sealed class User
     public bool HasCurrentConsent => PrivacyPolicyVersion == PrivacyPolicy.CurrentVersion;
 
     public ICollection<Membership> Memberships { get; set; } = [];
+
+    /// <summary>The Google and Apple accounts linked to this one.</summary>
+    public ICollection<ExternalLogin> ExternalLogins { get; set; } = [];
+
+    public bool HasPassword => PasswordHash.Length > 0;
 
     public bool IsLockedOut(DateTimeOffset now) => LockoutEndUtc is { } end && end > now;
 
@@ -76,7 +86,7 @@ public sealed class RefreshToken
 /// <summary>The privacy policy the app shows. A new version makes everyone accept again on their next visit.</summary>
 public static class PrivacyPolicy
 {
-    public const string CurrentVersion = "2026-12-22";
+    public const string CurrentVersion = "2026-12-23";
 
     public const int MaxVersionLength = 20;
 }
