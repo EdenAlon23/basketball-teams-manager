@@ -1,9 +1,12 @@
-import { useId, useState, type FormEvent, type InputHTMLAttributes } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import * as api from '../services/api'
 import { useNavigate } from 'react-router'
 import { signIn } from '../store/useAccount'
+import { useProviders } from '../store/useSignIn'
 import { displayNameError, friendlyError, parseInviteToken, usernameError, MIN_PASSWORD, passwordError, teamNameError } from '../utils/accountValidation'
-import { Icon } from './Icon'
+import { Field, FormError, PasswordField } from './FormFields'
+import { IdentityAccountForm } from './IdentityAccountForm'
+import { SignInOptions } from './SignInOptions'
 import { ConsentFields } from './ConsentFields'
 import { EMPTY_CONSENT, type ConsentDraft } from '../models/privacy'
 import { consentError, toConsent } from '../utils/privacy'
@@ -43,6 +46,9 @@ export function AuthForms({
   const [consent, setConsent] = useState<ConsentDraft>(EMPTY_CONSENT)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Proven by an e-mail code, but with no account here yet. */
+  const [identity, setIdentity] = useState<api.SignInOutcome | null>(null)
+  const emailOn = useProviders()?.email ?? false
   const id = useId()
   const joinToken = inviteToken ?? rsvpToken
   const tabs: { id: AuthMode; label: string }[] = joinToken
@@ -104,6 +110,18 @@ export function AuthForms({
     }
   }
 
+  if (identity)
+    return (
+      <IdentityAccountForm
+        identity={identity}
+        inviteToken={inviteToken}
+        rsvpToken={rsvpToken}
+        preferTeamId={preferTeamId}
+        onDone={(created) => onDone?.(created ? (joinToken ? 'link' : 'newTeam') : 'login')}
+        onCancel={() => setIdentity(null)}
+      />
+    )
+
   return (
     <div className="card w-full p-5 sm:p-6">
       <div className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-bg p-1" role="tablist" aria-label="סוג כניסה">
@@ -137,13 +155,13 @@ export function AuthForms({
           />
         )}
         <Field
-          label="שם משתמש"
+          label={mode === 'login' && emailOn ? 'שם משתמש או מייל' : 'שם משתמש'}
           id={`${id}-name`}
           value={name}
           onChange={(e) => setName(e.target.value)}
           autoComplete="username"
           autoCapitalize="off"
-          maxLength={64}
+          maxLength={mode === 'login' ? 254 : 64}
           hint={mode === 'login' ? undefined : '3-32 תווים, אותיות ומספרים. איתו נכנסים, והוא גם הכתובת של הפרופיל שלך.'}
         />
         <PasswordField
@@ -156,15 +174,20 @@ export function AuthForms({
         {mode === 'newTeam' && <PasswordField id={`${id}-confirm`} label="אימות סיסמה" value={confirm} onChange={setConfirm} autoComplete="new-password" />}
         {mode !== 'login' && <ConsentFields value={consent} onChange={setConsent} />}
 
-        {error && (
-          <p className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm font-semibold text-bad" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError>{error}</FormError>
         <button type="submit" className="btn btn-primary mt-1 min-h-12 text-lg" disabled={busy}>
           {busy ? 'רגע...' : mode === 'newTeam' ? 'יצירת הקבוצה' : mode === 'link' ? (rsvpToken ? 'יצירת הפרופיל' : 'הצטרפות לקבוצה') : 'כניסה'}
         </button>
       </form>
+      <SignInOptions
+        context={{ inviteToken, rsvpToken, preferTeamId }}
+        onOutcome={async (outcome) => {
+          if (outcome.status === 'NeedsAccount') return setIdentity(outcome)
+          if (!outcome.auth) return
+          await signIn(outcome.auth.user, preferTeamId ? { preferTeamId } : {})
+          onDone?.('login')
+        }}
+      />
       {!joinToken && <InviteLinkOpener />}
     </div>
   )
@@ -222,71 +245,5 @@ function InviteLinkOpener() {
         </p>
       )}
     </form>
-  )
-}
-
-function Field({ label, id, hint, ...input }: { label: string; id: string; hint?: string | undefined } & InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <div>
-      <label htmlFor={id} className="label">
-        {label}
-      </label>
-      <input id={id} className="input" required aria-describedby={hint ? `${id}-hint` : undefined} {...input} />
-      {hint && (
-        <p id={`${id}-hint`} className="mt-1 text-xs text-muted">
-          {hint}
-        </p>
-      )}
-    </div>
-  )
-}
-
-/** Password input with a show/hide toggle, so people can check what they typed on a phone keyboard. */
-function PasswordField({
-  id,
-  label,
-  value,
-  onChange,
-  autoComplete,
-}: {
-  id: string
-  label: string
-  value: string
-  onChange: (v: string) => void
-  autoComplete: string
-}) {
-  const [visible, setVisible] = useState(false)
-  return (
-    <div>
-      <label htmlFor={id} className="label">
-        {label}
-      </label>
-      <div className="relative">
-        <input
-          id={id}
-          // The input is LTR inside an RTL form: its inline start is the left, where the toggle sits.
-          className="input ps-12"
-          type={visible ? 'text' : 'password'}
-          dir="ltr"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          autoComplete={autoComplete}
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          maxLength={128}
-          required
-        />
-        <button
-          type="button"
-          className="absolute inset-y-0 end-0 grid w-12 place-items-center text-muted hover:text-ink"
-          aria-label={visible ? 'הסתרת הסיסמה' : 'הצגת הסיסמה'}
-          aria-pressed={visible}
-          onClick={() => setVisible((v) => !v)}
-        >
-          <Icon name={visible ? 'eyeOff' : 'eye'} size={20} />
-        </button>
-      </div>
-    </div>
   )
 }

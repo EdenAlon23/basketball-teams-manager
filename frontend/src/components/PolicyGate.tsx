@@ -20,7 +20,7 @@ export function PolicyGate() {
   const [draft, setDraft] = useState<ConsentDraft>(EMPTY_CONSENT)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const open = status === 'signedIn' && needsPolicyAcceptance(user) && !later && pathname !== '/privacy'
+  const open = status === 'signedIn' && needsPolicyAcceptance(user) && !later && pathname !== '/privacy' && pathname !== '/auth/done'
 
   const accept = async () => {
     const invalid = consentError(draft)

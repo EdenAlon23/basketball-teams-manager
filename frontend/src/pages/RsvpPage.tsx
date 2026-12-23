@@ -126,7 +126,7 @@ export function RsvpPage() {
         </section>
       ) : (
         <div className="mx-auto max-w-md">
-          <p className="mb-3 text-sm">כדי לאשר הגעה יוצרים פרופיל שחקן ב{preview.teamName} (שם, שם משתמש וסיסמה), או נכנסים עם משתמש קיים.</p>
+          <p className="mb-3 text-sm">כדי לאשר הגעה יוצרים פרופיל שחקן ב{preview.teamName}, או נכנסים עם משתמש קיים.</p>
           {/* Signing in re-runs the preview above; the answer buttons appear right after. */}
           <AuthForms initialMode="link" rsvpToken={token} />
         </div>

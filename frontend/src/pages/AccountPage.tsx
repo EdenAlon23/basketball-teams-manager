@@ -4,6 +4,8 @@ import { Modal } from '../components/Modal'
 import { AuthForms } from '../components/AuthForms'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { PlayerLinkRequests } from '../components/PlayerLinkRequests'
+import { SignInMethodsCard } from '../components/SignInMethodsCard'
+import { ConfirmIdentity, useProofNeeded } from '../components/ConfirmIdentity'
 import { WhoAmI } from '../components/WhoAmI'
 import { Icon } from '../components/Icon'
 import { PageHeader } from '../components/PageHeader'
@@ -148,6 +150,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'TeamManager') && <PlayerLinksCard />}
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
+        <SignInMethodsCard />
         <PrivacyCard />
       </div>
     </>
@@ -441,7 +444,7 @@ function InviteCard({ team }: { team: api.MyTeam }) {
         הזמנת אנשים לקבוצה
       </h2>
       <p className="mb-3 text-sm text-muted">
-        יוצרים קישור ושולחים בוואטסאפ. מי שפותח אותו בוחר שם משתמש וסיסמה ונכנס ישר לקבוצה. הקישור תקף לשבוע ולעד 100 אנשים.
+        יוצרים קישור ושולחים בוואטסאפ. מי שפותח אותו נרשם ונכנס ישר לקבוצה. הקישור תקף לשבוע ולעד 100 אנשים.
       </p>
       <fieldset className="mb-3 flex flex-wrap gap-2">
         <legend className="label">מה מי שמצטרף יכול לעשות</legend>
@@ -558,6 +561,8 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // An account without a password confirms with Google, Apple or a code instead.
+  const proof = useProofNeeded(open)
   const navigate = useNavigate()
   const toast = useToast((s) => s.show)
   const id = useId()
@@ -570,16 +575,16 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const confirm = async (e: FormEvent) => {
     e.preventDefault()
-    if (!password) return setError('כתבו את הסיסמה')
+    if (proof.usesPassword && !password) return setError('כתבו את הסיסמה')
     setBusy(true)
     setError(null)
     try {
-      await api.deleteAccount(password)
+      await api.deleteAccount(proof.usesPassword ? password : undefined)
       forgetDeletedAccount()
       toast('החשבון נמחק')
       navigate('/')
     } catch (err) {
-      if (err instanceof api.ApiError && err.status === 400) setError('הסיסמה שגויה')
+      if (err instanceof api.ApiError && err.status === 400) setError(proof.usesPassword ? 'הסיסמה שגויה' : 'עבר יותר מדי זמן. צריך לאמת שוב.')
       else if (err instanceof api.ApiError && err.status === 409)
         setError(`את/ה הבעלים היחיד/ה של קבוצה שיש בה עוד חברים. קודם הפכו חבר אחר לבעלים (בכרטיס החברים): ${err.message.split(':')[1]?.trim().replace(/\.$/, '') ?? ''}`)
       else setError(errorText(err))
@@ -596,7 +601,8 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
           קבוצה שרק את/ה חבר/ה בה נמחקת יחד עם החשבון. התוצאות והסטטיסטיקה במשחקים שכבר נרשמו נשארים בקבוצות האחרות. רוצים עותק קודם? &quot;הורדת
           המידע שלי&quot;.
         </p>
-        <div>
+        {!proof.usesPassword && <ConfirmIdentity methods={proof.methods} />}
+        <div hidden={!proof.usesPassword}>
           <label htmlFor={id} className="label">
             הסיסמה שלך
           </label>
@@ -620,7 +626,7 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
           <button type="button" className="btn btn-ghost" onClick={close} disabled={busy}>
             ביטול
           </button>
-          <button type="submit" className="btn btn-danger" disabled={busy}>
+          <button type="submit" className="btn btn-danger" disabled={busy || !proof.ready}>
             {busy ? 'מוחק...' : 'מחיקה לצמיתות'}
           </button>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
 import { PageHeader } from '../components/PageHeader'
 import { WhoAmI } from '../components/WhoAmI'
@@ -21,7 +21,9 @@ export function JoinPage() {
   const [preview, setPreview] = useState<api.InvitationPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [joined, setJoined] = useState(false)
+  // Someone who signed up through Google or Apple comes back here already in the team.
+  const { state } = useLocation() as { state: { joined?: boolean } | null }
+  const [joined, setJoined] = useState(state?.joined === true)
   const toast = useToast((s) => s.show)
 
   // Joined: link the profile to the player with the same name, if there is exactly one. Otherwise ask.

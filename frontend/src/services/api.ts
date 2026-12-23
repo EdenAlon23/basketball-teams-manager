@@ -3,6 +3,9 @@
 // The access token lives only in memory: script injected into the page could read localStorage, not this.
 
 import type { PrivacyConsent } from '../models/privacy'
+import type { SignInMethods, SignInOutcome, SignInProvider, SignInProviders, SignInPurpose } from '../models/signIn'
+
+export type { SignInMethods, SignInOutcome, SignInProvider, SignInProviders, SignInPurpose }
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
 
@@ -26,7 +29,7 @@ export interface AccountUser {
   profileIsPublic?: boolean
 }
 
-interface AuthResponse {
+export interface AuthResponse {
   accessToken: string
   accessTokenExpiresAt: string
   user: AccountUser
@@ -106,6 +109,59 @@ export const signInPersonal = (email: string, password: string) => authenticate(
 
 export const registerPersonal = (fullName: string, email: string, password: string, consent: PrivacyConsent) =>
   authenticate('/auth/register', { fullName, email, password, consent })
+
+// ---- Google, Apple and e-mail codes. The server keeps the sign-in in progress; this browser holds only its cookie. ----
+
+/** Which ways in the server is set up for. An older server has none of them. */
+export async function getSignInProviders(): Promise<SignInProviders> {
+  const res = await send('/auth/providers', {}, false)
+  if (res.status === 404) return { google: false, apple: false, email: false }
+  if (!res.ok) throw await readError(res)
+  return (await res.json()) as SignInProviders
+}
+
+/** The address at Google or Apple to send the browser to. */
+export const startExternalSignIn = (provider: 'Google' | 'Apple', purpose: SignInPurpose, password?: string) =>
+  request<{ url: string }>(`/auth/identity/${provider.toLowerCase()}/start`, { method: 'POST', body: JSON.stringify({ purpose, password: password ?? null }) })
+
+/** Sends a 6-digit code. For Confirm the server uses the account's own address. */
+export const startEmailSignIn = (email: string | null, purpose: SignInPurpose, password?: string) =>
+  requestVoid('/auth/identity/email/start', { method: 'POST', body: JSON.stringify({ email, purpose, password: password ?? null }) })
+
+export const verifyEmailCode = (code: string) => outcomeOf('/auth/identity/email/verify', { code })
+
+/** After coming back from Google or Apple. */
+export const completeExternalSignIn = () => outcomeOf('/auth/identity/complete')
+
+async function outcomeOf(path: string, body?: unknown): Promise<SignInOutcome> {
+  const res = await send(path, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, false)
+  if (!res.ok) throw await readError(res)
+  const outcome = (await res.json()) as SignInOutcome
+  if (outcome.auth) accessToken = outcome.auth.accessToken
+  return outcome
+}
+
+/** A new account for the identity just proven: with a new team, or through an invite or session link. No password. */
+export const registerIdentity = (
+  displayName: string,
+  via: { teamName: string } | { inviteToken: string } | { rsvpToken: string },
+  consent: PrivacyConsent,
+) => authenticate('/auth/identity/register', { displayName, ...via, consent })
+
+/** Signs in with an existing username and password and links the identity just proven to that account. */
+export const linkIdentityToExisting = (username: string, password: string) => authenticate('/auth/identity/link-existing', { username, password })
+
+export const getSignInMethods = () => request<SignInMethods>('/auth/methods')
+
+export const removeSignInMethod = (provider: SignInProvider, password?: string) =>
+  request<SignInMethods>(`/auth/methods/${provider.toLowerCase()}/remove`, { method: 'POST', body: JSON.stringify({ password: password ?? null }) })
+
+/** Sets a first password (with a username if there is none yet) or changes it. Other devices are signed out. */
+export async function setPassword(newPassword: string, options: { username?: string; currentPassword?: string }): Promise<AccountUser> {
+  const auth = await request<AuthResponse>('/auth/methods/password', { method: 'PUT', body: JSON.stringify({ newPassword, ...options }) })
+  accessToken = auth.accessToken
+  return auth.user
+}
 
 /** Restores a session from the HttpOnly refresh cookie. Returns the user, or null when there is no session. */
 export function restoreSession(): Promise<AccountUser | null> {
@@ -430,8 +486,8 @@ export const setProfileVisibility = (isPublic: boolean) =>
 /** Everything the server keeps about the signed-in person, as JSON (to save as a file). */
 export const exportMyData = () => request<unknown>('/account/export')
 
-/** Deletes the account for good. Asks for the password again. */
-export const deleteAccount = async (password: string): Promise<void> => {
-  await requestVoid('/account/delete', { method: 'POST', body: JSON.stringify({ password }) })
+/** Deletes the account for good. Asks for the password again; without one, the person confirms another way first. */
+export const deleteAccount = async (password?: string): Promise<void> => {
+  await requestVoid('/account/delete', { method: 'POST', body: JSON.stringify({ password: password ?? null }) })
   accessToken = null
 }
