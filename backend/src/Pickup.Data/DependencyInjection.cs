@@ -22,6 +22,7 @@ public static class DependencyInjection
         services.AddDbContext<PickupDbContext>(o => o.UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure(3)));
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<PickupDbContext>());
         services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<ISignInAttemptRepository, SignInAttemptRepository>();
         services.AddScoped<IAccountRepository, AccountRepository>();
         services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
         services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();

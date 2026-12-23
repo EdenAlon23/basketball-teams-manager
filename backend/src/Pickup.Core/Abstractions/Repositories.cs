@@ -4,6 +4,7 @@ namespace Pickup.Core.Abstractions;
 
 public interface IUserRepository
 {
+    /// <summary>With the linked Google/Apple accounts loaded.</summary>
     Task<User?> GetByIdAsync(Guid id, CancellationToken ct);
 
     Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken ct);
@@ -15,6 +16,35 @@ public interface IUserRepository
     Task<bool> UsernameExistsAsync(string normalizedUsername, CancellationToken ct);
 
     void Add(User user);
+
+    /// <summary>With the user loaded.</summary>
+    Task<ExternalLogin?> GetExternalLoginAsync(SignInProvider provider, string subject, CancellationToken ct);
+
+    Task<IReadOnlyList<ExternalLogin>> ListExternalLoginsAsync(Guid userId, CancellationToken ct);
+
+    /// <summary>A provider whose linked account carries this address, or null.</summary>
+    Task<SignInProvider?> FindProviderByEmailAsync(string normalizedEmail, CancellationToken ct);
+
+    void Add(ExternalLogin login);
+
+    void Remove(ExternalLogin login);
+
+    /// <summary>Makes the next save fail (409) if the account's credentials were reset since this user was loaded.</summary>
+    void RequireUnchangedCredentials(User user);
+}
+
+public interface ISignInAttemptRepository
+{
+    Task<SignInAttempt?> GetByHashAsync(string secretHash, CancellationToken ct);
+
+    /// <summary>How many codes were sent to this address since then.</summary>
+    Task<int> CountForEmailAsync(string normalizedEmail, DateTimeOffset since, CancellationToken ct);
+
+    Task DeleteOlderThanAsync(DateTimeOffset createdBefore, CancellationToken ct);
+
+    void Add(SignInAttempt attempt);
+
+    void Remove(SignInAttempt attempt);
 }
 
 public interface IRefreshTokenRepository
@@ -32,7 +62,7 @@ public sealed record MembershipView(Guid OrganizationId, string OrganizationName
 
 public sealed record MemberPlayerView(Guid UserId, string FullName, string? PlayerRef, bool PlayerApproved);
 
-public sealed record MemberView(Guid UserId, string FullName, string? Email, Enums.OrgRole Role, DateTimeOffset JoinedAt);
+public sealed record MemberView(Guid UserId, string FullName, Enums.OrgRole Role, DateTimeOffset JoinedAt);
 
 public interface IGameRecorderRepository
 {

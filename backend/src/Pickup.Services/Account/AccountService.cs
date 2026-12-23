@@ -24,7 +24,8 @@ public interface IAccountService
 
     Task<AccountExportDto> ExportAsync(Guid userId, CancellationToken ct);
 
-    Task DeleteAsync(Guid userId, DeleteAccountRequest request, CancellationToken ct);
+    /// <param name="attemptSecret">For an account without a password: the fresh confirmation made in this browser.</param>
+    Task DeleteAsync(Guid userId, DeleteAccountRequest request, string? attemptSecret, CancellationToken ct);
 }
 
 internal sealed class AccountService(
@@ -33,7 +34,7 @@ internal sealed class AccountService(
     IOrganizationRepository organizations,
     IWorkspaceRepository workspaces,
     IUnitOfWork unitOfWork,
-    IPasswordHasher passwordHasher,
+    IReauthentication reauthentication,
     IValidator<PrivacyConsent> consentValidator,
     IClock clock) : IAccountService
 {
@@ -91,18 +92,19 @@ internal sealed class AccountService(
             .ToList();
         var account = new AccountExportUserDto(
             user.Id, user.FullName, user.Email, user.Username, user.CreatedAt, user.LastLoginAt,
-            user.PrivacyPolicyVersion, user.PrivacyConsentAt, user.IsMinor, user.GuardianConsentAt, user.ProfileIsPublic);
-        return new AccountExportDto(clock.UtcNow, account, teams, rsvps, sessions);
+            user.PrivacyPolicyVersion, user.PrivacyConsentAt, user.IsMinor, user.GuardianConsentAt, user.ProfileIsPublic,
+            user.EmailVerifiedAt);
+        var linked = user.ExternalLogins
+            .OrderBy(l => l.CreatedAt)
+            .Select(l => new AccountExportLinkedAccountDto(l.Provider.ToString(), l.Subject, l.Email, l.CreatedAt, l.LastUsedAt))
+            .ToList();
+        return new AccountExportDto(clock.UtcNow, account, teams, rsvps, sessions, linked);
     }
 
-    public async Task DeleteAsync(Guid userId, DeleteAccountRequest request, CancellationToken ct)
+    public async Task DeleteAsync(Guid userId, DeleteAccountRequest request, string? attemptSecret, CancellationToken ct)
     {
         var user = await RequireUserAsync(userId, ct);
-        // A wrong password is a 400 on the password field, not a 401: a 401 would sign the phone out.
-        if (string.IsNullOrEmpty(request.Password) || request.Password.Length > 128 || !passwordHasher.Verify(request.Password, user.PasswordHash))
-        {
-            throw new RequestValidationException(new Dictionary<string, string[]> { ["password"] = ["The password is wrong."] });
-        }
+        await reauthentication.EnsureAsync(user, request.Password, attemptSecret, ct);
 
         var memberships = await accounts.ListMembershipsAsync(userId, ct);
         var soleMemberTeams = new List<Guid>();

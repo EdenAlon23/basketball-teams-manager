@@ -10,15 +10,51 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
     public void Configure(EntityTypeBuilder<User> b)
     {
         b.ToTable("users");
-        b.Property(u => u.Email).HasMaxLength(254);
+        // Both are ways in: a change based on an older read of them must fail, not win.
+        b.Property(u => u.Email).HasMaxLength(254).IsConcurrencyToken();
+        b.Property(u => u.CredentialsVersion).IsConcurrencyToken();
         b.HasIndex(u => u.Email).IsUnique();
         b.Property(u => u.Username).HasMaxLength(64);
         b.HasIndex(u => u.Username).IsUnique();
-        // Every account can sign in somehow: a personal e-mail, a team username, or both.
-        b.ToTable(t => t.HasCheckConstraint("ck_users_login", "\"Email\" IS NOT NULL OR \"Username\" IS NOT NULL"));
+        // No "e-mail or username" check here: an account may sign in only through a row in external_logins, which a
+        // check constraint can't see. SignInMethodsService refuses to remove the last way in.
         b.Property(u => u.FullName).HasMaxLength(100).IsRequired();
         b.Property(u => u.PasswordHash).HasMaxLength(200).IsRequired();
         b.Property(u => u.PrivacyPolicyVersion).HasMaxLength(PrivacyPolicy.MaxVersionLength);
+    }
+}
+
+internal sealed class ExternalLoginConfiguration : IEntityTypeConfiguration<ExternalLogin>
+{
+    public void Configure(EntityTypeBuilder<ExternalLogin> b)
+    {
+        b.ToTable("external_logins");
+        b.Property(l => l.Subject).HasMaxLength(ExternalLogin.MaxSubjectLength).IsRequired();
+        b.Property(l => l.Email).HasMaxLength(254);
+        // One user per Google/Apple account, and one account of each provider per user.
+        b.HasIndex(l => new { l.Provider, l.Subject }).IsUnique();
+        b.HasIndex(l => new { l.UserId, l.Provider }).IsUnique();
+        b.HasIndex(l => l.Email);
+        b.HasOne(l => l.User).WithMany(u => u.ExternalLogins).HasForeignKey(l => l.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class SignInAttemptConfiguration : IEntityTypeConfiguration<SignInAttempt>
+{
+    public void Configure(EntityTypeBuilder<SignInAttempt> b)
+    {
+        b.ToTable("sign_in_attempts");
+        b.Property(a => a.SecretHash).HasMaxLength(64).IsRequired();
+        b.HasIndex(a => a.SecretHash).IsUnique();
+        b.Property(a => a.CodeHash).HasMaxLength(64);
+        b.Property(a => a.Subject).HasMaxLength(ExternalLogin.MaxSubjectLength);
+        b.Property(a => a.Email).HasMaxLength(254);
+        b.Property(a => a.DisplayName).HasMaxLength(100);
+        b.HasIndex(a => new { a.Email, a.CreatedAt });
+        b.HasIndex(a => a.CreatedAt);
+        // Codes guessed in parallel must each count, and an attempt must be used only once.
+        b.Property<uint>("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
+        b.HasOne<User>().WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 

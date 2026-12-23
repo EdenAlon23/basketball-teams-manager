@@ -37,3 +37,33 @@ public interface IUnitOfWork
 {
     Task SaveChangesAsync(CancellationToken ct);
 }
+
+/// <summary>What Google or Apple vouched for.</summary>
+/// <param name="EmailIsProven">The provider is the authority on this address, so the person may be told it is already in use here.</param>
+public sealed record ExternalIdentity(string Subject, string? Email, bool EmailIsProven, string? DisplayName);
+
+/// <summary>The one-time values that tie a provider's answer to the browser that asked.</summary>
+public sealed record ExternalChallenge(string State, string Nonce, string CodeVerifier);
+
+/// <summary>Sign-in at Google or Apple (OpenID Connect, authorization code flow). Implemented in the API layer.</summary>
+public interface IExternalIdentityProvider
+{
+    SignInProvider Provider { get; }
+
+    /// <summary>False until its keys are configured.</summary>
+    bool IsConfigured { get; }
+
+    Task<string> BuildSignInUrlAsync(ExternalChallenge challenge, CancellationToken ct);
+
+    /// <summary>Trades the code for an ID token and checks it. Throws AuthenticationFailedException when anything is off.</summary>
+    Task<ExternalIdentity> RedeemAsync(string code, ExternalChallenge challenge, CancellationToken ct);
+}
+
+/// <summary>Sends the sign-in codes. Implemented in the API layer.</summary>
+public interface IEmailSender
+{
+    bool IsConfigured { get; }
+
+    /// <summary>True when the mail service accepted the message.</summary>
+    Task<bool> SendAsync(string to, string subject, string text, string html, CancellationToken ct);
+}

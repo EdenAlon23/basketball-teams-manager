@@ -37,6 +37,13 @@ internal static class AuthExtensions
                 };
             });
         services.AddAuthorization();
+
+        services.AddOptions<ExternalSignInOptions>().Bind(configuration.GetSection(ExternalSignInOptions.SectionName));
+        services.AddHttpClient(OidcIdentityProvider.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(15));
+        services.AddHttpClient<IEmailSender, BrevoEmailSender>(http => http.Timeout = TimeSpan.FromSeconds(15));
+        // Singletons: they cache each provider's signing keys.
+        services.AddSingleton<IExternalIdentityProvider, GoogleIdentityProvider>();
+        services.AddSingleton<IExternalIdentityProvider, AppleIdentityProvider>();
         return services;
     }
 

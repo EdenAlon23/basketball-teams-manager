@@ -8,6 +8,7 @@ import { AccountPage } from './pages/AccountPage'
 import { AdminPage } from './pages/AdminPage'
 import { GamePage } from './pages/GamePage'
 import { HomePage } from './pages/HomePage'
+import { AuthDonePage } from './pages/AuthDonePage'
 import { JoinPage } from './pages/JoinPage'
 import { RsvpPage } from './pages/RsvpPage'
 import { LeaguePage } from './pages/LeaguePage'
@@ -83,6 +84,8 @@ function Gate({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation()
   // Invite links, public player profiles and the privacy policy open for anyone; the join page signs people in itself.
   if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || pathname === '/privacy') return children
+  // Back from Google or Apple: that page finishes the sign-in itself.
+  if (pathname === '/auth/done') return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.
   if (status === 'unknown')
     return knownOnDevice ? (
@@ -117,6 +120,7 @@ function AppRoutes() {
         <Route index element={<HomePage />} />
         <Route path="players" element={<PlayersPage />} />
         <Route path="account" element={<AccountPage />} />
+        <Route path="auth/done" element={<AuthDonePage />} />
         <Route path="join/:token" element={<JoinPage />} />
         <Route path="rsvp/:token" element={<RsvpPage />} />
         <Route path="p/:username" element={<ProfilePage />} />

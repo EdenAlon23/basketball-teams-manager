@@ -9,7 +9,7 @@ namespace Pickup.Data.Repositories;
 
 internal sealed class UserRepository(PickupDbContext db) : IUserRepository
 {
-    public Task<User?> GetByIdAsync(Guid id, CancellationToken ct) => db.Users.FirstOrDefaultAsync(u => u.Id == id, ct);
+    public Task<User?> GetByIdAsync(Guid id, CancellationToken ct) => db.Users.Include(u => u.ExternalLogins).FirstOrDefaultAsync(u => u.Id == id, ct);
 
     public Task<User?> GetByEmailAsync(string normalizedEmail, CancellationToken ct) =>
         db.Users.FirstOrDefaultAsync(u => u.Email == normalizedEmail, ct);
@@ -24,6 +24,38 @@ internal sealed class UserRepository(PickupDbContext db) : IUserRepository
         db.Users.AnyAsync(u => u.Username == normalizedUsername, ct);
 
     public void Add(User user) => db.Users.Add(user);
+
+    public Task<ExternalLogin?> GetExternalLoginAsync(SignInProvider provider, string subject, CancellationToken ct) =>
+        db.ExternalLogins.Include(l => l.User).FirstOrDefaultAsync(l => l.Provider == provider && l.Subject == subject, ct);
+
+    public async Task<IReadOnlyList<ExternalLogin>> ListExternalLoginsAsync(Guid userId, CancellationToken ct) =>
+        await db.ExternalLogins.Where(l => l.UserId == userId).OrderBy(l => l.CreatedAt).ToListAsync(ct);
+
+    public async Task<SignInProvider?> FindProviderByEmailAsync(string normalizedEmail, CancellationToken ct) =>
+        await db.ExternalLogins.Where(l => l.Email == normalizedEmail).OrderBy(l => l.CreatedAt).Select(l => (SignInProvider?)l.Provider).FirstOrDefaultAsync(ct);
+
+    public void Add(ExternalLogin login) => db.ExternalLogins.Add(login);
+
+    public void Remove(ExternalLogin login) => db.ExternalLogins.Remove(login);
+
+    // The version is a concurrency token: writing it, even unchanged, puts the loaded value in the UPDATE's WHERE.
+    public void RequireUnchangedCredentials(User user) => db.Entry(user).Property(u => u.CredentialsVersion).IsModified = true;
+}
+
+internal sealed class SignInAttemptRepository(PickupDbContext db) : ISignInAttemptRepository
+{
+    public Task<SignInAttempt?> GetByHashAsync(string secretHash, CancellationToken ct) =>
+        db.SignInAttempts.FirstOrDefaultAsync(a => a.SecretHash == secretHash, ct);
+
+    public Task<int> CountForEmailAsync(string normalizedEmail, DateTimeOffset since, CancellationToken ct) =>
+        db.SignInAttempts.CountAsync(a => a.Provider == SignInProvider.Email && a.Email == normalizedEmail && a.CreatedAt >= since, ct);
+
+    public Task DeleteOlderThanAsync(DateTimeOffset createdBefore, CancellationToken ct) =>
+        db.SignInAttempts.Where(a => a.CreatedAt < createdBefore).ExecuteDeleteAsync(ct);
+
+    public void Add(SignInAttempt attempt) => db.SignInAttempts.Add(attempt);
+
+    public void Remove(SignInAttempt attempt) => db.SignInAttempts.Remove(attempt);
 }
 
 internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceRepository
@@ -104,7 +136,7 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
         await db.Memberships.AsNoTracking()
             .Where(m => m.OrganizationId == organizationId)
             .OrderBy(m => m.User!.FullName)
-            .Select(m => new MemberView(m.UserId, m.User!.FullName, m.User.Email, m.Role, m.CreatedAt))
+            .Select(m => new MemberView(m.UserId, m.User!.FullName, m.Role, m.CreatedAt))
             .ToListAsync(ct);
 
     public Task<int> CountOwnersAsync(Guid organizationId, CancellationToken ct) =>

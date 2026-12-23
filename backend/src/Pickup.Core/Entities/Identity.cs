@@ -6,12 +6,25 @@ public sealed class User
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     public Guid Id { get; set; }
-    /// <summary>Personal accounts sign in with an e-mail.</summary>
+    /// <summary>A personal sign-in address. A code sent to it signs in only once it is verified.</summary>
     public string? Email { get; set; }
+
+    /// <summary>When the person proved the address is theirs (with a code we sent to it).</summary>
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+
     /// <summary>Shared team accounts sign in with a username instead (normalized: NFKC, lower case).</summary>
     public string? Username { get; set; }
     public string FullName { get; set; } = string.Empty;
+    /// <summary>Empty for an account that signs in only with Google, Apple or a code to its e-mail.</summary>
     public string PasswordHash { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Goes up when everything that opened this account so far must stop working (a new password, or its real owner
+    /// taking it back). Sessions and half-finished links carry the number they were made under and die with it, so one
+    /// saved at the same moment can't slip past the clean-up.
+    /// </summary>
+    public int CredentialsVersion { get; set; }
+
     public bool IsActive { get; set; } = true;
     public int FailedLoginCount { get; set; }
     public DateTimeOffset? LockoutEndUtc { get; set; }
@@ -35,6 +48,11 @@ public sealed class User
     public bool HasCurrentConsent => PrivacyPolicyVersion == PrivacyPolicy.CurrentVersion;
 
     public ICollection<Membership> Memberships { get; set; } = [];
+
+    /// <summary>The Google and Apple accounts linked to this one.</summary>
+    public ICollection<ExternalLogin> ExternalLogins { get; set; } = [];
+
+    public bool HasPassword => PasswordHash.Length > 0;
 
     public bool IsLockedOut(DateTimeOffset now) => LockoutEndUtc is { } end && end > now;
 
@@ -68,6 +86,9 @@ public sealed class RefreshToken
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedByTokenId { get; set; }
+
+    /// <summary><see cref="User.CredentialsVersion"/> when it was issued. An older one no longer works.</summary>
+    public int CredentialsVersion { get; set; }
     public string? CreatedByIp { get; set; }
 
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && ExpiresAt > now;
@@ -76,7 +97,7 @@ public sealed class RefreshToken
 /// <summary>The privacy policy the app shows. A new version makes everyone accept again on their next visit.</summary>
 public static class PrivacyPolicy
 {
-    public const string CurrentVersion = "2026-12-22";
+    public const string CurrentVersion = "2026-12-23";
 
     public const int MaxVersionLength = 20;
 }
