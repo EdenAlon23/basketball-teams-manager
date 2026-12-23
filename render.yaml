@@ -19,5 +19,24 @@ services:
       # Render generates a random 256-bit value once; it never appears in the repo.
       - key: Jwt__SigningKey
         generateValue: true
+      # Other ways to sign in (docs/sign-in-setup.md). Each one stays off, and hidden in the app, until its keys are set.
+      - key: SignIn__PublicBaseUrl
+        value: https://basketball-teams-manager.vercel.app
+      - key: SignIn__Google__ClientId
+        sync: false
+      - key: SignIn__Google__ClientSecret
+        sync: false
+      - key: SignIn__Apple__ClientId
+        sync: false
+      - key: SignIn__Apple__TeamId
+        sync: false
+      - key: SignIn__Apple__KeyId
+        sync: false
+      - key: SignIn__Apple__PrivateKey
+        sync: false
+      - key: SignIn__Email__BrevoApiKey
+        sync: false
+      - key: SignIn__Email__SenderEmail
+        sync: false
       - key: Database__MigrateOnStartup
         value: "true"
