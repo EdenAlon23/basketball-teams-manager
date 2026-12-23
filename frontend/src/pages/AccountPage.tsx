@@ -5,6 +5,7 @@ import { AuthForms } from '../components/AuthForms'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { PlayerLinkRequests } from '../components/PlayerLinkRequests'
 import { SignInMethodsCard } from '../components/SignInMethodsCard'
+import { forgetConfirmation } from '../store/useSignIn'
 import { ConfirmIdentity, useProofNeeded } from '../components/ConfirmIdentity'
 import { WhoAmI } from '../components/WhoAmI'
 import { Icon } from '../components/Icon'
@@ -575,6 +576,7 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const confirm = async (e: FormEvent) => {
     e.preventDefault()
+    if (!proof.ready) return
     if (proof.usesPassword && !password) return setError('כתבו את הסיסמה')
     setBusy(true)
     setError(null)
@@ -584,6 +586,7 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
       toast('החשבון נמחק')
       navigate('/')
     } catch (err) {
+      if (!proof.usesPassword && err instanceof api.ApiError && err.status === 400) forgetConfirmation()
       if (err instanceof api.ApiError && err.status === 400) setError(proof.usesPassword ? 'הסיסמה שגויה' : 'עבר יותר מדי זמן. צריך לאמת שוב.')
       else if (err instanceof api.ApiError && err.status === 409)
         setError(`את/ה הבעלים היחיד/ה של קבוצה שיש בה עוד חברים. קודם הפכו חבר אחר לבעלים (בכרטיס החברים): ${err.message.split(':')[1]?.trim().replace(/\.$/, '') ?? ''}`)
@@ -595,28 +598,33 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   return (
     <Modal open={open} title="מחיקת החשבון" onClose={close}>
-      <form onSubmit={(e) => void confirm(e)} className="grid gap-3" noValidate>
+      <div className="mb-3 grid gap-3">
         <p className="text-sm">המחיקה סופית. נמחקים: החשבון, החברות בקבוצות, אישורי ההגעה והתמונה בכרטיס השחקן שלך.</p>
         <p className="text-sm text-muted">
           קבוצה שרק את/ה חבר/ה בה נמחקת יחד עם החשבון. התוצאות והסטטיסטיקה במשחקים שכבר נרשמו נשארים בקבוצות האחרות. רוצים עותק קודם? &quot;הורדת
           המידע שלי&quot;.
         </p>
+        {/* Has a form of its own (the e-mail code), so it must stay outside the deletion form: submits bubble. */}
         {!proof.usesPassword && <ConfirmIdentity methods={proof.methods} />}
-        <div hidden={!proof.usesPassword}>
-          <label htmlFor={id} className="label">
-            הסיסמה שלך
-          </label>
-          <input
-            id={id}
-            className="input"
-            type="password"
-            dir="ltr"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            maxLength={128}
-          />
-        </div>
+      </div>
+      <form onSubmit={(e) => void confirm(e)} className="grid gap-3" noValidate>
+        {proof.usesPassword && (
+          <div>
+            <label htmlFor={id} className="label">
+              הסיסמה שלך
+            </label>
+            <input
+              id={id}
+              className="input"
+              type="password"
+              dir="ltr"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              maxLength={128}
+            />
+          </div>
+        )}
         {error && (
           <p className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm font-semibold text-bad" role="alert">
             {error}
