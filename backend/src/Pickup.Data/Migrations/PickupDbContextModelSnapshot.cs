@@ -252,6 +252,7 @@ namespace Pickup.Data.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.Property<DateTimeOffset>("HeartbeatAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("UserId")

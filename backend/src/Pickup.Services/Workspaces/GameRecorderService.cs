@@ -35,9 +35,14 @@ internal sealed class GameRecorderService(
         return [.. (await recorders.ListAsync(organizationId, ct)).Select(r => ToDto(r, now))];
     }
 
-    public async Task<GameRecorderDto> ClaimAsync(Guid userId, Guid organizationId, string gameId, ClaimRecorderRequest request, CancellationToken ct)
+    public Task<GameRecorderDto> ClaimAsync(Guid userId, Guid organizationId, string gameId, ClaimRecorderRequest request, CancellationToken ct)
     {
         EnsureGameId(gameId);
+        return unitOfWork.RetryOnConflictAsync(() => ClaimOnceAsync(userId, organizationId, gameId, request, ct), ct);
+    }
+
+    private async Task<GameRecorderDto> ClaimOnceAsync(Guid userId, Guid organizationId, string gameId, ClaimRecorderRequest request, CancellationToken ct)
+    {
         var me = await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
         var now = clock.UtcNow;
         var current = await recorders.GetAsync(organizationId, gameId, ct);
@@ -73,14 +78,19 @@ internal sealed class GameRecorderService(
         return ToDto(current, now);
     }
 
-    public async Task ReleaseAsync(Guid userId, Guid organizationId, string gameId, CancellationToken ct)
+    public Task ReleaseAsync(Guid userId, Guid organizationId, string gameId, CancellationToken ct)
     {
         EnsureGameId(gameId);
+        return unitOfWork.RetryOnConflictAsync(() => ReleaseOnceAsync(userId, organizationId, gameId, ct), ct);
+    }
+
+    private async Task<bool> ReleaseOnceAsync(Guid userId, Guid organizationId, string gameId, CancellationToken ct)
+    {
         var me = await access.RequireAsync(organizationId, userId, OrgRole.Player, ct);
         var current = await recorders.GetAsync(organizationId, gameId, ct);
         if (current is null)
         {
-            return;
+            return false;
         }
 
         if (current.UserId != userId && me.Role < TakeOverRole && current.IsActive(clock.UtcNow))
@@ -90,6 +100,7 @@ internal sealed class GameRecorderService(
 
         recorders.Remove(current);
         await unitOfWork.SaveChangesAsync(ct);
+        return true;
     }
 
     private static void EnsureGameId(string gameId)

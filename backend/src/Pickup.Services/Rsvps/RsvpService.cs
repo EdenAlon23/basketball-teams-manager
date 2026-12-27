@@ -28,8 +28,11 @@ public interface IRsvpService
     /// <summary>Joins the team as a player if needed (bounded per link), then records the answer.</summary>
     Task<RsvpPreviewDto> RespondAsync(Guid userId, string token, RespondRsvpRequest request, CancellationToken ct);
 
-    /// <summary>Joins the team through the link without answering yet (a new profile).</summary>
-    Task JoinAsync(Guid userId, string token, CancellationToken ct);
+    /// <summary>
+    /// Adds a new profile to the link's team without answering yet. The caller saves, so that the profile and its
+    /// place in the team are created together or not at all.
+    /// </summary>
+    Task AddToTeamAsync(Guid userId, string token, CancellationToken ct);
 
     /// <summary>Throws unless the link works; used before creating an account for it.</summary>
     Task EnsureUsableAsync(string token, CancellationToken ct);
@@ -171,11 +174,10 @@ internal sealed class RsvpService(
         }
     }
 
-    public async Task JoinAsync(Guid userId, string token, CancellationToken ct)
+    public async Task AddToTeamAsync(Guid userId, string token, CancellationToken ct)
     {
         var link = await GetUsableLinkAsync(token, clock.UtcNow, ct);
         await EnsureMemberAsync(link, userId, ct);
-        await unitOfWork.SaveChangesAsync(ct);
     }
 
     public async Task<RsvpPreviewDto> RespondAsync(Guid userId, string token, RespondRsvpRequest request, CancellationToken ct)
@@ -185,6 +187,11 @@ internal sealed class RsvpService(
             throw new RequestValidationException(new Dictionary<string, string[]> { ["status"] = ["Unknown answer."] });
         }
 
+        return await unitOfWork.RetryOnConflictAsync(() => RespondOnceAsync(userId, token, request, ct), ct);
+    }
+
+    private async Task<RsvpPreviewDto> RespondOnceAsync(Guid userId, string token, RespondRsvpRequest request, CancellationToken ct)
+    {
         var now = clock.UtcNow;
         var link = await GetUsableLinkAsync(token, now, ct);
         await EnsureMemberAsync(link, userId, ct);

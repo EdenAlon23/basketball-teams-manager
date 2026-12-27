@@ -94,6 +94,8 @@ internal sealed class GameRecorderConfiguration : IEntityTypeConfiguration<GameR
         b.HasKey(r => new { r.OrganizationId, r.GameId });
         b.Property(r => r.GameId).HasMaxLength(GameRecorder.MaxGameIdLength);
         b.Property(r => r.DisplayName).HasMaxLength(200).IsRequired();
+        // Two people taking a lapsed game at once must not both be told that it is theirs.
+        b.Property(r => r.HeartbeatAt).IsConcurrencyToken();
         b.HasOne<Organization>().WithMany().HasForeignKey(r => r.OrganizationId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
     }

@@ -36,4 +36,11 @@ public interface ISecretTokenFactory
 public interface IUnitOfWork
 {
     Task SaveChangesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Runs <paramref name="work"/> (read, decide, save) again from fresh data when another request changed the same
+    /// rows first, so people who do the same thing at the same moment all get an answer instead of an error.
+    /// Everything read or added so far is forgotten before each new try, so all of it must happen inside the work.
+    /// </summary>
+    Task<T> RetryOnConflictAsync<T>(Func<Task<T>> work, CancellationToken ct);
 }

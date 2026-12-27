@@ -32,6 +32,12 @@ public interface IOrganizationService
 
     Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct);
 
+    /// <summary>
+    /// Adds a new profile to the invitation's team. The caller saves, so that the profile and its place in the team
+    /// are created together or not at all.
+    /// </summary>
+    Task AddToTeamAsync(User user, string token, CancellationToken ct);
+
     Task<InvitationPreviewDto> PreviewInvitationAsync(string token, CancellationToken ct);
 
     Task<MyOrganizationDto> SetMyPlayerAsync(Guid userId, Guid organizationId, SetMyPlayerRequest request, CancellationToken ct);
@@ -196,14 +202,25 @@ internal sealed class OrganizationService(
         return [.. (await organizations.ListPendingInvitationsAsync(organizationId, clock.UtcNow, ct)).Select(i => new InvitationDto(i.Id, i.Email, i.Role, i.ExpiresAt, i.UseCount))];
     }
 
-    public async Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct)
+    public Task<MyOrganizationDto> AcceptInvitationAsync(Guid userId, AcceptInvitationRequest request, CancellationToken ct) =>
+        unitOfWork.RetryOnConflictAsync(async () =>
+        {
+            var user = await users.GetByIdAsync(userId, ct) ?? throw new NotFoundException(nameof(User), userId);
+            var joined = await StageJoinAsync(user, request.Token, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+            return joined;
+        }, ct);
+
+    public Task AddToTeamAsync(User user, string token, CancellationToken ct) => StageJoinAsync(user, token, ct);
+
+    private async Task<MyOrganizationDto> StageJoinAsync(User user, string token, CancellationToken ct)
     {
         var now = clock.UtcNow;
-        var invitation = await GetUsableInvitationAsync(request.Token, now, ct);
+        var userId = user.Id;
+        var invitation = await GetUsableInvitationAsync(token, now, ct);
 
         // A personal invitation is bound to the invited e-mail, so a forwarded link cannot be used by someone else.
         // A team link is meant to be shared, so it is bounded by expiry and a use limit instead.
-        var user = await users.GetByIdAsync(userId, ct) ?? throw new NotFoundException(nameof(User), userId);
         if (!invitation.IsOpenLink && !string.Equals(user.Email, invitation.Email, StringComparison.Ordinal))
         {
             throw new ForbiddenException("This invitation was sent to a different e-mail address.");
@@ -211,6 +228,7 @@ internal sealed class OrganizationService(
 
         var org = await organizations.GetByIdAsync(invitation.OrganizationId, ct) ?? throw new NotFoundException(nameof(Organization), invitation.OrganizationId);
         var existing = await organizations.GetMembershipAsync(org.Id, userId, ct);
+        var used = existing is null;
         if (existing is null)
         {
             organizations.Add(new Membership { OrganizationId = org.Id, UserId = userId, Role = invitation.Role, CreatedAt = now });
@@ -218,6 +236,7 @@ internal sealed class OrganizationService(
         else if (invitation.Role > existing.Role)
         {
             existing.Role = invitation.Role;
+            used = true;
         }
 
         if (await organizations.GetRemovalAsync(org.Id, userId, ct) is { } removal)
@@ -226,13 +245,17 @@ internal sealed class OrganizationService(
             organizations.Remove(removal);
         }
 
-        invitation.UseCount++;
+        // The link stays in the team's chat and members tap it again; only someone it really let in counts.
+        if (used || !invitation.IsOpenLink)
+        {
+            invitation.UseCount++;
+        }
+
         if (!invitation.IsOpenLink || invitation.UseCount >= Invitation.MaxLinkUses)
         {
             invitation.AcceptedAt = now;
         }
 
-        await unitOfWork.SaveChangesAsync(ct);
         return new MyOrganizationDto(org.Id, org.Name, org.Slug, existing is null ? invitation.Role : existing.Role, existing?.PlayerRef, existing?.PlayerApproved ?? false);
     }
 
