@@ -336,6 +336,7 @@ internal sealed class WorkspaceService(
             SizeBytes = current.SizeBytes,
             SavedAt = current.UpdatedAt,
             SavedByName = current.UpdatedByName,
+            SavedByUserId = current.UpdatedByUserId,
             TakenAt = now,
         });
         foreach (var old in copies.Skip(TeamWorkspaceSnapshot.Keep - 1))

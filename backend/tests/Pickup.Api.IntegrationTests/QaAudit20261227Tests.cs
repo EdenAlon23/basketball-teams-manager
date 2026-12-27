@@ -162,6 +162,47 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
         Assert.NotEqual(memberId, workspace.UpdatedByUserId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeletingAnAccountKeepsTheSavesOfAnotherMemberWithTheSameName(bool copyFromBeforeTheIdWasKept)
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var (stays, _) = await JoinAsync(owner, team, "יוסי כהן");
+        var (leaves, _) = await JoinAsync(owner, team, "יוסי כהן");
+        await PutAsync(stays, team, 0, "{}");
+        await PutAsync(stays, team, 1, "{}");
+        if (copyFromBeforeTheIdWasKept)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<PickupDbContext>().TeamWorkspaceSnapshots
+                .Where(s => s.OrganizationId == team.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByUserId, (Guid?)null));
+        }
+
+        var deleted = await leaves.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        Assert.Equal("יוסי כהן", Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
+    }
+
+    [Fact]
+    public async Task ACopyFromBeforeTheIdWasKeptStillLosesTheDeletedPersonsName()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var (member, _) = await JoinAsync(owner, team, "רותם היחיד");
+        await PutAsync(member, team, 0, "{}");
+        await PutAsync(member, team, 1, "{}");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PickupDbContext>().TeamWorkspaceSnapshots
+                .Where(s => s.OrganizationId == team.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByUserId, (Guid?)null));
+        }
+
+        (await member.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).EnsureSuccessStatusCode();
+
+        Assert.Equal(string.Empty, Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
+    }
+
     /// <summary>Collects the SQL the API runs.</summary>
     private sealed class SqlLog : ILoggerProvider, ILogger
     {

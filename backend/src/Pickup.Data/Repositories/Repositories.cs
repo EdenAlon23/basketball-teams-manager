@@ -212,13 +212,18 @@ internal sealed class AccountRepository(PickupDbContext db) : IAccountRepository
                 await db.Organizations.Where(o => soleMemberTeams.Contains(o.Id)).ExecuteDeleteAsync(ct);
             }
 
-            // "Saved by" keeps a name next to the team's data and its copies: it goes with the person. A copy holds the
-            // name only, so it is matched inside the teams the person is in, where that name means this person.
+            // "Saved by" keeps a name next to the team's data and its copies: it goes with the person. A copy from
+            // before the user id was kept has the name only: it is erased unless another member of that team has the
+            // same name, because then it may well be theirs.
             var name = await db.Users.Where(u => u.Id == userId).Select(u => u.FullName).FirstOrDefaultAsync(ct);
             await db.TeamWorkspaces.Where(w => w.UpdatedByUserId == userId)
                 .ExecuteUpdateAsync(s => s.SetProperty(w => w.UpdatedByName, string.Empty).SetProperty(w => w.UpdatedByUserId, (Guid?)null), ct);
             await db.TeamWorkspaceSnapshots
-                .Where(s => s.SavedByName == name && db.Memberships.Any(m => m.UserId == userId && m.OrganizationId == s.OrganizationId))
+                .Where(s => s.SavedByUserId == userId
+                    || (s.SavedByUserId == null && s.SavedByName == name
+                        && db.Memberships.Any(m => m.UserId == userId && m.OrganizationId == s.OrganizationId)
+                        && !db.Memberships.Any(m => m.UserId != userId && m.OrganizationId == s.OrganizationId
+                            && db.Users.Any(u => u.Id == m.UserId && u.FullName == name))))
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByName, string.Empty), ct);
 
             await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync(ct);
