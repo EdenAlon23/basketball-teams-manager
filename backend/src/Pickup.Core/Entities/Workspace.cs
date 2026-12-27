@@ -60,6 +60,9 @@ public sealed class TeamPlayerPhoto
 
     public const string Prefix = "data:image/jpeg;base64,";
 
+    /// <summary>The app keeps at most 500 players; every photo travels to every phone, so a team's photos are capped too.</summary>
+    public const int MaxPerTeam = 500;
+
     public Guid OrganizationId { get; set; }
 
     /// <summary>The player's id inside the team's data document.</summary>

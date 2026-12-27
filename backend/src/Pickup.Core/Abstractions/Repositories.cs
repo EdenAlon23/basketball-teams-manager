@@ -98,23 +98,31 @@ public interface IOrganizationRepository
     void Add(Invitation invitation);
 }
 
+/// <summary>An earlier copy without its content: up to 4 MB each, so lists and checks must never load it.</summary>
+public sealed record WorkspaceSnapshotView(Guid Id, long Version, int SizeBytes, DateTimeOffset SavedAt, string SavedByName, DateTimeOffset TakenAt);
+
 public interface IWorkspaceRepository
 {
     Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct);
 
+    /// <summary>The saved version alone, without loading the data; null when nothing was saved yet.</summary>
+    Task<long?> GetVersionAsync(Guid organizationId, CancellationToken ct);
+
     void Add(TeamWorkspace workspace);
 
-    /// <summary>The team's earlier copies, newest first.</summary>
-    Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
+    /// <summary>The team's earlier copies, newest first, without their content.</summary>
+    Task<IReadOnlyList<WorkspaceSnapshotView>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
 
     Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct);
 
     void AddSnapshot(TeamWorkspaceSnapshot snapshot);
 
-    void RemoveSnapshot(TeamWorkspaceSnapshot snapshot);
+    void RemoveSnapshot(Guid snapshotId);
 
     /// <summary>Every player photo of the team (tracked, so a save can change them).</summary>
     Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct);
+
+    Task<int> CountPhotosAsync(Guid organizationId, CancellationToken ct);
 
     Task<TeamPlayerPhoto?> GetPhotoAsync(Guid organizationId, string playerRef, CancellationToken ct);
 
