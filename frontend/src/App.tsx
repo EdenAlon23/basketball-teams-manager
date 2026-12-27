@@ -25,7 +25,7 @@ import { SummaryPage } from './pages/SummaryPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { TimerPage } from './pages/TimerPage'
 import { startSync, useAccount } from './store/useAccount'
-import { STORAGE_ERROR_EVENT } from './store/useData'
+import { STORAGE_ERROR_EVENT } from './store/deviceStorage'
 
 const INTRO_KEY = 'hoops-night:intro-played'
 

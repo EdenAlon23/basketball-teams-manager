@@ -7,6 +7,7 @@ import { activeTeam, pull, useAccount, usePermissions } from '../store/useAccoun
 import { friendlyError } from '../utils/accountValidation'
 import { isTemporary } from '../utils/retry'
 import { Icon } from './Icon'
+import { RecordingContext } from './recordingContext'
 
 const HEARTBEAT_MS = 30_000
 const WATCH_MS = 5_000
@@ -107,13 +108,14 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
     setState({ kind: 'free' })
   }
 
-  if (!enabled || state.kind === 'off') return children
-  const recording = state.kind === 'mine' || state.kind === 'offline'
+  // One tree for every state: swapping the wrapper would restart the game screen (and drop the winner's confetti).
+  const open = !enabled || state.kind === 'off'
+  const recording = open || state.kind === 'mine' || state.kind === 'offline'
   const watching = !recording
   return (
     <>
       {/* Recording: a slim bar above the game, never over the scoring buttons at the bottom. */}
-      {state.kind === 'mine' && (
+      {!open && state.kind === 'mine' && (
         <div className="mx-auto flex max-w-5xl justify-center px-3 pt-2">
           <p className="flex items-center gap-2 rounded-full border border-line bg-panel/95 py-0.5 ps-4 pe-1 text-sm" role="status">
             <span className="size-2 rounded-full bg-good" aria-hidden="true" /> את/ה רושם/ת את המשחק
@@ -123,7 +125,7 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
           </p>
         </div>
       )}
-      {state.kind === 'offline' && (
+      {!open && state.kind === 'offline' && (
         <div className="mx-auto flex max-w-5xl justify-center px-3 pt-2">
           <p className="flex items-center gap-2 rounded-full border border-ball/50 bg-panel/95 px-4 py-1.5 text-sm" role="status">
             <span className="size-2 rounded-full bg-ball" aria-hidden="true" /> רושמים בלי חיבור. המשחק נשמר בטלפון ויעלה לבד.
@@ -131,7 +133,7 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
         </div>
       )}
       <div inert={watching} aria-hidden={watching || undefined} className={watching ? 'pointer-events-none select-none pb-64' : ''}>
-        {children}
+        <RecordingContext value={recording}>{children}</RecordingContext>
       </div>
       {createPortal(
         recording ? null : (

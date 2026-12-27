@@ -2,10 +2,11 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { isEmptyData, mergeData, type MergeBase, type MergeRules } from '../domain/merge'
 import { syncBaseOf, type SyncBase } from '../domain/syncBase'
-import type { AppData } from '../models'
+import type { AppData, Game, Id } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
-import { DEFAULT_SETTINGS, exportAll, safeStorage, useData, usePhotos } from './useData'
+import { ACCOUNT_KEY, checkOwnership, DATA_KEY, onStorageLost, PHOTOS_KEY, safeStorage } from './deviceStorage'
+import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
 
 // Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
 // active team's copy on the server follows a moment later. The server copy carries a version; a save based on
@@ -61,8 +62,8 @@ export const useAccount = create<AccountState>()(
       photoBase: {},
     }),
     {
-      name: 'pickup:account',
-      storage: createJSONStorage(() => localStorage),
+      name: ACCOUNT_KEY,
+      storage: createJSONStorage(() => safeStorage),
       // Only sync bookkeeping is kept on the device; never a token or password.
       partialize: (s) => ({
         activeTeamId: s.activeTeamId,
@@ -281,6 +282,43 @@ async function saveBeforeLeaving(): Promise<void> {
   if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
 }
 
+/**
+ * Of two versions of one game, the one to keep when both phones changed it. Whoever records the game now is right: a
+ * phone that lost the recording (a takeover, a hold that lapsed) may still have moved its clock, and must not put its
+ * old score back. Only if it holds more of the game than the saved copy, as after recording without a connection,
+ * does its version stay.
+ */
+async function recorderRule(teamId: string, me: string): Promise<(remote: Game, local: Game) => Game> {
+  const others = new Set<Id>()
+  try {
+    for (const r of await api.listRecorders(teamId)) if (r.active && r.userId !== me) others.add(r.gameId)
+  } catch {
+    /* not known: this device's version stays, and the save must not wait for it */
+  }
+  return (remote, local) => (others.has(local.id) && local.events.length <= remote.events.length ? remote : local)
+}
+
+/** Reloads the person's teams: a role or an approval may change while the app is open. False when `teamId` is gone. */
+async function refreshTeams(teamId: string): Promise<boolean> {
+  const teams = await api.listMyTeams()
+  const member = teams.some((t) => t.id === teamId)
+  set({ teams })
+  return member
+}
+
+/**
+ * The server answers 404 for a team this person is no longer in. Nothing of it can be saved any more, so the device
+ * lets go of it now, as it does at app start, instead of failing every save until the app is reopened.
+ */
+async function leaveIfRemoved(teamId: string, error: unknown): Promise<void> {
+  if (!(error instanceof api.ApiError && error.status === 404)) return
+  try {
+    if (!(await refreshTeams(teamId)) && get().activeTeamId === teamId) await loadTeams(null)
+  } catch {
+    /* the next sync tries again */
+  }
+}
+
 async function doPush(attempt = 0): Promise<void> {
   const { activeTeamId, version, user } = get()
   // An open "merge or replace?" question: saving now would answer it for the person.
@@ -303,12 +341,14 @@ async function doPush(attempt = 0): Promise<void> {
     // server, and save again on its version.
     if (e instanceof api.ApiError && (e.status === 409 || e.status === 403) && attempt < 3) {
       try {
-        if (e.status === 403) await refreshLinks()
+        // The refusal may mean that this member's role or own player changed since the app was opened.
+        if (e.status === 403) await Promise.all([refreshLinks(), refreshTeams(activeTeamId).catch(() => true)])
+        const game = await recorderRule(activeTeamId, user.id)
         const remote = await api.getWorkspace(activeTeamId)
         if (get().activeTeamId !== activeTeamId || restoring) return
         const data = parseRemote(remote)
         if (data) {
-          applyToDevice(mergeData(exportAll(), data, mergeRules(), mergeBase(activeTeamId)))
+          applyToDevice(mergeData(exportAll(), data, { ...mergeRules(), game }, mergeBase(activeTeamId)))
           setBase(activeTeamId, data)
           set({ photoBase: fingerprints(data.photos) })
         }
@@ -320,6 +360,7 @@ async function doPush(attempt = 0): Promise<void> {
       return doPush(attempt + 1)
     }
     onNetworkError(e)
+    void leaveIfRemoved(activeTeamId, e)
   }
 }
 
@@ -406,6 +447,7 @@ export async function pull({ links = true }: { links?: boolean } = {}): Promise<
     set({ sync: canWrite() ? 'idle' : 'readonly' })
   } catch (e) {
     onNetworkError(e)
+    void leaveIfRemoved(activeTeamId, e)
   }
 }
 
@@ -610,6 +652,25 @@ export function mergeRulesOf(s: AccountState): MergeRules {
 
 const mergeRules = (): MergeRules => mergeRulesOf(get())
 
+/**
+ * Deletes a player. When it was a member's own player, the member is also unlinked from it: a coach tied to a player
+ * that is gone could edit nobody. Without a connection the player is still deleted, and a manager can unlink later.
+ */
+export async function deletePlayer(playerId: Id): Promise<void> {
+  const { status, links } = get()
+  const team = activeTeam(get())
+  const link = links.find((l) => l.playerRef === playerId)
+  usePhotos.getState().setPhoto(playerId, null)
+  useData.getState().removePlayer(playerId)
+  if (!link || !team || status !== 'signedIn' || !api.roleAtLeast(team.role, 'TeamManager')) return
+  try {
+    await api.removePlayerLink(team.id, link.userId)
+    await refreshLinks()
+  } catch {
+    /* the link stays until someone removes it on the team page */
+  }
+}
+
 export const usePlayerAccess = (playerId: string): PlayerAccess => {
   const s = useAccount()
   return playerAccess(s, playerId)
@@ -657,6 +718,28 @@ export function forgetDeletedAccount(): void {
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
 }
 
+/** Another tab opened another team (or signed in or out): save what this one still has, then start over from it. */
+function startOver(): void {
+  void flush().finally(() => window.location.reload())
+}
+
+/**
+ * Two tabs of one browser share the device's storage, and each keeps its own copy in memory.
+ * Without a team the other tab's change is taken in at once; otherwise the next tap here would erase it.
+ */
+function watchOtherTabs({ key, newValue }: StorageEvent): void {
+  if (newValue === null) return
+  if (key === ACCOUNT_KEY) checkOwnership()
+  if (get().activeTeamId !== null) return
+  applying = true
+  try {
+    if (key === DATA_KEY) void useData.persist.rehydrate()
+    else if (key === PHOTOS_KEY) void usePhotos.persist.rehydrate()
+  } finally {
+    applying = false
+  }
+}
+
 let started = false
 
 /** Restores the session, then keeps the active team in sync. Call once at app start. */
@@ -669,7 +752,8 @@ export async function startSync(): Promise<void> {
     changes++
     const { status, activeTeamId } = get()
     // While the server is still waking up, a signed-in device keeps recording; it is saved once connected.
-    if ((status === 'unknown' || status === 'unavailable') && activeTeamId !== null) {
+    // So does one whose session ended by itself (signing out forgets the team): it is saved after signing in again.
+    if (status !== 'signedIn' && activeTeamId !== null) {
       if (!get().dirty) set({ dirty: true })
       return
     }
@@ -681,6 +765,8 @@ export async function startSync(): Promise<void> {
   useData.subscribe((now, before) => markDirty(onlyClockMoved(now, before)))
   usePhotos.subscribe(() => markDirty(false))
 
+  onStorageLost(startOver)
+  window.addEventListener('storage', watchOtherTabs)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       reconnect()

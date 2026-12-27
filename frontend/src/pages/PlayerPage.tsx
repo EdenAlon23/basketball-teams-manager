@@ -9,8 +9,8 @@ import { PlayerEditor } from '../components/PlayerEditor'
 import { MIN_MINUTES_FOR_SIMILARITY, similarPlayers } from '../domain/similarity'
 import { impactScore, pct, per10, playerGameLog, playerTotals } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
-import { refreshLinks, usePlayerAccess } from '../store/useAccount'
-import { usePhotos, useData } from '../store/useData'
+import { deletePlayer, refreshLinks, usePlayerAccess } from '../store/useAccount'
+import { useData } from '../store/useData'
 import { minutes, oneDecimal, pctText } from '../utils/format'
 import { HAND_LABEL, POSITION_LABEL, SIM_DIM_LABEL, STRENGTH_LABEL } from '../utils/labels'
 
@@ -24,8 +24,6 @@ export function PlayerPage() {
   }, [id])
   const player = useData((s) => s.players.find((p) => p.id === id))
   const games = useData((s) => s.games)
-  const removePlayer = useData((s) => s.removePlayer)
-  const setPhoto = usePhotos((s) => s.setPhoto)
   const map = usePlayerMap()
   const [editing, setEditing] = useState(false)
 
@@ -98,8 +96,7 @@ export function PlayerPage() {
                 body="השחקן יוסר מהמאגר ומהקבוצות. משחקים שכבר שוחקו נשארים בהיסטוריה."
                 confirmLabel="מחיקה"
                 onConfirm={() => {
-                  setPhoto(player.id, null)
-                  removePlayer(player.id)
+                  void deletePlayer(player.id)
                   navigate('/players')
                 }}
               />

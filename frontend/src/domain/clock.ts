@@ -42,6 +42,17 @@ export function atPeriodBreak(game: Pick<Game, 'periods' | 'durationSec'>, elaps
 export const durationFor = (periods: PeriodCount, minutesPerPeriod: number): number => Math.round(minutesPerPeriod * 60) * periods
 
 /**
+ * How much of `delta` really counts on the game clock. The clock stops at the end of the period, and when the shot
+ * clock runs out (`shot` is what is left on it, null without one). A phone that slept or showed another app reports
+ * minutes at once: without the shot clock's limit they would all be taken off the game (QA 2026-12-27).
+ */
+export function clockStep(game: Pick<Game, 'periods' | 'durationSec'>, elapsed: number, shot: number | null, delta: number): number {
+  const left = nextStop(game, elapsed) - elapsed
+  const shotCounts = shot !== null && !shotClockOff(left, shot, game.durationSec > 0)
+  return Math.max(0, Math.min(delta, left, shotCounts ? shot : Infinity))
+}
+
+/**
  * The shot clock is switched off when less time is left in the period than on the shot clock, as on a real
  * scoreboard: it can't expire before the period does, so it would only stop the game for nothing.
  */
