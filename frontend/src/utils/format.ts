@@ -21,10 +21,9 @@ export function oneDecimal(v: number | null): string {
 }
 
 /** Local calendar date as YYYY-MM-DD (toISOString would shift it to UTC). */
-export function todayLocal(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+export const todayLocal = (): string => localDate(new Date())
+
+export const localDate = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 export function dateLabel(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number)

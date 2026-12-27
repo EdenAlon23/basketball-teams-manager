@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal'
 import { Empty, PageHeader } from '../components/PageHeader'
 import { TeamDot } from '../components/TeamBadge'
 import { standings } from '../domain/stats'
-import { TEAM_COLORS, type Team, type TeamColor } from '../models'
+import { MAX_TEAM_PLAYERS, TEAM_COLORS, type Team, type TeamColor } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
@@ -122,6 +122,7 @@ export function TeamEditor({
             onClick={() => {
               if (!name.trim()) return setError('צריך שם לקבוצה')
               if (ids.length === 0) return setError('בחרו לפחות שחקן אחד')
+              if (ids.length > MAX_TEAM_PLAYERS) return setError(`בקבוצה אחת יש מקום ל-${MAX_TEAM_PLAYERS} שחקנים`)
               onSave(name.trim().slice(0, 40), color, ids)
             }}
           >

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link, useParams } from 'react-router'
 import { Ball } from '../components/Ball'
 import { GameLog } from '../components/GameLog'
 import { Icon } from '../components/Icon'
 import { Empty } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
+import { useRemote } from '../hooks/useRemote'
 import { summarizeProfile } from '../domain/profile'
 import { pct } from '../domain/stats'
 import * as api from '../services/api'
@@ -18,31 +19,23 @@ export function ProfilePage() {
   const { username = '' } = useParams()
   const me = useAccount((s) => s.user)
   const toast = useToast((s) => s.show)
-  const [profile, setProfile] = useState<api.PublicProfile | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    api
-      .getProfile(username)
-      .then(setProfile)
-      .catch((e: unknown) =>
-        setError(
-          e instanceof api.ApiError && e.status === 404
-            ? 'אין פרופיל ציבורי בשם הזה. אולי השחקן לא הדליק אותו, או שעוד לא נבחר שחקן בקבוצה.'
-            : 'אי אפשר לטעון את הפרופיל כרגע. נסו שוב בעוד רגע.',
-        ),
-      )
-  }, [username])
+  const { data, error, waiting } = useRemote(username, () => api.getProfile(username))
+  // Moving from one profile to another keeps this page mounted: never show the last one under the new address.
+  const profile = data && data.username.toLowerCase() === username.toLowerCase() ? data : null
 
   const summary = useMemo(() => (profile ? summarizeProfile(profile.teams) : null), [profile])
 
   if (error)
     return (
       <Empty title="אין פרופיל להצגה">
-        <p className="text-muted">{error}</p>
+        <p className="text-muted">
+          {error instanceof api.ApiError && error.status === 404
+            ? 'אין פרופיל ציבורי בשם הזה. אולי השחקן לא הדליק אותו, או שעוד לא נבחר שחקן בקבוצה.'
+            : 'אי אפשר לטעון את הפרופיל כרגע. נסו שוב בעוד רגע.'}
+        </p>
       </Empty>
     )
-  if (!profile || !summary) return <p className="text-muted">טוען פרופיל...</p>
+  if (!profile || !summary) return <p className="text-muted">{waiting ? 'השרת מתעורר, זה לוקח עד דקה. הפרופיל ייפתח לבד.' : 'טוען פרופיל...'}</p>
 
   const { total, perTeam, player, photo, log } = summary
   // The player's own card (name, nickname, line) wins over the login's name, which can be a shared team login.
