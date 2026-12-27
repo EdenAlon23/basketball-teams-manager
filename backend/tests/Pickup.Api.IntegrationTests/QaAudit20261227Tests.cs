@@ -186,6 +186,27 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task ACopySavedBeforeThePersonJoinedIsNotTheirs()
+    {
+        // The author has left the team since, so nobody else in it has the name; the namesake joined later.
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var (author, authorId) = await JoinAsync(owner, team, "נועם לוי");
+        await PutAsync(author, team, 0, "{}");
+        await PutAsync(author, team, 1, "{}");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            await db.TeamWorkspaceSnapshots.Where(s => s.OrganizationId == team.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByUserId, (Guid?)null));
+            await db.Memberships.Where(m => m.UserId == authorId && m.OrganizationId == team.Id).ExecuteDeleteAsync();
+        }
+
+        var (namesake, _) = await JoinAsync(owner, team, "נועם לוי");
+        (await namesake.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).EnsureSuccessStatusCode();
+
+        Assert.Equal("נועם לוי", Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
+    }
+
+    [Fact]
     public async Task ACopyFromBeforeTheIdWasKeptStillLosesTheDeletedPersonsName()
     {
         var (owner, team) = await SignUpTeamAsync(NewClient());
