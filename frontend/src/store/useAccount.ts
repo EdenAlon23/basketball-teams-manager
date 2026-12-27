@@ -26,8 +26,11 @@ interface AccountState {
   dirty: boolean
   sync: SyncState
   lastSyncedAt: number | null
-  /** Team data that is waiting for the person to choose: replace this device, or merge both. */
-  pendingChoice: { teamId: string; version: number; data: AppData } | null
+  /**
+   * The team whose opening waits for the person to choose what happens to this device's own data: into the team, or
+   * off this device. `data` is null when nothing was ever saved in the team.
+   */
+  pendingChoice: { teamId: string; version: number; data: AppData | null } | null
   /** That choice is still open. Kept on the device, so closing the app before answering asks again. */
   undecided: boolean
   /** Who claimed which player in the active team (approved or waiting for a manager). */
@@ -408,11 +411,13 @@ export async function pull({ links = true }: { links?: boolean } = {}): Promise<
 
 /**
  * Opens a team on this device. A device that belongs to no team yet may hold data from before the account (Eden's
- * players): an empty team takes it as is, a team with data asks first.
+ * players). A team the person just created takes it as is. Any other team asks first, also an empty one: everyone in
+ * it would see what this device holds, and whoever sent the link may be a stranger. The role proves nothing here,
+ * since an owner can be made of anyone.
  * The device moves to the team only once its data arrived: a failure halfway must not leave one team's data under
  * another team's name, where the next save would mix them.
  */
-async function openTeam(teamId: string): Promise<void> {
+async function openTeam(teamId: string, justCreated = false): Promise<void> {
   const before = get().activeTeamId
   const carryLocal = before === null || get().undecided
   set({ sync: 'saving' })
@@ -430,13 +435,14 @@ async function openTeam(teamId: string): Promise<void> {
   set({ activeTeamId: teamId, pendingChoice: null, undecided: false, links: [] })
   void refreshLinks()
   const write = canWrite()
-  if (!data) {
-    if (!carryLocal) clearDevice()
-    forgetBase()
-    set({ version: remote.version, photoBase: {}, dirty: write && !isEmptyData(local) && carryLocal })
-    if (get().dirty) await pushNow()
-  } else if (carryLocal && !isEmptyData(local) && write) {
+  const hasOwnData = carryLocal && write && !isEmptyData(local)
+  if (hasOwnData && !(justCreated && !data)) {
     set({ pendingChoice: { teamId, version: remote.version, data }, undecided: true, dirty: false })
+  } else if (!data) {
+    if (!hasOwnData) clearDevice()
+    forgetBase()
+    set({ version: remote.version, photoBase: {}, dirty: hasOwnData })
+    if (hasOwnData) await pushNow()
   } else adopt(teamId, data, remote.version)
   set({ sync: write ? 'idle' : 'readonly' })
 }
@@ -464,11 +470,18 @@ export async function restoreSnapshot(snapshotId: string): Promise<void> {
   }
 }
 
-/** The person's answer when the team already has data and so does this device. */
+/** The person's answer: this device's own data goes into the team ('merge'), or is removed from the device ('replace'). */
 export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> {
   const pending = get().pendingChoice
   if (!pending) return
   set({ pendingChoice: null, undecided: false })
+  if (!pending.data) {
+    forgetBase()
+    if (choice === 'replace') clearDevice()
+    set({ version: pending.version, photoBase: {}, dirty: choice === 'merge' })
+    if (choice === 'merge') await pushNow()
+    return
+  }
   if (choice === 'replace') {
     adopt(pending.teamId, pending.data, pending.version)
     return
@@ -480,7 +493,7 @@ export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> 
   await pushNow()
 }
 
-async function loadTeams(preferred: string | null): Promise<void> {
+async function loadTeams(preferred: string | null, justCreated = false): Promise<void> {
   const teams = await api.listMyTeams()
   set({ teams })
   const known = get().activeTeamId
@@ -502,15 +515,16 @@ async function loadTeams(preferred: string | null): Promise<void> {
   }
   // Same team as last time on this device: just catch up. A different team, or an open question: open it.
   if (target.id === get().activeTeamId && !get().undecided) await pull()
-  else await openTeam(target.id)
+  else await openTeam(target.id, justCreated)
 }
 
 // ---- public actions for the pages ----
 
-export async function signIn(user: api.AccountUser, options: { preferTeamId?: string } = {}): Promise<void> {
+/** `newTeam`: the person registered together with a team of their own, so there is nobody else in it yet. */
+export async function signIn(user: api.AccountUser, options: { preferTeamId?: string; newTeam?: boolean } = {}): Promise<void> {
   set({ user, status: 'signedIn' })
   try {
-    await loadTeams(options.preferTeamId ?? null)
+    await loadTeams(options.preferTeamId ?? null, options.newTeam)
   } catch (e) {
     // Signed in, but the team did not arrive: keep trying in the background, like at app start.
     if (isUnreachable(e)) retryLater(0)
@@ -528,7 +542,7 @@ export async function createAndOpenTeam(name: string): Promise<void> {
   await saveBeforeLeaving()
   const team = await api.createTeam(name)
   set({ teams: [...get().teams, { id: team.id, name: team.name, slug: team.slug, role: team.myRole }] })
-  await openTeam(team.id)
+  await openTeam(team.id, true)
 }
 
 /** Records which player in the active team is the signed-in person (waits for a manager unless they are one). */

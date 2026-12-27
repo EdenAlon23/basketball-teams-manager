@@ -292,6 +292,51 @@ describe('sync with the server', () => {
     expect(server.data('created').players).toHaveLength(demo.players.length)
   })
 
+  it.each([
+    ['a team link', () => joinWithLink('x')],
+    ['a session link', () => openJoinedTeam('theirs')],
+    ['signing in', () => signIn(user)],
+  ])("joining someone's empty team by %s uploads nothing before the person agrees", async (_, join) => {
+    freshDevice(demo)
+    usePhotos.getState().replacePhotos({ [demo.players[0]!.id]: photo('mine') })
+    await signIn(user)
+    server.add('theirs', null)
+    const sent = vi.fn(server.handle)
+    vi.stubGlobal('fetch', sent)
+    const uploads = () => sent.mock.calls.filter(([, init]) => init?.method === 'PUT')
+    await join()
+    rename('נרשם בזמן השאלה')
+    await vi.advanceTimersByTimeAsync(10_000)
+    await pull()
+    expect(uploads()).toHaveLength(0)
+    expect(useAccount.getState()).toMatchObject({ undecided: true, pendingChoice: { teamId: 'theirs', data: null } })
+    expect(useData.getState().players).toHaveLength(demo.players.length)
+
+    await resolveChoice('replace')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(uploads()).toHaveLength(0)
+    expect(useData.getState().players).toHaveLength(0)
+    expect(usePhotos.getState().photos).toEqual({})
+  })
+
+  it("after the person agrees, someone's empty team gets this device's data", async () => {
+    freshDevice(demo)
+    await signIn(user)
+    server.add('theirs', null)
+    await joinWithLink('x')
+    await resolveChoice('merge')
+    expect(server.data('theirs').players).toHaveLength(demo.players.length)
+    expect(useAccount.getState()).toMatchObject({ undecided: false, dirty: false })
+  })
+
+  it('registering with a team of your own keeps the players without a question', async () => {
+    freshDevice(demo)
+    server.add('mine', null)
+    await signIn(user, { newTeam: true })
+    expect(useAccount.getState().pendingChoice).toBeNull()
+    expect(server.data('mine').players).toHaveLength(demo.players.length)
+  })
+
   it('opening another team never drops changes that could not be saved', async () => {
     server.add('a', demo)
     await signIn(user)
