@@ -6,6 +6,8 @@ import type { StateStorage } from 'zustand/middleware'
 export const ACCOUNT_KEY = 'pickup:account'
 export const DATA_KEY = 'hoops-night:data'
 export const PHOTOS_KEY = 'hoops-night:photos'
+/** Changes on every sign-out, so the other tabs can tell it from opening another team. */
+export const SIGNED_OUT_KEY = 'pickup:signed-out'
 
 /** Told when the disk is full or blocked (private mode). */
 export const STORAGE_ERROR_EVENT = 'hoops:storage-error'
@@ -23,25 +25,60 @@ export function teamIn(stored: string | null): string | null | undefined {
 /** The team this tab last read or wrote. */
 let mine: string | null | undefined
 let frozen = false
-let onLost: () => void = () => undefined
+let onLost: (signedOut: boolean) => void = () => undefined
 
-/** What to do, once, when another tab has opened another team. */
-export const onStorageLost = (then: () => void): void => {
+/** What to do when another tab has opened another team, or signed out (`signedOut`; it may follow the first). */
+export const onStorageLost = (then: (signedOut: boolean) => void): void => {
   onLost = then
+}
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+const lastSignOut = (): string | null => read(SIGNED_OUT_KEY)
+
+/** The last sign-out this tab knows of. */
+let signOutSeen = lastSignOut()
+
+/** Tells the other tabs that the person signed out of this browser. */
+export function announceSignOut(): void {
+  // Not through safeStorage: its check before every write would take this for someone else's sign-out.
+  try {
+    localStorage.setItem(SIGNED_OUT_KEY, `${Date.now()}-${Math.random()}`)
+  } catch {
+    /* a full or blocked disk: the account record without a team still tells it */
+  }
+  signOutSeen = lastSignOut()
+}
+
+/** From here on this tab writes nothing to the device. */
+export function stopWriting(): void {
+  frozen = true
 }
 
 /**
  * Stops this tab from writing when another tab opened another team: from there on a write of this one would leave
  * one team's data under the other team's name. The browser's storage event tells about it a moment too late, so it
  * is also checked before every write.
+ *
+ * A sign-out is told apart, and also noticed by a tab that already stopped writing. A device left with no team counts
+ * as one too: a tab still running an older version of the app signs out without announcing it.
  */
 export function checkOwnership(): void {
-  if (frozen) return
-  const now = teamIn(localStorage.getItem(ACCOUNT_KEY))
-  if (now === undefined || mine === undefined || now === mine) return
-  frozen = true
+  const now = teamIn(read(ACCOUNT_KEY))
+  const lastOut = lastSignOut()
+  const signedOut = lastOut !== signOutSeen || (!frozen && now === null && typeof mine === 'string')
+  if (!signedOut && (frozen || now === undefined || mine === undefined || now === mine)) return
+  signOutSeen = lastOut
+  // A tab with no team open goes on: onLost decides, by whether someone is signed in there.
+  if (typeof mine === 'string') frozen = true
   // Not in the middle of the state change that is being written.
-  setTimeout(onLost, 0)
+  setTimeout(() => onLost(signedOut), 0)
 }
 
 /** Storage that never throws into React: a full disk or private mode just reports through an event. */

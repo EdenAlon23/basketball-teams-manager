@@ -5,7 +5,7 @@ import { syncBaseOf, type SyncBase } from '../domain/syncBase'
 import type { AppData, Game, Id } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
-import { ACCOUNT_KEY, checkOwnership, DATA_KEY, onStorageLost, PHOTOS_KEY, safeStorage } from './deviceStorage'
+import { ACCOUNT_KEY, announceSignOut, checkOwnership, DATA_KEY, onStorageLost, PHOTOS_KEY, safeStorage, SIGNED_OUT_KEY, stopWriting } from './deviceStorage'
 import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
 
 // Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
@@ -38,6 +38,8 @@ interface AccountState {
   links: api.PlayerLink[]
   /** A fingerprint of each photo as the server has it, so a save uploads only the photos that changed. */
   photoBase: Record<string, string>
+  /** The person signed out in another tab: this one shows nothing of theirs any more, and is about to reload. */
+  signedOutElsewhere: boolean
 }
 
 const DEBOUNCE_MS = 1500
@@ -60,6 +62,7 @@ export const useAccount = create<AccountState>()(
       undecided: false,
       links: [],
       photoBase: {},
+      signedOutElsewhere: false,
     }),
     {
       name: ACCOUNT_KEY,
@@ -702,6 +705,7 @@ export async function signOutAndClear(): Promise<boolean> {
   await flush()
   if (get().dirty) return false
   await api.signOut()
+  announceSignOut()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
   return true
@@ -714,21 +718,41 @@ export function updateUser(user: api.AccountUser): void {
 
 /** After the account was deleted on the server: nothing to save any more, just clear this device. */
 export function forgetDeletedAccount(): void {
+  announceSignOut()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
 }
 
 const LEAVE_RETRY_MS = 5000
+const SIGN_OUT_SAVE_MS = 3000
 
 /**
- * Another tab opened another team (or signed in or out): save what this one still has, then start over from it.
+ * Another tab opened another team: save what this one still has, then start over from it.
  * This tab no longer writes to the device, so what could not be saved exists only here: it stays open and tries
  * again until it is saved, and only then reloads. Once this person's session is over there is nothing to wait for.
+ * A sign-out meanwhile ends the wait: see leaveSignedOut.
  */
 async function startOver(): Promise<void> {
+  checkOwnership()
   await flush().catch(() => undefined)
+  if (get().signedOutElsewhere) return
   if (get().dirty && get().user) setTimeout(() => void startOver(), LEAVE_RETRY_MS)
   else window.location.reload()
+}
+
+/**
+ * The person signed out in another tab. The next one to use this browser must not find their team here, so the screen
+ * is emptied at once, and the page reloads soon whether or not the last changes could be saved. The stores are left
+ * alone until then: emptying them under a save that is on its way would send an empty team to the server.
+ */
+async function leaveSignedOut(): Promise<void> {
+  const { user, activeTeamId, signedOutElsewhere } = get()
+  if (signedOutElsewhere || (!user && activeTeamId === null)) return
+  stopWriting()
+  window.clearTimeout(retryTimer)
+  set({ signedOutElsewhere: true })
+  await Promise.race([flush().catch(() => undefined), new Promise((done) => setTimeout(done, SIGN_OUT_SAVE_MS))])
+  window.location.reload()
 }
 
 /**
@@ -737,7 +761,7 @@ async function startOver(): Promise<void> {
  */
 function watchOtherTabs({ key, newValue }: StorageEvent): void {
   if (newValue === null) return
-  if (key === ACCOUNT_KEY) checkOwnership()
+  if (key === ACCOUNT_KEY || key === SIGNED_OUT_KEY) checkOwnership()
   if (get().activeTeamId !== null) return
   applying = true
   try {
@@ -773,10 +797,11 @@ export async function startSync(): Promise<void> {
   useData.subscribe((now, before) => markDirty(onlyClockMoved(now, before)))
   usePhotos.subscribe(() => markDirty(false))
 
-  onStorageLost(() => void startOver())
+  onStorageLost((signedOut) => void (signedOut ? leaveSignedOut() : startOver()))
   window.addEventListener('storage', watchOtherTabs)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      checkOwnership()
       reconnect()
       void pull()
     } else if (get().dirty) void pushNow()
