@@ -46,7 +46,7 @@ internal sealed class AppLeagueGameService(
     {
         await access.RequireAsync(organizationId, userId, AppLeagueService.PlayRole, ct);
         var (competition, fixture) = await RequireAsync(organizationId, leagueId, fixtureId, ct);
-        return ToDto(competition, fixture, await competitions.ListEventsAsync(fixture.Id, ct));
+        return ToDto(competition, fixture, (await competitions.GetGameStateAsync(fixture.Id, ct))?.State, await competitions.ListEventsAsync(fixture.Id, ct));
     }
 
     public async Task<AppLeagueGameDto> SaveStateAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, SaveAppGameStateRequest request, CancellationToken ct)
@@ -81,10 +81,17 @@ internal sealed class AppLeagueGameService(
                 throw Invalid("state", "The game's teams must be the fixture's teams, home and away.");
             }
 
-            fixture.GameState = state.ToJsonString();
+            var stored = await competitions.GetGameStateAsync(fixture.Id, ct);
+            if (stored is null)
+            {
+                stored = new FixtureGameState { FixtureId = fixture.Id };
+                competitions.Add(stored);
+            }
+
+            stored.State = state.ToJsonString();
             fixture.ElapsedSeconds = (int)Math.Min(int.MaxValue, Math.Floor((double?)state["elapsedSec"] ?? 0));
             await unitOfWork.SaveChangesAsync(ct);
-            return ToDto(competition, fixture, await competitions.ListEventsAsync(fixture.Id, ct));
+            return ToDto(competition, fixture, stored.State, await competitions.ListEventsAsync(fixture.Id, ct));
         }, ct);
     }
 
@@ -130,7 +137,7 @@ internal sealed class AppLeagueGameService(
                 events = await competitions.ListEventsAsync(fixture.Id, ct);
             }
 
-            return ToDto(competition, fixture, events);
+            return ToDto(competition, fixture, (await competitions.GetGameStateAsync(fixture.Id, ct))?.State, events);
         }, ct);
     }
 
@@ -148,7 +155,7 @@ internal sealed class AppLeagueGameService(
                 events = [.. events.Where(e => e.Id != id)];
             }
 
-            return ToDto(competition, fixture, events);
+            return ToDto(competition, fixture, (await competitions.GetGameStateAsync(fixture.Id, ct))?.State, events);
         }, ct);
     }
 
@@ -279,11 +286,11 @@ internal sealed class AppLeagueGameService(
         _ => "foul",
     };
 
-    private static AppLeagueGameDto ToDto(Competition competition, Fixture fixture, IReadOnlyList<GameEvent> events)
+    private static AppLeagueGameDto ToDto(Competition competition, Fixture fixture, string? state, IReadOnlyList<GameEvent> events)
     {
         var score = GameScore.Of(events, competition.Scoring);
         JsonElement? game = null;
-        if (fixture.GameState is { } stored)
+        if (state is { } stored)
         {
             var node = JsonNode.Parse(stored)!.AsObject();
             node["events"] = new JsonArray([.. events.Select(e => (JsonNode)new JsonObject

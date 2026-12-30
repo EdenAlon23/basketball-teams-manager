@@ -157,6 +157,17 @@ internal sealed class StageGroupTeamConfiguration : IEntityTypeConfiguration<Sta
     }
 }
 
+internal sealed class FixtureGameStateConfiguration : IEntityTypeConfiguration<FixtureGameState>
+{
+    public void Configure(EntityTypeBuilder<FixtureGameState> b)
+    {
+        b.ToTable("fixture_game_states");
+        b.HasKey(s => s.FixtureId);
+        b.Property(s => s.State).HasColumnType("jsonb").IsRequired();
+        b.HasOne<Fixture>().WithOne().HasForeignKey<FixtureGameState>(s => s.FixtureId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 internal sealed class FixtureConfiguration : IEntityTypeConfiguration<Fixture>
 {
     public void Configure(EntityTypeBuilder<Fixture> b)
@@ -168,7 +179,6 @@ internal sealed class FixtureConfiguration : IEntityTypeConfiguration<Fixture>
         b.Ignore(f => f.IsStarted);
         b.Property(f => f.AppRef).HasMaxLength(Player.MaxAppRefLength);
         b.Property(f => f.GameRef).HasMaxLength(Player.MaxAppRefLength);
-        b.Property(f => f.GameState).HasColumnType("jsonb");
         b.HasIndex(f => new { f.StageId, f.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasIndex(f => new { f.StageId, f.Round, f.Slot, f.GameNumber, f.IsThirdPlace });
         b.HasIndex(f => f.ScheduledAt);
