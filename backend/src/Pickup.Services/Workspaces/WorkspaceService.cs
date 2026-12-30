@@ -373,6 +373,22 @@ internal sealed class WorkspaceService(
         var (newPlayers, newClubs) = WorkspaceMirror.Apply(organizationId, document, players, clubs, clock.UtcNow);
         newPlayers.ForEach(people.Add);
 
+        // A record that left the document is kept only while league history refers to it; the rest are deleted, so
+        // saves that keep replacing ids cannot pile up rows (and every later save would load them again).
+        var goneClubs = clubs.Where(c => c.AppRef is not null && c.RemovedAt is not null).ToList();
+        var keptClubs = (await people.ReferencedClubIdsAsync([.. goneClubs.Select(c => c.Id)], ct)).ToHashSet();
+        foreach (var club in goneClubs.Where(c => !keptClubs.Contains(c.Id)))
+        {
+            people.Remove(club);
+        }
+
+        var gonePlayers = players.Where(p => p.RemovedAt is not null).ToList();
+        var keptPlayers = (await people.ReferencedPlayerIdsAsync([.. gonePlayers.Select(p => p.Id)], ct)).ToHashSet();
+        foreach (var player in gonePlayers.Where(p => !keptPlayers.Contains(p.Id)))
+        {
+            people.Remove(player);
+        }
+
         var taking = clubs.Where(c => c.RemovedAt is null && (before[c.Id].RemovedAt is not null || before[c.Id].Name != c.Name)).ToList();
         var leaving = clubs.Any(c => c.RemovedAt is not null && before[c.Id].RemovedAt is null);
         if (taking.Count > 0 || (leaving && newClubs.Count > 0))

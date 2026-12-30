@@ -36,9 +36,31 @@ internal sealed class PeopleRepository(PickupDbContext db) : IPeopleRepository
     public Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct) =>
         db.ClubManagers.AnyAsync(m => m.ClubId == clubId && m.UserId == userId, ct);
 
+    public async Task<IReadOnlyList<Guid>> ReferencedClubIdsAsync(IReadOnlyCollection<Guid> clubIds, CancellationToken ct) =>
+        clubIds.Count == 0 ? [] : await db.SeasonTeams.Where(t => clubIds.Contains(t.ClubId)).Select(t => t.ClubId).Distinct().ToListAsync(ct);
+
+    public async Task<IReadOnlyList<Guid>> ReferencedPlayerIdsAsync(IReadOnlyCollection<Guid> playerIds, CancellationToken ct)
+    {
+        if (playerIds.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = await db.RosterEntries.Where(r => playerIds.Contains(r.PlayerId)).Select(r => r.PlayerId)
+            .Union(db.GameEvents.Where(e => e.PlayerId != null && playerIds.Contains(e.PlayerId.Value)).Select(e => e.PlayerId!.Value))
+            .Union(db.PlayerMinutes.Where(m => playerIds.Contains(m.PlayerId)).Select(m => m.PlayerId))
+            .Union(db.SeasonAwards.Where(a => a.PlayerId != null && playerIds.Contains(a.PlayerId.Value)).Select(a => a.PlayerId!.Value))
+            .ToListAsync(ct);
+        return ids;
+    }
+
     public void Add(Player player) => db.Players.Add(player);
 
     public void Add(Club club) => db.Clubs.Add(club);
+
+    public void Remove(Player player) => db.Players.Remove(player);
+
+    public void Remove(Club club) => db.Clubs.Remove(club);
 }
 
 internal sealed class SeasonRepository(PickupDbContext db) : ISeasonRepository
@@ -115,7 +137,14 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
             .FirstOrDefaultAsync(f => f.Id == fixtureId && f.Stage!.Competition!.Season!.OrganizationId == organizationId, ct);
 
     public async Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
-        await AppGraph().Where(c => c.Season!.OrganizationId == organizationId && c.AppRef != null).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+        await AppGraph().Where(OpenAppCompetitionOf(organizationId)).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+
+    public Task<int> CountAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
+        db.Competitions.Where(OpenAppCompetitionOf(organizationId)).CountAsync(ct);
+
+    /// <summary>The app lists the competitions of seasons still open; a closed season's are read one at a time.</summary>
+    private static System.Linq.Expressions.Expression<Func<Competition, bool>> OpenAppCompetitionOf(Guid organizationId) =>
+        c => c.Season!.OrganizationId == organizationId && c.AppRef != null && c.Season.Status != SeasonStatus.Closed;
 
     public Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct) =>
         AppGraph().FirstOrDefaultAsync(c => c.Season!.OrganizationId == organizationId && c.AppRef == appRef, ct);
@@ -154,6 +183,13 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
     public void AddEvents(IEnumerable<GameEvent> events) => db.GameEvents.AddRange(events);
 
     public void RemoveEvent(GameEvent gameEvent) => db.GameEvents.Remove(gameEvent);
+
+    public Task<FixtureGameState?> GetGameStateAsync(Guid fixtureId, CancellationToken ct) =>
+        db.FixtureGameStates.FirstOrDefaultAsync(s => s.FixtureId == fixtureId, ct);
+
+    public void Add(FixtureGameState state) => db.FixtureGameStates.Add(state);
+
+    public void Remove(FixtureGameState state) => db.FixtureGameStates.Remove(state);
 
     private IQueryable<Competition> AppGraph() =>
         db.Competitions

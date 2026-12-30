@@ -57,6 +57,11 @@ internal sealed class PeopleService(
         await playerValidator.EnsureValidAsync(request, ct);
         await access.RequireAsync(organizationId, userId, OrgRole.TeamManager, ct);
         var player = await people.GetPlayerAsync(organizationId, playerId, ct) ?? throw new NotFoundException(nameof(Player), playerId);
+        if (player.AppRef is not null)
+        {
+            throw new InvalidStateException("This player comes from the app's team data; change them there.");
+        }
+
         Apply(player, request);
         await unitOfWork.SaveChangesAsync(ct);
         return ToDto(player);
@@ -89,6 +94,11 @@ internal sealed class PeopleService(
         await clubValidator.EnsureValidAsync(request, ct);
         await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
         var club = await people.GetClubAsync(organizationId, clubId, ct) ?? throw new NotFoundException(nameof(Club), clubId);
+        if (club.AppRef is not null)
+        {
+            throw new InvalidStateException("This team is one of the app's saved teams; change it there.");
+        }
+
         var name = request.Name.Trim();
         if (await people.ClubNameExistsAsync(organizationId, name, clubId, ct))
         {

@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Game, League } from '../src/models'
+import { baseOf, connectLeagueSync, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
+import { forgetDeletedAccount, useAccount } from '../src/store/useAccount'
+import { useData } from '../src/store/useData'
+import { game } from './helpers/games'
+
+// Security review of stage 4 (2026-12-30): the device's league cache must stay small and must not survive the
+// device leaving a team, and an answer for one team must never land on another team's screen.
+
+const memory = new Map<string, string>()
+
+beforeEach(() => {
+  memory.clear()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => memory.get(k) ?? null,
+    setItem: (k: string, v: string) => void memory.set(k, v),
+    removeItem: (k: string) => void memory.delete(k),
+  })
+  vi.stubGlobal('window', { dispatchEvent: () => true, setTimeout, clearTimeout })
+})
+
+afterEach(() => {
+  connectLeagueSync(() => null)
+  resetLeagueSync()
+  vi.unstubAllGlobals()
+})
+
+const live = (id: string): Game => ({ ...game(id, 't1', 't2', 4, 2), status: 'live', endedAt: null })
+
+const league = (id: string, gameId: string | null): League => ({
+  id,
+  name: 'ליגה',
+  kind: 'league',
+  teamIds: ['t1', 't2'],
+  format: '5v5',
+  scoring: 'classic',
+  gameMinutes: 10,
+  targetScore: null,
+  legs: 1,
+  playoffSize: 0,
+  groups: [],
+  advance: 2,
+  fixtures: [{ id: 'f1', stage: 'regular', round: 1, homeTeamId: 't1', awayTeamId: 't2', gameId }],
+  createdAt: 1,
+  periods: 1,
+})
+
+const dto = (id: string, gameId: string | null, status: 'scheduled' | 'live') => ({
+  ...league(id, gameId),
+  shotClockSec: null,
+  fixtures: [{ id: 'f1', stage: 'regular', round: 1, homeTeamId: 't1', awayTeamId: 't2', gameId, group: null, slot: 0, status, homeScore: null, awayScore: null }],
+})
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+describe('the league cache on the device', () => {
+  it('keeps a short mark of each game, not a copy of it', () => {
+    const big = { ...live('g'), notes: 'x'.repeat(50_000) } as Game
+    expect(baseOf(big).state.length).toBeLessThan(32)
+  })
+
+  it("a full storage does not stop the server's leagues from reaching the screen", async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+      removeItem: () => undefined,
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => json([dto('L', null, 'scheduled')])))
+    useData.setState({ leagues: [], games: [] })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    await refreshLeagues()
+    expect(useData.getState().leagues.map((l) => l.id)).toEqual(['L'])
+  })
+})
+
+describe('leaving a team while its leagues load', () => {
+  it("drops the answer instead of showing team T's games on team U", async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/leagues')) return json([dto('L', 'g', 'live')])
+        await gate
+        return json({ fixtureId: 'f1', gameId: 'g', game: live('g'), homeScore: 4, awayScore: 2, eventCount: 0 })
+      }),
+    )
+    useData.setState({ leagues: [], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {}, finals: {} })
+    let team = 'T'
+    connectLeagueSync(() => ({ teamId: team }))
+    const refresh = refreshLeagues()
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2))
+    // The device opens team U before team T's game arrives.
+    team = 'U'
+    resetLeagueSync()
+    release()
+    await refresh
+    expect(useData.getState().leagues).toEqual([])
+    expect(useData.getState().games).toEqual([])
+  })
+})
+
+describe('a deleted account', () => {
+  it("leaves no league or league game of the team on the device", () => {
+    const g = live('g')
+    useAccount.setState({
+      user: { id: 'u', fullName: 'א', email: null, username: 'a' },
+      status: 'signedIn',
+      activeTeamId: 'T',
+      teams: [{ id: 'T', name: 'T', slug: 't', role: 'owner' }],
+    })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: { g: baseOf(g) }, finals: {} })
+    useData.setState({ leagues: [league('L', 'g')], games: [g] })
+    forgetDeletedAccount()
+    expect(useData.getState().leagues).toEqual([])
+    expect(useData.getState().games).toEqual([])
+    expect(useLeagueSync.getState()).toMatchObject({ teamId: null, mode: 'doc', bases: {} })
+  })
+})
