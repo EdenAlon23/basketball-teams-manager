@@ -225,6 +225,58 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{Url(theirs)}/{league.Id}")).StatusCode);
     }
 
+    [Fact]
+    public async Task OnlyTheGamesRecorderChangesItsResultWhileTheyRecord()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var recorder = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var fixture = league.Fixtures[0].Id;
+        Assert.Equal(HttpStatusCode.OK, (await recorder.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/recorders/game-1", new ClaimRecorderRequest(), Json)).StatusCode);
+        await StartAsync(recorder, team, league, fixture, "game-1");
+
+        var fixtureUrl = $"{Url(team)}/{league.Id}/fixtures/{fixture}";
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync($"{fixtureUrl}/result", new AppFixtureResultRequest(5, 3), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.DeleteAsync($"{fixtureUrl}/game")).StatusCode);
+        await ResultAsync(recorder, team, league, fixture, 12, 10);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.DeleteAsync($"{fixtureUrl}/result")).StatusCode);
+
+        // Once the recorder lets go, anyone may change it again.
+        Assert.Equal(HttpStatusCode.NoContent, (await recorder.DeleteAsync($"/api/v1/organizations/{team.Id}/recorders/game-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync($"{fixtureUrl}/game")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AClosedSeasonsCompetitionsNoLongerChange()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var season = Assert.Single((await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!);
+        var close = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{season.Id}/status", new ChangeSeasonStatusRequest(SeasonStatus.Closed), Json);
+        Assert.Equal(HttpStatusCode.OK, close.StatusCode);
+
+        var fixture = league.Fixtures[0].Id;
+        var start = await owner.PostAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{fixture}/start", new StartAppFixtureRequest("g"), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, start.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PatchAsJsonAsync($"{Url(team)}/{league.Id}", new UpdateAppLeagueRequest("אחר", null, null, null, null, null), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.DeleteAsync($"{Url(team)}/{league.Id}")).StatusCode);
+        // It stays readable, but the app's list holds only open seasons' competitions.
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync($"{Url(team)}/{league.Id}")).StatusCode);
+        Assert.Empty((await owner.GetFromJsonAsync<List<AppLeagueDto>>(Url(team), Json))!);
+    }
+
+    [Fact]
+    public async Task ATeamKeepsABoundedNumberOfOpenCompetitions()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        for (var i = 0; i < 30; i++)
+        {
+            await CreateAsync(owner, team, League("cup", ["t1", "t2"]));
+        }
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsJsonAsync(Url(team), League("cup", ["t1", "t2"]), Json)).StatusCode);
+    }
+
     private static CreateAppLeagueRequest League(string kind, string[] teamIds, int playoffSize = 0, int groupCount = 0, int advance = 2) =>
         new(null, "ליגה", kind, teamIds, "5v5", "classic", 10, null, 1, playoffSize, groupCount, advance, 1, null);
 

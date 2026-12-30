@@ -91,6 +91,9 @@ public interface ICompetitionRepository
     /// </summary>
     Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct);
 
+    /// <summary>How many app competitions the team has in seasons that are not closed.</summary>
+    Task<int> CountAppCompetitionsAsync(Guid organizationId, CancellationToken ct);
+
     /// <summary>One app competition by its app id, loaded like <see cref="ListAppCompetitionsAsync"/>.</summary>
     Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct);
 

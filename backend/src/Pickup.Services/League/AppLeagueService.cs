@@ -46,10 +46,14 @@ internal sealed class AppLeagueService(
     ICompetitionRepository competitions,
     ISeasonRepository seasons,
     IPeopleRepository people,
+    IGameRecorderRepository recorders,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
     IClock clock) : IAppLeagueService
 {
+    /// <summary>Open competitions a team keeps at once, so the list every phone loads stays small.</summary>
+    public const int MaxOpenCompetitions = 30;
+
     /// <summary>The app's rule: league managers and up make and change competitions (permissionsOf.manageLeagues).</summary>
     public const OrgRole ManageRole = OrgRole.LeagueManager;
 
@@ -101,6 +105,11 @@ internal sealed class AppLeagueService(
         if (await competitions.GetAppCompetitionAsync(organizationId, appRef, ct) is not null)
         {
             throw new ConflictException("A competition with this id already exists.");
+        }
+
+        if (await competitions.CountAppCompetitionsAsync(organizationId, ct) >= MaxOpenCompetitions)
+        {
+            throw new InvalidStateException($"A team keeps at most {MaxOpenCompetitions} competitions; delete an old one first.");
         }
 
         var season = await CurrentSeasonAsync(organizationId, ct);
@@ -243,7 +252,9 @@ internal sealed class AppLeagueService(
     public async Task DeleteAsync(Guid userId, Guid organizationId, string leagueId, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, ManageRole, ct);
-        competitions.Remove(await RequireAsync(organizationId, leagueId, ct));
+        var competition = await RequireAsync(organizationId, leagueId, ct);
+        EnsureSeasonOpen(competition);
+        competitions.Remove(competition);
         await unitOfWork.SaveChangesAsync(ct);
     }
 
@@ -287,6 +298,8 @@ internal sealed class AppLeagueService(
                 throw new InvalidStateException("Start the game before recording its result.");
             }
 
+            await EnsureRecorderAsync(organizationId, fixture, userId, ct);
+
             var knockout = fixture.StageId == KnockoutStage(competition).Id;
             if (knockout && request.HomeScore == request.AwayScore)
             {
@@ -321,6 +334,8 @@ internal sealed class AppLeagueService(
                 return ToDto(competition);
             }
 
+            await EnsureRecorderAsync(organizationId, fixture, userId, ct);
+
             EnsureNothingDependsOn(competition, fixture);
             fixture.Status = FixtureStatus.Live;
             fixture.FinalizedAt = null;
@@ -341,6 +356,7 @@ internal sealed class AppLeagueService(
                 return ToDto(competition);
             }
 
+            await EnsureRecorderAsync(organizationId, fixture, userId, ct);
             EnsureNothingDependsOn(competition, fixture);
             fixture.GameRef = null;
             fixture.Status = FixtureStatus.Scheduled;
@@ -521,9 +537,34 @@ internal sealed class AppLeagueService(
         {
             var competition = await competitions.GetAppCompetitionForChangeAsync(organizationId, leagueId, ct)
                 ?? throw new NotFoundException(nameof(Competition), leagueId);
+            EnsureSeasonOpen(competition);
             result = await change(competition);
         }, ct);
         return result!;
+    }
+
+    /// <summary>A closed season is history: its competitions no longer change.</summary>
+    private static void EnsureSeasonOpen(Competition competition)
+    {
+        if (competition.Season?.Status == SeasonStatus.Closed)
+        {
+            throw new InvalidStateException("This competition's season is closed; it can no longer change.");
+        }
+    }
+
+    /// <summary>Someone else holding a live recorder lock on the fixture's game means this phone must not change it.</summary>
+    private async Task EnsureRecorderAsync(Guid organizationId, Fixture fixture, Guid userId, CancellationToken ct)
+    {
+        if (fixture.GameRef is null)
+        {
+            return;
+        }
+
+        var recorder = await recorders.GetAsync(organizationId, fixture.GameRef, ct);
+        if (recorder is not null && recorder.UserId != userId && recorder.IsActive(clock.UtcNow))
+        {
+            throw new ConflictException($"{recorder.DisplayName} is recording this game.");
+        }
     }
 
     private async Task<Competition> RequireAsync(Guid organizationId, string leagueId, CancellationToken ct) =>

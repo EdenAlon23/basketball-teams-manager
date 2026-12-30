@@ -137,7 +137,14 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
             .FirstOrDefaultAsync(f => f.Id == fixtureId && f.Stage!.Competition!.Season!.OrganizationId == organizationId, ct);
 
     public async Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
-        await AppGraph().Where(c => c.Season!.OrganizationId == organizationId && c.AppRef != null).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+        await AppGraph().Where(OpenAppCompetitionOf(organizationId)).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+
+    public Task<int> CountAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
+        db.Competitions.Where(OpenAppCompetitionOf(organizationId)).CountAsync(ct);
+
+    /// <summary>The app lists the competitions of seasons still open; a closed season's are read one at a time.</summary>
+    private static System.Linq.Expressions.Expression<Func<Competition, bool>> OpenAppCompetitionOf(Guid organizationId) =>
+        c => c.Season!.OrganizationId == organizationId && c.AppRef != null && c.Season.Status != SeasonStatus.Closed;
 
     public Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct) =>
         AppGraph().FirstOrDefaultAsync(c => c.Season!.OrganizationId == organizationId && c.AppRef == appRef, ct);
