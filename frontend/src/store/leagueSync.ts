@@ -250,6 +250,12 @@ let applyingServer = false
  */
 let generation = 0
 
+/**
+ * Goes up each time this phone puts a league change of its own on screen (a league made, changed or deleted, a
+ * game taken off). A refresh whose list was read before that would put the old list back and drop the change.
+ */
+let localChanges = 0
+
 const isCurrent = (teamId: string, gen: number): boolean => gen === generation && session()?.teamId === teamId
 
 /** Set once by the account store: which team is open and signed in (null without an account). */
@@ -314,6 +320,7 @@ function applyServer(leagues: League[], serverGames: ReadonlyMap<Id, Game>, byTh
 
 function applyOne(dto: leagueApi.AppLeagueDto, teamId: string, gen: number): void {
   if (!isCurrent(teamId, gen)) return
+  localChanges++
   const league = leagueApi.toLeague(dto)
   const leagues = useData.getState().leagues
   applyServer(leagues.some((l) => l.id === league.id) ? leagues.map((l) => (l.id === league.id ? league : l)) : [...leagues, league], new Map())
@@ -328,6 +335,7 @@ export async function refreshLeagues(): Promise<void> {
   if (!s) return
   const { teamId } = s
   const gen = generation
+  const changes = localChanges
   let dtos: leagueApi.AppLeagueDto[]
   try {
     await pushGames()
@@ -346,6 +354,11 @@ export async function refreshLeagues(): Promise<void> {
   const games = await loadGames(teamId, dtos, gen)
   // The device may have left the team while the games loaded.
   if (!isCurrent(teamId, gen)) return
+  // This phone changed a league since the list was read: the list is older than the screen, so read it again.
+  if (localChanges !== changes) {
+    void refreshLeagues()
+    return
+  }
   applyServer(leagues, games)
 }
 
@@ -567,6 +580,7 @@ export async function removeLeague(leagueId: Id): Promise<void> {
   await pushGames()
   await online(leagueApi.deleteLeague(teamId, leagueId))
   if (!isCurrent(teamId, gen)) return
+  localChanges++
   applyServer(
     useData.getState().leagues.filter((l) => l.id !== leagueId),
     new Map(),
