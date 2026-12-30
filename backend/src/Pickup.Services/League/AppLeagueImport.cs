@@ -17,7 +17,12 @@ internal sealed partial class AppLeagueService
 {
     private const string DeletedTeamName = "קבוצה שנמחקה";
 
-    private static readonly JsonSerializerOptions DocJson = new(JsonSerializerDefaults.Web);
+    // camelCase like the app, and case-sensitive: "ID" is not "id". The data is stripped of a moved league by its
+    // exact "id", so reading it any other way could move one league and leave a copy that moves again.
+    private static readonly JsonSerializerOptions DocJson = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = false };
+
+    /// <summary>The most fixtures a league the app could make has (16 teams, two legs, a 16-team playoff), with room.</summary>
+    private const int MaxImportedFixtures = 600;
 
     // The app's saved shapes (frontend/src/services/backup.ts), before and after tournaments existed.
     private sealed record DocFixture(string Id, string Stage, int Round, string HomeTeamId, string AwayTeamId, string? GameId, int? Group, int? Slot);
@@ -43,6 +48,7 @@ internal sealed partial class AppLeagueService
 
         var problems = new List<string>();
         var known = (await competitions.ListAppCompetitionsAsync(organizationId, ct)).Select(c => c.AppRef).ToHashSet(StringComparer.Ordinal);
+        var open = known.Count;
         var games = ReadGames(document);
         var moved = new HashSet<string>(StringComparer.Ordinal);
         var movedGames = new HashSet<string>(StringComparer.Ordinal);
@@ -60,6 +66,18 @@ internal sealed partial class AppLeagueService
                 continue;
             }
 
+            if (string.IsNullOrEmpty(league.Id) || league.Id.Length > Player.MaxAppRefLength)
+            {
+                problems.Add("A league has no usable id.");
+                continue;
+            }
+
+            // A competition of a closed season is not listed with the open ones, but it is the same league.
+            if (!known.Contains(league.Id) && await competitions.GetAppCompetitionAsync(organizationId, league.Id, ct) is not null)
+            {
+                known.Add(league.Id);
+            }
+
             if (!known.Contains(league.Id))
             {
                 // Only someone who may make leagues turns one into a competition; for anyone else it leaves the data.
@@ -67,8 +85,14 @@ internal sealed partial class AppLeagueService
                 {
                     try
                     {
+                        if (open >= MaxOpenCompetitions)
+                        {
+                            throw new InvalidOperationException($"the team already keeps {MaxOpenCompetitions} competitions.");
+                        }
+
                         await ImportAsync(context, Normalize(league), ct);
                         known.Add(league.Id);
+                        open++;
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
@@ -104,11 +128,19 @@ internal sealed partial class AppLeagueService
         public Dictionary<Guid, SeasonTeam>? SeasonTeams { get; set; }
 
         public HashSet<Guid> EventIds { get; } = [];
+
+        /// <summary>The app games already given to a fixture by this move: a game belongs to one fixture.</summary>
+        public HashSet<string> GameIds { get; } = new(StringComparer.Ordinal);
     }
 
     private async Task ImportAsync(ImportContext context, DocLeague league, CancellationToken ct)
     {
         var kind = ParseKind(league.Kind);
+        // Everything is checked before anything is added, so a league that can't move adds no row at all (and no
+        // database rule can fail later, when the rows are saved).
+        var states = Validate(context, league, kind);
+        var format = ParseFormat(league.Format);
+        var scoring = ParseScoring(league.Scoring);
         context.Season ??= await CurrentSeasonAsync(context.OrganizationId, ct);
         context.Clubs ??= (await people.ListAllClubsTrackedAsync(context.OrganizationId, ct))
             .Where(c => c.AppRef is not null)
@@ -125,8 +157,8 @@ internal sealed partial class AppLeagueService
             AppRef = league.Id,
             Name = Cut(league.Name.Trim() is { Length: > 0 } n ? n : "ליגה", MaxNameLength),
             Kind = kind,
-            Format = ParseFormat(league.Format),
-            Scoring = ParseScoring(league.Scoring),
+            Format = format,
+            Scoring = scoring,
             GameMinutes = (int)Math.Clamp(Math.Round(league.GameMinutes), 0, 60),
             TargetScore = league.TargetScore,
             Periods = league.Periods is 2 or 4 ? league.Periods.Value : 1,
@@ -184,6 +216,7 @@ internal sealed partial class AppLeagueService
         }
 
         var events = new List<GameEvent>();
+        var gameStates = new List<FixtureGameState>();
         foreach (var f in league.Fixtures)
         {
             var stage = f.Stage == "ko" ? KnockoutStage(competition) : QualifyingStage(competition) ?? throw new InvalidOperationException($"A {f.Stage} game in a cup.");
@@ -208,7 +241,7 @@ internal sealed partial class AppLeagueService
                 var flipped = played.Game.Home.TeamId != f.HomeTeamId;
                 var gameEvents = ImportEvents(context, fixture, played.Game, flipped);
                 events.AddRange(gameEvents);
-                fixture.GameState = StateOf(played.Raw, flipped);
+                gameStates.Add(new FixtureGameState { FixtureId = fixture.Id, State = states[f.Id] });
                 var score = GameScore.Of(gameEvents, competition.Scoring);
                 if (played.Game.Status == "final")
                 {
@@ -239,6 +272,100 @@ internal sealed partial class AppLeagueService
 
         competitions.Add(competition);
         competitions.AddEvents(events);
+        gameStates.ForEach(competitions.Add);
+    }
+
+    /// <summary>
+    /// The rules the competition tables keep, checked on the league as saved: its teams, each fixture's two different
+    /// teams of the league, groups and stages that exist, and each game in one fixture only. Returns each played
+    /// fixture's game state, which must fit what a phone may save.
+    /// </summary>
+    private static Dictionary<string, string> Validate(ImportContext context, DocLeague league, CompetitionKind kind)
+    {
+        if (league.TeamIds is null || league.Fixtures is null || league.Name is null || league.Format is null || league.Scoring is null)
+        {
+            throw new InvalidOperationException("the league is missing a field.");
+        }
+
+        var teams = league.TeamIds.ToHashSet(StringComparer.Ordinal);
+        if (teams.Count != league.TeamIds.Count || league.TeamIds.Count is < 2 or > LeagueRules.MaxCompetitionTeams
+            || league.TeamIds.Any(t => string.IsNullOrEmpty(t) || t.Length > Player.MaxAppRefLength))
+        {
+            throw new InvalidOperationException($"a league has 2 to {LeagueRules.MaxCompetitionTeams} different teams.");
+        }
+
+        if (league.Fixtures.Count > MaxImportedFixtures)
+        {
+            throw new InvalidOperationException($"a league has at most {MaxImportedFixtures} games.");
+        }
+
+        var groupCount = 0;
+        if (kind == CompetitionKind.Tournament)
+        {
+            var groups = league.Groups ?? [];
+            var placed = groups.SelectMany(g => g ?? []).ToList();
+            if (groups.Count == 0 || groups.Any(g => g is null || g.Count == 0) || placed.Count != teams.Count || !placed.All(teams.Contains) || placed.Distinct(StringComparer.Ordinal).Count() != placed.Count)
+            {
+                throw new InvalidOperationException("every team of a tournament is in exactly one group.");
+            }
+
+            groupCount = groups.Count;
+        }
+
+        var fixtureIds = new HashSet<string>(StringComparer.Ordinal);
+        var states = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in league.Fixtures)
+        {
+            if (f is null || string.IsNullOrEmpty(f.Id) || f.Id.Length > Player.MaxAppRefLength || !fixtureIds.Add(f.Id))
+            {
+                throw new InvalidOperationException("each game of a league needs an id of its own.");
+            }
+
+            if (f.HomeTeamId is null || f.AwayTeamId is null || f.HomeTeamId == f.AwayTeamId || !teams.Contains(f.HomeTeamId) || !teams.Contains(f.AwayTeamId))
+            {
+                throw new InvalidOperationException($"game {f.Id} must be between two different teams of the league.");
+            }
+
+            var stageOk = f.Stage switch
+            {
+                "ko" => true,
+                "regular" => kind == CompetitionKind.League,
+                "group" => kind == CompetitionKind.Tournament && f.Group is { } g && g >= 0 && g < groupCount,
+                _ => false,
+            };
+            if (!stageOk || f.Round is < 1 or > 64 || f.Slot is < 0 or > 1024)
+            {
+                throw new InvalidOperationException($"game {f.Id} is not a game this league can have.");
+            }
+
+            if (f.GameId is null)
+            {
+                continue;
+            }
+
+            if (f.GameId.Length > Player.MaxAppRefLength || !context.GameIds.Add(f.GameId))
+            {
+                throw new InvalidOperationException($"game {f.GameId} is linked to more than one fixture.");
+            }
+
+            if (context.Games.TryGetValue(f.GameId, out var played))
+            {
+                if (played.Game.Home?.TeamId is not { } homeTeam || (homeTeam != f.HomeTeamId && homeTeam != f.AwayTeamId) || played.Game.Events is null)
+                {
+                    throw new InvalidOperationException($"game {f.GameId} is not between the fixture's teams.");
+                }
+
+                var state = StateOf(played.Raw, homeTeam != f.HomeTeamId);
+                if (System.Text.Encoding.UTF8.GetByteCount(state) > Fixture.MaxGameStateBytes)
+                {
+                    throw new InvalidOperationException($"game {f.GameId} is larger than a game may be.");
+                }
+
+                states[f.Id] = state;
+            }
+        }
+
+        return states;
     }
 
     private async Task<Dictionary<string, SeasonTeam>> ImportTeamsAsync(ImportContext context, IReadOnlyList<string> teamIds, CancellationToken ct)
