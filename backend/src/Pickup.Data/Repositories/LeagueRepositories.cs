@@ -36,9 +36,31 @@ internal sealed class PeopleRepository(PickupDbContext db) : IPeopleRepository
     public Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct) =>
         db.ClubManagers.AnyAsync(m => m.ClubId == clubId && m.UserId == userId, ct);
 
+    public async Task<IReadOnlyList<Guid>> ReferencedClubIdsAsync(IReadOnlyCollection<Guid> clubIds, CancellationToken ct) =>
+        clubIds.Count == 0 ? [] : await db.SeasonTeams.Where(t => clubIds.Contains(t.ClubId)).Select(t => t.ClubId).Distinct().ToListAsync(ct);
+
+    public async Task<IReadOnlyList<Guid>> ReferencedPlayerIdsAsync(IReadOnlyCollection<Guid> playerIds, CancellationToken ct)
+    {
+        if (playerIds.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = await db.RosterEntries.Where(r => playerIds.Contains(r.PlayerId)).Select(r => r.PlayerId)
+            .Union(db.GameEvents.Where(e => e.PlayerId != null && playerIds.Contains(e.PlayerId.Value)).Select(e => e.PlayerId!.Value))
+            .Union(db.PlayerMinutes.Where(m => playerIds.Contains(m.PlayerId)).Select(m => m.PlayerId))
+            .Union(db.SeasonAwards.Where(a => a.PlayerId != null && playerIds.Contains(a.PlayerId.Value)).Select(a => a.PlayerId!.Value))
+            .ToListAsync(ct);
+        return ids;
+    }
+
     public void Add(Player player) => db.Players.Add(player);
 
     public void Add(Club club) => db.Clubs.Add(club);
+
+    public void Remove(Player player) => db.Players.Remove(player);
+
+    public void Remove(Club club) => db.Clubs.Remove(club);
 }
 
 internal sealed class SeasonRepository(PickupDbContext db) : ISeasonRepository
