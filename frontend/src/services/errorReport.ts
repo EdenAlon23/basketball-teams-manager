@@ -23,9 +23,23 @@ export const MAX_REPORTS = 5
 export function toReport(kind: ErrorKind, error: unknown, hash: string): ErrorReport {
   const message = error instanceof Error ? error.message || error.name : typeof error === 'string' ? error : 'Unknown error'
   const stack = error instanceof Error && error.stack ? error.stack.slice(0, 4000) : null
-  // The app routes on the hash ("#/leagues/abc?x=1"): keep the route, drop any query.
-  const route = hash.replace(/^#/, '').split('?')[0] ?? ''
-  return { kind, message: message.slice(0, 500) || 'Unknown error', stack, path: route ? route.slice(0, 200) : '/', appVersion: APP_VERSION }
+  return { kind, message: message.slice(0, 500) || 'Unknown error', stack, path: routeTemplate(hash), appVersion: APP_VERSION }
+}
+
+/** The app's top-level pages and the fixed words under them; everything else in a route is a value. */
+const PAGES = new Set(['players', 'account', 'join', 'rsvp', 'p', 'privacy', 'terms', 'accessibility', 'teams', 'nights', 'leagues', 'game', 'stats', 'timer', 'admin', 'o'])
+const WORDS = new Set(['new', 'summary'])
+
+/**
+ * The page's route as its template ("#/join/<invite token>?x" is "/join/:id"): an invite or RSVP link's token, a
+ * username or an id must never reach a log, where anyone who reads it could use the link.
+ */
+export function routeTemplate(hash: string): string {
+  const segments = (hash.replace(/^#/, '').split(/[?#]/)[0] ?? '').split('/').filter((s) => s.length > 0)
+  if (segments.length === 0) return '/'
+  const [page = '', ...rest] = segments
+  if (!PAGES.has(page)) return '/*'
+  return `/${[page, ...rest.map((s) => (WORDS.has(s) ? s : ':id'))].join('/')}`.slice(0, 200)
 }
 
 let sent = 0

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
+using Pickup.Api.Infrastructure;
 using Pickup.Core.Dtos;
 using Pickup.Core.Enums;
 using Pickup.Data.Persistence;
@@ -65,11 +66,8 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         }
 
         // Data saved before players and saved teams had rows: the startup move makes them first.
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            var problems = await scope.ServiceProvider.GetRequiredService<IWorkspaceService>().MoveLeaguesOutOfTeamDataAsync(CancellationToken.None);
-            Assert.DoesNotContain(problems, p => p.Contains(team.Id.ToString(), StringComparison.Ordinal));
-        }
+        var problems = await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
+        Assert.DoesNotContain(problems, p => p.Contains(team.Id.ToString(), StringComparison.Ordinal));
 
         var ws = (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!;
         Assert.Equal(2, ws.Version);
@@ -86,12 +84,71 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
 
 
         // Running it again finds nothing to move.
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IWorkspaceService>().MoveLeaguesOutOfTeamDataAsync(CancellationToken.None);
-        }
+        await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
 
         Assert.Equal(2, (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Version);
+    }
+
+    [Fact]
+    public async Task ATeamWhoseLeaguesBreakARuleKeepsThemAndTheOthersStillMoveAtStartup()
+    {
+        var data = Case();
+        var (sameTeamOwner, sameTeam) = await SeedAsync(data.Doc, doc =>
+        {
+            // A game of a team against itself: the tables refuse it, and it must not stop the API from starting.
+            var fixture = doc["leagues"]![0]!["fixtures"]![0]!;
+            fixture["awayTeamId"] = fixture["homeTeamId"]!.GetValue<string>();
+        });
+        var (sharedOwner, shared) = await SeedAsync(data.Doc, doc =>
+        {
+            // One game linked to two fixtures would count its events twice.
+            var fixtures = doc["leagues"]!.AsArray().SelectMany(l => l!["fixtures"]!.AsArray()).ToList();
+            var played = fixtures.First(f => f!["gameId"] is not null)!["gameId"]!.GetValue<string>();
+            fixtures.First(f => f!["gameId"]?.GetValue<string>() != played)!["gameId"] = played;
+        });
+        var (casedOwner, cased) = await SeedAsync(data.Doc, doc =>
+        {
+            // "ID" is not the app's "id": read case-insensitively it would move, and stay in the data to move again.
+            var league = doc["leagues"]![0]!.AsObject();
+            league["ID"] = league["id"]!.DeepClone();
+            league.Remove("id");
+        });
+        var (fineOwner, fine) = await SeedAsync(data.Doc, _ => { });
+
+        var problems = await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
+        Assert.Contains(problems, p => p.Contains(sameTeam.Id.ToString(), StringComparison.Ordinal) && p.Contains("two different teams", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains(shared.Id.ToString(), StringComparison.Ordinal) && p.Contains("more than one fixture", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains(cased.Id.ToString(), StringComparison.Ordinal) && p.Contains("no usable id", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains(fine.Id.ToString(), StringComparison.Ordinal));
+        await AssertMovedAsync(fineOwner, fine, data);
+
+        // The league that broke a rule is still in its team's data, and nothing of it reached the tables.
+        foreach (var (owner, team, firstLeague) in new[] { (sameTeamOwner, sameTeam, 0), (sharedOwner, shared, -1), (casedOwner, cased, 0) })
+        {
+            var ws = (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!;
+            Assert.True(ws.Data!.Value.TryGetProperty("leagues", out var left) && left.GetArrayLength() > 0);
+            var onServer = (await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!;
+            if (firstLeague == 0)
+            {
+                var broken = data.Doc.GetProperty("leagues")[0].GetProperty("id").GetString();
+                Assert.DoesNotContain(onServer, l => l.Id == broken);
+            }
+        }
+    }
+
+    /// <summary>A team whose data, as stored, holds the import case changed by <paramref name="change"/>.</summary>
+    private async Task<(HttpClient Owner, MyOrganizationDto Team)> SeedAsync(JsonElement doc, Action<JsonObject> change)
+    {
+        var (owner, team) = await SignUpTeamAsync();
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(0, TeamDocs.Complete("{}")), Json)).StatusCode);
+        var node = JsonNode.Parse(doc.GetRawText())!.AsObject();
+        change(node);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+        var row = await db.TeamWorkspaces.SingleAsync(w => w.OrganizationId == team.Id);
+        row.Data = node.ToJsonString();
+        await db.SaveChangesAsync();
+        return (owner, team);
     }
 
     [Fact]
