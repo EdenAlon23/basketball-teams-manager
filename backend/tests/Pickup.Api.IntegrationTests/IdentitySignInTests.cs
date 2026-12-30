@@ -280,6 +280,46 @@ public sealed class IdentitySignInTests(PickupApiFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task AGoogleSignInDuringTheTakeBackLeavesNoSessionBehind()
+    {
+        // The attacker typed the victim's address, linked their own Google account and is one tap from signing in with it.
+        var email = NewEmail();
+        var subject = NewSubject();
+        var (_, auth) = await factory.SignUpAsync(email);
+        var linking = NewClient();
+        linking.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        await GoogleReturnsAsync(linking, await StartAsync(linking, "google", SignInPurpose.Link, Password), subject);
+        Assert.Equal(SignInStatus.Linked, (await CompleteAsync(linking)).Status);
+        var attacker = NewClient();
+        await GoogleReturnsAsync(attacker, await StartAsync(attacker, "google"), subject);
+        var victim = NewClient();
+        await SendCodeAsync(victim, email);
+
+        // Holding the attacker's old session stops the take-back halfway, so the sign-in lands in the middle of it.
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+        await using var watch = factory.Services.CreateAsyncScope();
+        var watchDb = watch.ServiceProvider.GetRequiredService<PickupDbContext>();
+        Task<SignInOutcomeDto> takeBack = null!;
+        Task<HttpResponseMessage> signIn = null!;
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var hold = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM refresh_tokens WHERE "UserId" = {auth.User.Id} FOR UPDATE""");
+            takeBack = VerifyAsync(victim, email);
+            await WaitForBlockedAsync(watchDb, 1, takeBack);
+            signIn = attacker.PostAsync($"{Auth}/identity/complete", null);
+            await WaitForBlockedAsync(watchDb, 2, signIn);
+            await hold.CommitAsync();
+        });
+
+        Assert.Equal(auth.User.Id, (await takeBack).Auth!.User.Id);
+        Assert.Equal(HttpStatusCode.Conflict, (await signIn).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await attacker.PostAsync($"{Auth}/refresh", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await victim.PostAsync($"{Auth}/refresh", null)).StatusCode);
+    }
+
+    [Fact]
     public async Task WorkThatStartedBeforeAPasswordChangeCantFinishAfterIt()
     {
         var name = NewName();
@@ -368,6 +408,22 @@ public sealed class IdentitySignInTests(PickupApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.OK, (await phone.PutAsJsonAsync($"{Auth}/methods/password", new SetPasswordRequest("another-strong-1", CurrentPassword: Password), Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await tablet.PostAsync($"{Auth}/refresh", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await phone.PostAsync($"{Auth}/refresh", null)).StatusCode);
+    }
+
+    /// <summary>Until that many statements in this test's database wait for a lock, or the work ended without waiting.</summary>
+    private static async Task WaitForBlockedAsync(PickupDbContext db, int count, Task work)
+    {
+        for (var i = 0; i < 200 && !work.IsCompleted; i++)
+        {
+            var blocked = await db.Database.SqlQuery<int>(
+                $"""SELECT count(*)::int AS "Value" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'""").SingleAsync();
+            if (blocked >= count)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
     }
 
     private HttpClient NewClient() =>

@@ -240,6 +240,7 @@ internal sealed class IdentityService(
     {
         var now = clock.UtcNow;
         User? user;
+        ExternalLogin? login = null;
         if (attempt.Provider == SignInProvider.Email)
         {
             user = await users.GetByEmailAsync(attempt.Email!, ct);
@@ -250,13 +251,8 @@ internal sealed class IdentityService(
         }
         else
         {
-            var login = await users.GetExternalLoginAsync(attempt.Provider, attempt.Subject!, ct);
+            login = await users.GetExternalLoginAsync(attempt.Provider, attempt.Subject!, ct);
             user = login?.User;
-            if (login is not null)
-            {
-                login.LastUsedAt = now;
-                login.Email = attempt.Email ?? login.Email;
-            }
         }
 
         if (user is null)
@@ -269,10 +265,23 @@ internal sealed class IdentityService(
             throw new AuthenticationFailedException();
         }
 
-        user.LastLoginAt = now;
-        attempts.Remove(attempt);
-        var session = sessions.Issue(user, ipAddress, now, out _);
-        await unitOfWork.SaveChangesAsync(ct);
+        AuthResult session = null!;
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            // The user's row first, the same order as ReclaimAsync, so the two wait for each other and never deadlock.
+            user.LastLoginAt = now;
+            await unitOfWork.SaveChangesAsync(ct);
+
+            if (login is not null)
+            {
+                login.LastUsedAt = now;
+                login.Email = attempt.Email ?? login.Email;
+            }
+
+            attempts.Remove(attempt);
+            session = sessions.Issue(user, ipAddress, now, out _);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return new SignInOutcome(new SignInOutcomeDto(SignInStatus.SignedIn, attempt.Provider, session.Response), session);
     }
 
@@ -355,21 +364,25 @@ internal sealed class IdentityService(
     /// Someone typed this address at sign-up and never proved it. Now its real owner did, so whatever the first person
     /// set up to get in (a password, links, half-finished links, open sessions) stops working.
     /// </summary>
-    private async Task ReclaimAsync(User user, DateTimeOffset now, CancellationToken ct)
-    {
-        // Saved first: a link finishing right now was either saved before (and is removed below) or fails on the new version.
-        user.PasswordHash = string.Empty;
-        user.CredentialsVersion++;
-        await unitOfWork.SaveChangesAsync(ct);
-
-        user.EmailVerifiedAt = now;
-        foreach (var login in await users.ListExternalLoginsAsync(user.Id, ct))
+    private Task ReclaimAsync(User user, DateTimeOffset now, CancellationToken ct) =>
+        // One transaction, so nobody sees the new version while an old link can still sign in with it.
+        unitOfWork.InTransactionAsync(async () =>
         {
-            users.Remove(login);
-        }
+            // Saved first, which locks the user's row: a link or sign-in finishing right now was either saved before
+            // (and is undone below) or waits, and then fails on the new version.
+            user.PasswordHash = string.Empty;
+            user.EmailVerifiedAt = now;
+            user.CredentialsVersion++;
+            await unitOfWork.SaveChangesAsync(ct);
 
-        await refreshTokens.RevokeAllForUserAsync(user.Id, now, ct);
-    }
+            foreach (var login in await users.ListExternalLoginsAsync(user.Id, ct))
+            {
+                users.Remove(login);
+            }
+
+            await refreshTokens.RevokeAllForUserAsync(user.Id, now, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
 
     /// <summary>Only for an address the caller proved, so it tells nobody about someone else's account.</summary>
     private async Task<SignInProvider?> LikelyProviderAsync(SignInAttempt attempt, CancellationToken ct)
