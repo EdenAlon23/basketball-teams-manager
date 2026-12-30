@@ -194,9 +194,6 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
-                    b.Property<string>("GameState")
-                        .HasColumnType("jsonb");
-
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uuid");
 
@@ -264,6 +261,20 @@ namespace Pickup.Data.Migrations
 
                             t.HasCheckConstraint("ck_fixtures_teams_differ", "\"HomeTeamId\" IS NULL OR \"AwayTeamId\" IS NULL OR \"HomeTeamId\" <> \"AwayTeamId\"");
                         });
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.FixtureGameState", b =>
+                {
+                    b.Property<Guid>("FixtureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("FixtureId");
+
+                    b.ToTable("fixture_game_states", (string)null);
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.FixtureResultChange", b =>
@@ -1180,6 +1191,15 @@ namespace Pickup.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Stage");
+                });
+
+            modelBuilder.Entity("Pickup.Core.Entities.FixtureGameState", b =>
+                {
+                    b.HasOne("Pickup.Core.Entities.Fixture", null)
+                        .WithOne()
+                        .HasForeignKey("Pickup.Core.Entities.FixtureGameState", "FixtureId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.FixtureResultChange", b =>

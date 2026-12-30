@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import type { AppData, Game, GameEvent, GameStatus, Id, League } from '../models'
 import { ApiError } from '../services/api'
 import * as leagueApi from '../services/leagueApi'
@@ -21,7 +21,8 @@ export interface GameBase {
   started: boolean
   /** Event ids the server has. */
   events: Id[]
-  /** The game without its events, as last sent (see stateKey). */
+  /** A short mark of the game without its events, as last sent (see stateMark): not the game itself, so the
+   * device's storage holds a few bytes per game. */
   state: string
   status: GameStatus
 }
@@ -35,10 +36,42 @@ interface LeagueSyncState {
   finals?: Record<Id, number | null>
 }
 
+/**
+ * The device's storage, where a full storage only means this phone sends a little more after a reload: a failed
+ * write must not stop the server's leagues from reaching the screen.
+ */
+const forgivingStorage: StateStorage = {
+  getItem: (name) => {
+    try {
+      return localStorage.getItem(name)
+    } catch {
+      return null
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      localStorage.setItem(name, value)
+    } catch {
+      try {
+        localStorage.removeItem(name)
+      } catch {
+        /* nothing more to do: the marks stay in memory */
+      }
+    }
+  },
+  removeItem: (name) => {
+    try {
+      localStorage.removeItem(name)
+    } catch {
+      /* ignore */
+    }
+  },
+}
+
 export const useLeagueSync = create<LeagueSyncState>()(
   persist((): LeagueSyncState => ({ teamId: null, mode: 'doc', bases: {}, finals: {} }), {
     name: LEAGUE_SYNC_KEY,
-    storage: createJSONStorage(() => localStorage),
+    storage: createJSONStorage(() => forgivingStorage),
   }),
 )
 
@@ -66,8 +99,25 @@ export function stateKey(game: Game): string {
   return JSON.stringify(ordered)
 }
 
+/** A 53-bit mark of a string (cyrb53), to tell whether a game changed without keeping a copy of it. */
+export function fingerprint(text: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}.${text.length.toString(36)}`
+}
+
+/** The mark of the game without its events that a base keeps. */
+export const stateMark = (game: Game): string => fingerprint(stateKey(game))
+
 export function baseOf(game: Game): GameBase {
-  return { started: true, events: game.events.map((e) => e.id), state: stateKey(game), status: game.status }
+  return { started: true, events: game.events.map((e) => e.id), state: stateMark(game), status: game.status }
 }
 
 export type GameOp =
@@ -93,7 +143,7 @@ export function planPush(game: Game, base: GameBase | undefined): GameOp[] {
   // (offline, say): then it is reopened, brought up to date and finished again.
   if (serverFinal && game.status === 'final' && sameAsBase(game, base)) return ops
   if (serverFinal) ops.push({ kind: 'reopen' })
-  if (stateKey(game) !== base?.state) ops.push({ kind: 'state' })
+  if (stateMark(game) !== base?.state) ops.push({ kind: 'state' })
   const known = new Set(base?.events ?? [])
   const added = game.events.filter((e) => !known.has(e.id))
   for (let i = 0; i < added.length; i += EVENTS_PER_REQUEST) ops.push({ kind: 'add', events: added.slice(i, i + EVENTS_PER_REQUEST) })
@@ -104,7 +154,7 @@ export function planPush(game: Game, base: GameBase | undefined): GameOp[] {
 }
 
 function sameAsBase(game: Game, base: GameBase): boolean {
-  if (stateKey(game) !== base.state || game.events.length !== base.events.length) return false
+  if (stateMark(game) !== base.state || game.events.length !== base.events.length) return false
   const known = new Set(base.events)
   return game.events.every((e) => known.has(e.id))
 }
@@ -192,6 +242,15 @@ interface Session {
 
 let session: () => Session | null = () => null
 let applyingServer = false
+/**
+ * Goes up whenever the device drops its leagues (sign-out, a deleted account, a team that is gone); together with
+ * the open team it tells whether an answer still belongs on screen. An answer to a request
+ * made before that belongs to a team the device no longer shows, so it is dropped instead of put on screen (and
+ * then saved into the next team's data).
+ */
+let generation = 0
+
+const isCurrent = (teamId: string, gen: number): boolean => gen === generation && session()?.teamId === teamId
 
 /** Set once by the account store: which team is open and signed in (null without an account). */
 export function connectLeagueSync(getSession: () => Session | null): void {
@@ -209,8 +268,10 @@ function setMode(teamId: string, mode: LeagueMode): void {
   else sync.setState({ mode })
 }
 
-/** Signing out: the next team starts in 'doc' until its server answers. */
+/** Signing out or a deleted account: the next team starts in 'doc' until its server answers. */
 export function resetLeagueSync(): void {
+  generation++
+  clearTimeout(pushTimer)
   sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
 }
 
@@ -251,7 +312,8 @@ function applyServer(leagues: League[], serverGames: ReadonlyMap<Id, Game>, byTh
   }
 }
 
-function applyOne(dto: leagueApi.AppLeagueDto): void {
+function applyOne(dto: leagueApi.AppLeagueDto, teamId: string, gen: number): void {
+  if (!isCurrent(teamId, gen)) return
   const league = leagueApi.toLeague(dto)
   const leagues = useData.getState().leagues
   applyServer(leagues.some((l) => l.id === league.id) ? leagues.map((l) => (l.id === league.id ? league : l)) : [...leagues, league], new Map())
@@ -265,26 +327,30 @@ export async function refreshLeagues(): Promise<void> {
   const s = session()
   if (!s) return
   const { teamId } = s
+  const gen = generation
   let dtos: leagueApi.AppLeagueDto[]
   try {
     await pushGames()
     dtos = await leagueApi.listLeagues(teamId)
   } catch (e) {
-    if (e instanceof ApiError && leagueApi.isMissingApi(e.status)) setMode(teamId, 'doc')
+    if (e instanceof ApiError && leagueApi.isMissingApi(e.status) && isCurrent(teamId, gen)) setMode(teamId, 'doc')
     return
   }
-  if (session()?.teamId !== teamId) return
+  if (!isCurrent(teamId, gen)) return
   const leagues = dtos.map(leagueApi.toLeague)
   if (leagueModeFor(teamId) === 'doc') {
     const known = new Set(leagues.map((l) => l.id))
     if (!useData.getState().leagues.every((l) => known.has(l.id))) return
     setMode(teamId, 'server')
   }
-  applyServer(leagues, await loadGames(teamId, dtos))
+  const games = await loadGames(teamId, dtos, gen)
+  // The device may have left the team while the games loaded.
+  if (!isCurrent(teamId, gen)) return
+  applyServer(leagues, games)
 }
 
 /** The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in another state. */
-async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promise<Map<Id, Game>> {
+async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[], gen: number): Promise<Map<Id, Game>> {
   const { games } = useData.getState()
   const { bases, finals = {} } = sync.getState()
   const out = new Map<Id, Game>()
@@ -304,7 +370,7 @@ async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promis
       }
     }
   }
-  if (Object.keys(loaded).length > 0 && session()?.teamId === teamId) sync.setState((st) => ({ finals: { ...st.finals, ...loaded } }))
+  if (Object.keys(loaded).length > 0 && isCurrent(teamId, gen)) sync.setState((st) => ({ finals: { ...st.finals, ...loaded } }))
   return out
 }
 
@@ -343,12 +409,14 @@ export function pushGames(): Promise<boolean> {
 async function doPushGames(): Promise<boolean> {
   const s = session()
   if (!s || leagueModeFor(s.teamId) !== 'server') return true
+  const gen = generation
   const { leagues, games } = useData.getState()
   for (const league of leagues) {
     for (const fixture of league.fixtures) {
       const game = fixture.gameId ? games.find((g) => g.id === fixture.gameId) : undefined
       if (!game) continue
-      const ok = await pushGame(s.teamId, league.id, fixture.id, game.id)
+      if (!isCurrent(s.teamId, gen)) return true
+      const ok = await pushGame(s.teamId, gen, league.id, fixture.id, game.id)
       if (!ok) return false
     }
   }
@@ -376,47 +444,55 @@ function setBase(gameId: Id, patch: Partial<GameBase>): void {
 }
 
 /** Returns false when the phone is offline (stop and try everything again later). */
-async function pushGame(teamId: string, leagueId: Id, fixtureId: Id, gameId: Id): Promise<boolean> {
+async function pushGame(teamId: string, gen: number, leagueId: Id, fixtureId: Id, gameId: Id): Promise<boolean> {
   const current = () => useData.getState().games.find((g) => g.id === gameId)
   const game = current()
   if (!game) return true
   for (const op of planPush(game, sync.getState().bases[gameId])) {
+    // A step answered after the device left the team must not mark the next team's games as sent.
+    if (!isCurrent(teamId, gen)) return true
     try {
       switch (op.kind) {
         case 'start':
           await leagueApi.startFixture(teamId, leagueId, fixtureId, gameId)
+          if (!isCurrent(teamId, gen)) return true
           setBase(gameId, { started: true })
           break
         case 'reopen':
           await leagueApi.reopenFixture(teamId, leagueId, fixtureId)
+          if (!isCurrent(teamId, gen)) return true
           setBase(gameId, { status: 'live' })
           break
         case 'state':
           await leagueApi.saveGameState(teamId, leagueId, fixtureId, game)
+          if (!isCurrent(teamId, gen)) return true
           // The fixture turns final only with 'finish' below.
-          setBase(gameId, game.status === 'final' ? { state: stateKey(game) } : { state: stateKey(game), status: game.status })
+          setBase(gameId, game.status === 'final' ? { state: stateMark(game) } : { state: stateMark(game), status: game.status })
           break
         case 'add': {
           await leagueApi.addGameEvents(teamId, leagueId, fixtureId, op.events)
+          if (!isCurrent(teamId, gen)) return true
           const known = sync.getState().bases[gameId]?.events ?? []
           setBase(gameId, { events: [...known, ...op.events.map((e) => e.id).filter((id) => !known.includes(id))] })
           break
         }
         case 'remove':
           await leagueApi.removeGameEvent(teamId, leagueId, fixtureId, op.eventId)
+          if (!isCurrent(teamId, gen)) return true
           setBase(gameId, { events: (sync.getState().bases[gameId]?.events ?? []).filter((id) => id !== op.eventId) })
           break
         case 'finish': {
           const dto = await leagueApi.finishGame(teamId, leagueId, fixtureId)
+          if (!isCurrent(teamId, gen)) return true
           setBase(gameId, { status: 'final' })
           rememberFinish(dto, fixtureId)
-          applyOne(dto)
+          applyOne(dto, teamId, gen)
           break
         }
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) return false
-      if (op.kind === 'start' && e instanceof ApiError && (e.status === 409 || e.status === 422)) dropUnstartedGame(gameId)
+      if (op.kind === 'start' && e instanceof ApiError && (e.status === 409 || e.status === 422) && isCurrent(teamId, gen)) dropUnstartedGame(gameId)
       // Anything else (someone else records this game, it was deleted, the server refused a step): leave this game
       // for now. The next refresh shows the server's copy once nothing of this phone's is waiting for it.
       return true
@@ -448,6 +524,14 @@ function activeServerTeam(): string | null {
   return s && leagueModeFor(s.teamId) === 'server' ? s.teamId : null
 }
 
+/** Sends one change of a league manager's and puts the answer on screen if the device still shows that team. */
+async function change(teamId: string, request: Promise<leagueApi.AppLeagueDto>): Promise<leagueApi.AppLeagueDto> {
+  const gen = generation
+  const dto = await online(request)
+  applyOne(dto, teamId, gen)
+  return dto
+}
+
 export const NEEDS_CONNECTION = 'ליגות נשמרות בשרת: צריך חיבור לאינטרנט כדי לשנות אותן.'
 
 function online<T>(p: Promise<T>): Promise<T> {
@@ -471,29 +555,29 @@ export async function loadResultHistory(leagueId: Id): Promise<leagueApi.ResultC
 export async function createLeague(input: NewLeagueInput): Promise<Id> {
   const teamId = activeServerTeam()
   if (!teamId) return useData.getState().createLeague(input)
-  const dto = await online(leagueApi.createLeague(teamId, { ...input, id: newId() }))
-  applyOne(dto)
-  return dto.id
+  return (await change(teamId, leagueApi.createLeague(teamId, { ...input, id: newId() }))).id
 }
 
 export async function setLeagueTeams(leagueId: Id, teamIds: Id[]): Promise<void> {
   const teamId = activeServerTeam()
   if (!teamId) return useData.getState().setLeagueTeams(leagueId, teamIds)
-  applyOne(await online(leagueApi.setLeagueTeams(teamId, leagueId, teamIds)))
+  await change(teamId, leagueApi.setLeagueTeams(teamId, leagueId, teamIds))
 }
 
 export async function updateLeagueSettings(leagueId: Id, patch: leagueApi.UpdateLeagueBody): Promise<void> {
   const teamId = activeServerTeam()
   if (!teamId) return useData.getState().updateLeagueSettings(leagueId, patch)
-  applyOne(await online(leagueApi.updateLeague(teamId, leagueId, patch)))
+  await change(teamId, leagueApi.updateLeague(teamId, leagueId, patch))
 }
 
 /** Removing a league keeps its games: they still count in players' stats (they move into the team's data). */
 export async function removeLeague(leagueId: Id): Promise<void> {
   const teamId = activeServerTeam()
   if (!teamId) return useData.getState().removeLeague(leagueId)
+  const gen = generation
   await pushGames()
   await online(leagueApi.deleteLeague(teamId, leagueId))
+  if (!isCurrent(teamId, gen)) return
   applyServer(
     useData.getState().leagues.filter((l) => l.id !== leagueId),
     new Map(),
@@ -519,14 +603,16 @@ export async function removeGame(gameId: Id): Promise<boolean> {
   const fixture = league?.fixtures.find((f) => f.gameId === gameId)
   if (!teamId || !league || !fixture || !sync.getState().bases[gameId]?.started) return data.removeGame(gameId)
   try {
+    const gen = generation
     const dto = await online(leagueApi.unlinkGame(teamId, league.id, fixture.id))
+    if (!isCurrent(teamId, gen)) return true
     applyingServer = true
     try {
       useData.setState((st) => ({ games: st.games.filter((g) => g.id !== gameId) }))
     } finally {
       applyingServer = false
     }
-    applyOne(dto)
+    applyOne(dto, teamId, gen)
     return true
   } catch (e) {
     if (e instanceof ApiError && e.status === 422) return false

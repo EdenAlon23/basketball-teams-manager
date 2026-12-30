@@ -22,8 +22,7 @@ internal static partial class DatabaseStartupExtensions
 
         // Stage 5: leagues still inside a team's data move to the competition tables, once (a team whose data holds
         // none is skipped). Each team's data is copied first, so a team manager can put it back.
-        await using var leagueScope = app.Services.CreateAsyncScope();
-        var problems = await leagueScope.ServiceProvider.GetRequiredService<IWorkspaceService>().MoveLeaguesOutOfTeamDataAsync(CancellationToken.None);
+        var problems = await LeagueMove.MoveAllAsync(app.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
         foreach (var problem in problems)
         {
             LogLeagueNotMoved(logger, problem);
