@@ -25,11 +25,29 @@ public sealed partial class ClientErrorsController(ILogger<ClientErrorsControlle
             logger,
             OneLine(report.Kind),
             OneLine(report.Message),
-            OneLine(report.Path ?? "-"),
+            Template(report.Path),
             report.AppVersion ?? 0,
             OneLine(Request.Headers.UserAgent.ToString(), 200),
             OneLine(report.Stack ?? "-"));
         return NoContent();
+    }
+
+    private static readonly HashSet<string> Words = new(StringComparer.Ordinal) { "new", "summary" };
+
+    /// <summary>
+    /// The route as a template, whatever a client sent: only the page name stays, every value under it (an invite or
+    /// RSVP token, a username, an id) becomes ":id", so no link that grants access is ever written to the log.
+    /// </summary>
+    public static string Template(string? path)
+    {
+        var segments = (path ?? string.Empty).Split('?', '#')[0].Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return "/";
+        }
+
+        var page = segments[0].Length <= 20 && segments[0].All(c => c is >= 'a' and <= 'z' or '-' or '*') ? segments[0] : "*";
+        return "/" + string.Join('/', segments.Skip(1).Select(s => Words.Contains(s) ? s : ":id").Prepend(page));
     }
 
     /// <summary>Keeps one report on one log line: a visitor's text can't forge another line.</summary>

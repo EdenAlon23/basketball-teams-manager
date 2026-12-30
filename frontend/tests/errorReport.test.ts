@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_REPORTS, reportError, resetErrorReporting, toReport } from '../src/services/errorReport'
+import { MAX_REPORTS, reportError, resetErrorReporting, routeTemplate, toReport } from '../src/services/errorReport'
 
 describe('toReport', () => {
-  it('keeps the route and drops the query string', () => {
+  it('keeps the route as its template and drops the query string', () => {
     const r = toReport('render', new Error('x is undefined'), '#/leagues/abc?token=secret')
-    expect(r).toMatchObject({ kind: 'render', message: 'x is undefined', path: '/leagues/abc' })
+    expect(r).toMatchObject({ kind: 'render', message: 'x is undefined', path: '/leagues/:id' })
     expect(r.stack).toContain('x is undefined')
+  })
+
+  it('never sends the token of an invite or RSVP link, a username or an id', () => {
+    expect(routeTemplate('#/join/Zq3-secret-token')).toBe('/join/:id')
+    expect(routeTemplate('#/rsvp/another-secret')).toBe('/rsvp/:id')
+    expect(routeTemplate('#/p/eden.alon')).toBe('/p/:id')
+    expect(routeTemplate('#/nights/n1/summary')).toBe('/nights/:id/summary')
+    expect(routeTemplate('#/nights/new')).toBe('/nights/new')
+    expect(routeTemplate('#/a-token-pasted-at-the-root')).toBe('/*')
+    expect(routeTemplate('')).toBe('/')
   })
 
   it('cuts long text to what the server takes and copes with non-errors', () => {
