@@ -475,7 +475,8 @@ internal sealed partial class AppLeagueService(
             throw new NotFoundException(nameof(Organization), slug);
         }
 
-        var list = await competitions.ListAppCompetitionsAsync(org.Id, ct);
+        // Anyone can open this page, so it reads the schedule only (never a game's state) and tracks nothing.
+        var list = await competitions.ListAppCompetitionsReadOnlyAsync(org.Id, ct);
         var names = new Dictionary<string, string>();
         foreach (var team in list.SelectMany(c => c.Teams).Select(t => t.SeasonTeam).OfType<SeasonTeam>())
         {

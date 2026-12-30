@@ -194,7 +194,10 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.Equal(HttpStatusCode.OK, on.StatusCode);
 
         // Anyone sees the table and the scores, with the teams' names; the old address is gone.
-        var page = (await anonymous.GetFromJsonAsync<PublicOrganizationDto>(Page(slug.ToUpperInvariant()), Json))!;
+        var response = await anonymous.GetAsync(Page(slug.ToUpperInvariant()));
+        // Shared in a group chat it is opened by many at once: browsers and the edge keep it for a minute.
+        Assert.Equal(TimeSpan.FromSeconds(60), response.Headers.CacheControl?.MaxAge);
+        var page = (await response.Content.ReadFromJsonAsync<PublicOrganizationDto>(Json))!;
         Assert.Equal((team.Name, slug), (page.Name, page.Slug));
         var shown = Assert.Single(page.Leagues);
         Assert.Equal(league.Id, shown.Id);
