@@ -99,6 +99,12 @@ internal sealed class SeasonService(
         }
 
         var club = await people.GetClubAsync(organizationId, request.ClubId, ct) ?? throw new NotFoundException(nameof(Club), request.ClubId);
+        if (club.AppRef is not null)
+        {
+            // Any member may rename the app's saved teams, so they must not become part of a season the admins run.
+            throw new InvalidStateException("The app's saved teams play in the app's leagues, not in seasons.");
+        }
+
         if ((await seasons.ListTeamsAsync(seasonId, ct)).Any(t => t.ClubId == club.Id))
         {
             throw new ConflictException("This team is already in the season.");

@@ -26,6 +26,15 @@ public sealed class ClientErrorTests(PickupApiFactory factory) : IClassFixture<P
         Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.BadRequest), (huge.StatusCode, empty.StatusCode));
     }
 
+    [Theory]
+    [InlineData("/join/Zq3-secret-token", "/join/:id")]
+    [InlineData("/rsvp/another-secret?x=1", "/rsvp/:id")]
+    [InlineData("/nights/n1/summary", "/nights/:id/summary")]
+    [InlineData("/Secret-Token-At-Root", "/*")]
+    [InlineData(null, "/")]
+    public void TheLogGetsTheRouteTemplateNeverALinksToken(string? path, string logged) =>
+        Assert.Equal(logged, ClientErrorsController.Template(path));
+
     [Fact]
     public void AReportStaysOnOneLogLine()
     {

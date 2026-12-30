@@ -28,9 +28,19 @@ public interface IPeopleRepository
     /// <summary>Every club of the organization, removed ones included (tracked): mirrored names must not clash.</summary>
     Task<IReadOnlyList<Club>> ListAllClubsTrackedAsync(Guid organizationId, CancellationToken ct);
 
+    /// <summary>Of <paramref name="clubIds"/>, the clubs a season team still refers to.</summary>
+    Task<IReadOnlyList<Guid>> ReferencedClubIdsAsync(IReadOnlyCollection<Guid> clubIds, CancellationToken ct);
+
+    /// <summary>Of <paramref name="playerIds"/>, the players a roster, game event, minutes line or award still refers to.</summary>
+    Task<IReadOnlyList<Guid>> ReferencedPlayerIdsAsync(IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
+
     void Add(Player player);
 
     void Add(Club club);
+
+    void Remove(Player player);
+
+    void Remove(Club club);
 }
 
 public interface ISeasonRepository
@@ -81,6 +91,9 @@ public interface ICompetitionRepository
     /// </summary>
     Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct);
 
+    /// <summary>How many app competitions the team has in seasons that are not closed.</summary>
+    Task<int> CountAppCompetitionsAsync(Guid organizationId, CancellationToken ct);
+
     /// <summary>One app competition by its app id, loaded like <see cref="ListAppCompetitionsAsync"/>.</summary>
     Task<Competition?> GetAppCompetitionAsync(Guid organizationId, string appRef, CancellationToken ct);
 
@@ -114,4 +127,11 @@ public interface ICompetitionRepository
 
     /// <summary>A competition's result history, newest first, with each change's user loaded.</summary>
     Task<IReadOnlyList<FixtureResultChange>> ListResultChangesAsync(Guid competitionId, int limit, CancellationToken ct);
+
+    /// <summary>The fixture's game state, tracked, or null before the recorder's first save.</summary>
+    Task<FixtureGameState?> GetGameStateAsync(Guid fixtureId, CancellationToken ct);
+
+    void Add(FixtureGameState state);
+
+    void Remove(FixtureGameState state);
 }
