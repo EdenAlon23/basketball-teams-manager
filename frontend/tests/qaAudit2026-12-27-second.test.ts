@@ -91,6 +91,7 @@ class FakeServer {
   role: Role = 'Owner'
   member = true
   sessionOver = false
+  down = false
   links: PlayerLink[] = []
   recorders: GameRecorder[] = []
   /** Refuses a save the way the API does for what this member may not change. */
@@ -106,6 +107,7 @@ class FakeServer {
   handle = async (url: string, init: RequestInit = {}): Promise<Response> => {
     const method = init.method ?? 'GET'
     const [path = '', query = ''] = url.split('?')
+    if (this.down) return reply(503)
     if (path.endsWith('/health')) return reply(200)
     if (this.sessionOver) return reply(401)
     if (path.endsWith('/organizations/mine')) return reply(200, this.mine())
@@ -290,10 +292,15 @@ describe('sync with the server', () => {
     const theirs = JSON.stringify({ state: { activeTeamId: 'B' } })
     memory.set(ACCOUNT_KEY, theirs)
     memory.set(DATA_KEY, 'the data of team B')
+    server.down = true
     rename('עוד נגיעה')
     expect(memory.get(DATA_KEY)).toBe('the data of team B')
     listeners.get('storage')!({ key: ACCOUNT_KEY, newValue: theirs })
-    await settle()
+    await vi.advanceTimersByTimeAsync(20_000)
+    // Without a connection the edit exists only in this tab: reloading now would lose it.
+    expect(reload).not.toHaveBeenCalled()
+    server.down = false
+    await vi.advanceTimersByTimeAsync(20_000)
     expect(server.data().players[0]!.name).toBe('עוד נגיעה')
     expect(reload).toHaveBeenCalledOnce()
     expect(memory.get(ACCOUNT_KEY)).toBe(theirs)

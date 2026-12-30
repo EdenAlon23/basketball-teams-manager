@@ -718,9 +718,17 @@ export function forgetDeletedAccount(): void {
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
 }
 
-/** Another tab opened another team (or signed in or out): save what this one still has, then start over from it. */
-function startOver(): void {
-  void flush().finally(() => window.location.reload())
+const LEAVE_RETRY_MS = 5000
+
+/**
+ * Another tab opened another team (or signed in or out): save what this one still has, then start over from it.
+ * This tab no longer writes to the device, so what could not be saved exists only here: it stays open and tries
+ * again until it is saved, and only then reloads.
+ */
+async function startOver(): Promise<void> {
+  await flush().catch(() => undefined)
+  if (get().dirty) setTimeout(() => void startOver(), LEAVE_RETRY_MS)
+  else window.location.reload()
 }
 
 /**
@@ -765,7 +773,7 @@ export async function startSync(): Promise<void> {
   useData.subscribe((now, before) => markDirty(onlyClockMoved(now, before)))
   usePhotos.subscribe(() => markDirty(false))
 
-  onStorageLost(startOver)
+  onStorageLost(() => void startOver())
   window.addEventListener('storage', watchOtherTabs)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
