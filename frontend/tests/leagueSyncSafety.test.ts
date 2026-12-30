@@ -135,6 +135,42 @@ describe('a league made while the list loads', () => {
   })
 })
 
+describe('a corrected final game read while this phone changes a league', () => {
+  it('is not marked as loaded when the read is dropped, so the next refresh fetches it', async () => {
+    const old = { ...game('g', 't1', 't2', 4, 2), status: 'final' as const }
+    const fixed = { ...game('g', 't1', 't2', 6, 2), status: 'final' as const }
+    const finalDto = (finishedAt: number) => ({
+      ...dto('L', 'g', 'live'),
+      fixtures: [{ ...dto('L', 'g', 'live').fixtures[0], status: 'final', finishedAt, homeScore: 4, awayScore: 2 }],
+    })
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    let gameReads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') return json(dto('NEW', null, 'scheduled'))
+        if (url.endsWith('/leagues')) return json([finalDto(2), dto('NEW', null, 'scheduled')])
+        gameReads++
+        if (gameReads === 1) await gate
+        return json({ fixtureId: 'f1', gameId: 'g', game: fixed, homeScore: 4, awayScore: 2, eventCount: 0 })
+      }),
+    )
+    useData.setState({ leagues: [league('L', 'g')], games: [old] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: { g: baseOf(old) }, finals: { g: 1 } })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    const refresh = refreshLeagues()
+    await vi.waitFor(() => expect(gameReads).toBe(1))
+    const { id: _id, fixtures: _f, createdAt: _c, ...input } = league('NEW', null)
+    await createLeague({ ...input, shotClockSec: 0, groupCount: 0, advance: 2, legs: 1, playoffSize: 0 } as never)
+    release()
+    await refresh
+    await vi.waitFor(() => expect(gameReads).toBe(2))
+    await vi.waitFor(() => expect(useData.getState().games.find((x) => x.id === 'g')?.events).toHaveLength(4))
+    expect(useLeagueSync.getState().finals).toEqual({ g: 2 })
+  })
+})
+
 describe('a deleted account', () => {
   it("leaves no league or league game of the team on the device", () => {
     const g = live('g')
