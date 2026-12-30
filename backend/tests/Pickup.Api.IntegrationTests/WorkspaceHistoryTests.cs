@@ -4,12 +4,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 using Pickup.Core.Dtos;
 using Pickup.Core.Entities;
 using Pickup.Core.Enums;
+using Pickup.Data.Persistence;
 
 namespace Pickup.Api.IntegrationTests;
 
@@ -255,7 +257,7 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
         Assert.Equal("שלישיסל", Assert.Single(clubs).Name);
 
-        // A rename follows; a player who left disappears from the list (the row stays for league history).
+        // A rename follows; a player who left disappears (the row is kept only while league history refers to it).
         var ids = players.ToDictionary(p => p.FullName, p => p.Id);
         await PutAsync(owner, team, 1, """{"players":[{"id":"p1","name":"רועי","position":"PG"}],"teams":[]}""");
         players = (await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!;
@@ -279,6 +281,45 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
 
         var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
         Assert.Equal(["א", "ב"], clubs.Select(c => c.Name).Order());
+    }
+
+    [Fact]
+    public async Task TheAppsSavedTeamsAndPlayersAreChangedOnlyThroughTheApp()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """
+            {"players":[{"id":"p1","name":"רוי","position":"PG"}],"teams":[{"id":"t1","name":"הכתומים","color":"orange","saved":true,"playerIds":["p1"]}]}
+            """);
+        var club = Assert.Single((await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!);
+        var player = Assert.Single((await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!);
+
+        // Any member may rename a saved team in the app, so the admin-only API must not edit it or put it in a season.
+        var rename = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/clubs/{club.Id}", new UpsertClubRequest("אחר", "blue"), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rename.StatusCode);
+        var edit = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/players/{player.Id}",
+            new UpsertPlayerRequest("אחר", null, Position.C, null), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, edit.StatusCode);
+        var season = await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons",
+            new CreateSeasonRequest("Winter 2027", new DateOnly(2027, 1, 1), null), Json)).Content.ReadFromJsonAsync<SeasonDto>(Json);
+        var add = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{season!.Id}/teams", new AddSeasonTeamRequest(club.Id), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, add.StatusCode);
+    }
+
+    [Fact]
+    public async Task RecordsThatLeaveTheDocumentAreDeletedWhenNoHistoryNeedsThem()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        // Each save replaces every id: without clean-up every save would leave rows behind for good.
+        for (var version = 0; version < 5; version++)
+        {
+            await PutAsync(owner, team, version,
+                $$"""{"players":[{"id":"p{{version}}","name":"רוי","position":"PG"}],"teams":[{"id":"t{{version}}","name":"הכתומים","saved":true}]}""");
+        }
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+        Assert.Equal(["p4"], await db.Players.Where(p => p.OrganizationId == team.Id).Select(p => p.AppRef).ToListAsync());
+        Assert.Equal(["t4"], await db.Clubs.Where(c => c.OrganizationId == team.Id).Select(c => c.AppRef).ToListAsync());
     }
 
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";

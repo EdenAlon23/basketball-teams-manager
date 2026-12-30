@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore.Migrations;
+﻿using System;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
@@ -17,23 +18,34 @@ namespace Pickup.Data.Migrations
                 maxLength: 64,
                 nullable: true);
 
-            migrationBuilder.AddColumn<string>(
-                name: "GameState",
-                table: "fixtures",
-                type: "jsonb",
-                nullable: true);
+            migrationBuilder.CreateTable(
+                name: "fixture_game_states",
+                columns: table => new
+                {
+                    FixtureId = table.Column<Guid>(type: "uuid", nullable: false),
+                    State = table.Column<string>(type: "jsonb", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_fixture_game_states", x => x.FixtureId);
+                    table.ForeignKey(
+                        name: "FK_fixture_game_states_fixtures_FixtureId",
+                        column: x => x.FixtureId,
+                        principalTable: "fixtures",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropTable(
+                name: "fixture_game_states");
+
             migrationBuilder.DropColumn(
                 name: "PlayerRef",
                 table: "game_events");
-
-            migrationBuilder.DropColumn(
-                name: "GameState",
-                table: "fixtures");
         }
     }
 }
