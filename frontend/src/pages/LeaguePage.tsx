@@ -22,6 +22,7 @@ import {
   type TableRow,
 } from '../domain/league'
 import { boxScore } from '../domain/stats'
+import { signed } from '../utils/format'
 import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, type PeriodCount, type PlayoffSize, type Team } from '../models'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
@@ -226,7 +227,7 @@ function StandingsTable({
                   <td className="px-2 py-2.5 text-center">{r.played}</td>
                   <td className="px-2 py-2.5 text-center font-bold">{r.wins}</td>
                   <td className="px-2 py-2.5 text-center">{r.losses}</td>
-                  <td className={`px-3 py-2.5 text-center ${diff > 0 ? 'text-good' : diff < 0 ? 'text-bad' : ''}`}>{diff > 0 ? `+${diff}` : diff}</td>
+                  <td className={`px-3 py-2.5 text-center ${diff > 0 ? 'text-good' : diff < 0 ? 'text-bad' : ''}`}>{signed(diff)}</td>
                 </tr>
               )
             })}
