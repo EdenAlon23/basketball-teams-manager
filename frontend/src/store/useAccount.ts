@@ -367,6 +367,7 @@ async function loadTeams(preferred: string | null, carryLocal: boolean): Promise
     // The team this device had open is gone (a manager removed this member, say): its unsaved changes can never
     // be saved, so drop them with its data instead of blocking sign-out forever.
     if (known !== null) {
+      resetLeagueSync()
       clearDevice()
       set({ activeTeamId: null, version: 0, dirty: false, pendingChoice: null, links: [], sync: 'idle' })
     } else set({ activeTeamId: null })
@@ -505,6 +506,9 @@ export function updateUser(user: api.AccountUser): void {
 
 /** After the account was deleted on the server: nothing to save any more, just clear this device. */
 export function forgetDeletedAccount(): void {
+  // Leagues first: otherwise clearing keeps the server's leagues and their games on the device, as it does when
+  // the device only reloads its team.
+  resetLeagueSync()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
 }
