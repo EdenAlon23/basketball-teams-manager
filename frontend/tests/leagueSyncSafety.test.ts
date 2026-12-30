@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Game, League } from '../src/models'
-import { baseOf, connectLeagueSync, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
+import { baseOf, connectLeagueSync, createLeague, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
 import { forgetDeletedAccount, useAccount } from '../src/store/useAccount'
 import { useData } from '../src/store/useData'
 import { game } from './helpers/games'
@@ -101,6 +101,37 @@ describe('leaving a team while its leagues load', () => {
     await refresh
     expect(useData.getState().leagues).toEqual([])
     expect(useData.getState().games).toEqual([])
+  })
+})
+
+describe('a league made while the list loads', () => {
+  it('is not wiped by the older list: the list is read again', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    let lists = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') return json(dto('NEW', null, 'scheduled'))
+        lists++
+        if (lists === 1) {
+          await gate
+          return json([dto('L', null, 'scheduled')])
+        }
+        return json([dto('L', null, 'scheduled'), dto('NEW', null, 'scheduled')])
+      }),
+    )
+    useData.setState({ leagues: [], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {}, finals: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    const refresh = refreshLeagues()
+    await vi.waitFor(() => expect(lists).toBe(1))
+    const { id: _id, fixtures: _f, createdAt: _c, ...input } = league('NEW', null)
+    await createLeague({ ...input, shotClockSec: 0, groupCount: 0, advance: 2, legs: 1, playoffSize: 0 } as never)
+    release()
+    await refresh
+    await vi.waitFor(() => expect(lists).toBe(2))
+    await vi.waitFor(() => expect(useData.getState().leagues.map((l) => l.id).sort()).toEqual(['L', 'NEW']))
   })
 })
 
