@@ -351,19 +351,28 @@ export async function refreshLeagues(): Promise<void> {
     if (!useData.getState().leagues.every((l) => known.has(l.id))) return
     setMode(teamId, 'server')
   }
-  const games = await loadGames(teamId, dtos, gen)
+  const { games, finals } = await loadGames(teamId, dtos)
   // The device may have left the team while the games loaded.
   if (!isCurrent(teamId, gen)) return
   // This phone changed a league since the list was read: the list is older than the screen, so read it again.
+  // The games it loaded are dropped too, so they are not marked as loaded: the next read fetches them again.
   if (localChanges !== changes) {
     void refreshLeagues()
     return
   }
+  if (Object.keys(finals).length > 0) sync.setState((st) => ({ finals: { ...st.finals, ...finals } }))
   applyServer(leagues, games)
 }
 
-/** The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in another state. */
-async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[], gen: number): Promise<Map<Id, Game>> {
+/**
+ * The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in
+ * another state. finals: the finish time of each final game read, for the caller to record once it puts the games
+ * on the device (recording it earlier would make a dropped read look loaded).
+ */
+async function loadGames(
+  teamId: string,
+  dtos: leagueApi.AppLeagueDto[],
+): Promise<{ games: Map<Id, Game>; finals: Record<Id, number | null> }> {
   const { games } = useData.getState()
   const { bases, finals = {} } = sync.getState()
   const out = new Map<Id, Game>()
@@ -383,8 +392,7 @@ async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[], gen: nu
       }
     }
   }
-  if (Object.keys(loaded).length > 0 && isCurrent(teamId, gen)) sync.setState((st) => ({ finals: { ...st.finals, ...loaded } }))
-  return out
+  return { games: out, finals: loaded }
 }
 
 /** This phone finished a game itself: the server's finish time is the one it has. */
