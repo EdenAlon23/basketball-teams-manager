@@ -33,7 +33,11 @@ public interface IWorkspaceService
     /// Moves the leagues still saved inside every team's data into the competition tables (stage 5, once at
     /// startup). A copy of each team's data is kept first, so it can be put back. Returns what could not move.
     /// </summary>
-    Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(CancellationToken ct);
+    /// <summary>The teams whose data still holds leagues (stage 5's move at startup).</summary>
+    Task<IReadOnlyList<Guid>> ListTeamsWithLeaguesAsync(CancellationToken ct);
+
+    /// <summary>Moves one team's leagues out of its data, all at once or not at all. The startup runs it per team, each in its own scope.</summary>
+    Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(Guid organizationId, CancellationToken ct);
 }
 
 internal sealed class WorkspaceService(
@@ -134,17 +138,20 @@ internal sealed class WorkspaceService(
         return await ToDtoAsync(workspace, ct);
     }
 
-    public async Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(CancellationToken ct)
-    {
-        var problems = new List<string>();
-        foreach (var organizationId in await workspaces.ListWithLeaguesAsync(ct))
-        {
-            var workspace = await workspaces.GetAsync(organizationId, ct);
-            if (workspace is null)
-            {
-                continue;
-            }
+    public Task<IReadOnlyList<Guid>> ListTeamsWithLeaguesAsync(CancellationToken ct) => workspaces.ListWithLeaguesAsync(ct);
 
+    public async Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(Guid organizationId, CancellationToken ct)
+    {
+        var workspace = await workspaces.GetAsync(organizationId, ct);
+        if (workspace is null)
+        {
+            return [];
+        }
+
+        using var document = JsonDocument.Parse(workspace.Data);
+        IReadOnlyList<string> problems = [];
+        await unitOfWork.InTransactionAsync(async () =>
+        {
             await KeepCopyAsync(workspace, force: true, ct);
 
             // A new version, so every phone loads the data without its leagues and takes them from the server.
@@ -152,19 +159,14 @@ internal sealed class WorkspaceService(
             workspace.UpdatedAt = clock.UtcNow;
             workspace.UpdatedByUserId = null;
             workspace.UpdatedByName = LeagueMoveName;
-            using var document = JsonDocument.Parse(workspace.Data);
 
             // Data last saved before players and saved teams had rows of their own gets them first, so the leagues
             // point at the real teams and their events at the real players.
-            await unitOfWork.InTransactionAsync(async () =>
-            {
-                await MirrorAsync(organizationId, document.RootElement, ct);
-                await unitOfWork.SaveChangesAsync(ct);
-            }, ct);
-            problems.AddRange((await MoveLeaguesAsync(workspace, document.RootElement, mayCreate: true, ct)).Select(p => $"Team {organizationId}: {p}"));
+            await MirrorAsync(organizationId, document.RootElement, ct);
             await unitOfWork.SaveChangesAsync(ct);
-        }
-
+            problems = [.. (await MoveLeaguesAsync(workspace, document.RootElement, mayCreate: true, ct)).Select(p => $"Team {organizationId}: {p}")];
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return problems;
     }
 
