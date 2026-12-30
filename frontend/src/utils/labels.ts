@@ -11,9 +11,10 @@ export const POSITION_LABEL: Record<Position, string> = {
 export const FORMAT_LABEL: Record<GameFormat, string> = {
   '1v1': '1 על 1',
   '2v2': '2 על 2',
-  '3v3': '3X3',
+  // The trailing right-to-left mark keeps "5X5 · 10" in reading order; without it the number jumps before the format.
+  '3v3': '3X3\u200F',
   '4v4': '4 על 4',
-  '5v5': '5X5',
+  '5v5': '5X5\u200F',
 }
 
 export const SCORING_LABEL: Record<ScoringSystem, string> = {

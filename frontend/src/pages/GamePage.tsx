@@ -4,6 +4,7 @@ import { Avatar } from '../components/Avatar'
 import { LineupSetup } from '../components/LineupSetup'
 import { RecorderGate } from '../components/RecorderGate'
 import { RecordingContext } from '../components/recordingContext'
+import { ConfirmButton } from '../components/ConfirmButton'
 import { Confetti } from '../components/Confetti'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
@@ -21,7 +22,7 @@ import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stat
 import type { Game, Id, Side, StatKind } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import { useData } from '../store/useData'
-import { clock, minutes } from '../utils/format'
+import { clock, minutes, scoreText, signed } from '../utils/format'
 import { STAT_LABEL, TEAM_BG, TEAM_ON, TEAM_TEXT } from '../utils/labels'
 import { sounds } from '../utils/sound'
 
@@ -34,7 +35,17 @@ export function GamePage() {
   const { id = '' } = useParams()
   const game = useData((s) => s.games.find((g) => g.id === id))
   const leagueId = useData((s) => s.leagues.find((l) => l.fixtures.some((f) => f.gameId === id))?.id)
-  if (!game) return <Empty title="המשחק לא נמצא" />
+  if (!game)
+    return (
+      <div className="mx-auto max-w-xl px-4 pt-6">
+        <Empty title="המשחק לא נמצא" page>
+          <p className="text-muted">ייתכן שהוא נמחק, או ששייך לקבוצה אחרת.</p>
+          <Link to="/nights" className="btn btn-primary">
+            לכל המפגשים
+          </Link>
+        </Empty>
+      </div>
+    )
   const backTo = game.nightId ? `/nights/${game.nightId}` : leagueId ? `/leagues/${leagueId}` : '/'
   return (
     <RecorderGate game={game} backTo={backTo}>
@@ -207,7 +218,10 @@ function LiveGame({ game }: { game: Game }) {
   const backTo = game.nightId ? `/nights/${game.nightId}` : leagueId ? `/leagues/${leagueId}` : '/'
 
   return (
-    <div className="court-glow min-h-dvh pb-8">
+    <div className={`court-glow min-h-dvh ${selected ? 'pb-64' : 'pb-8'}`}>
+      <h1 className="sr-only">
+        {game.home.name} נגד {game.away.name}
+      </h1>
       {celebrate && <Confetti />}
       {/* top bar */}
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 pt-3">
@@ -250,7 +264,7 @@ function LiveGame({ game }: { game: Game }) {
             ))}
             <div className="order-2 flex flex-col items-center gap-1 px-1">
               <span className={`led text-3xl md:text-5xl ${hasClock && periodLeft < 60 && !final ? 'text-bad' : ''}`}>
-                {hasClock ? clock(periodLeft, true) : clock(elapsed)}
+                {final ? 'סופי' : hasClock ? clock(periodLeft, true) : clock(elapsed)}
               </span>
               {periods > 1 && hasClock && (
                 <span className="text-xs font-bold text-muted" aria-live="polite">
@@ -315,8 +329,8 @@ function LiveGame({ game }: { game: Game }) {
       </section>
 
       {/* tabs */}
-      <div className="mx-auto mt-4 max-w-5xl px-3">
-        <div role="tablist" className="mb-4 grid grid-cols-3 gap-1 rounded-full border border-line bg-panel p-1">
+      <div className="mx-auto mt-3 max-w-5xl px-3 md:mt-4">
+        <div role="tablist" className="mb-3 md:mb-4 grid grid-cols-3 gap-1 rounded-full border border-line bg-panel p-1">
           {(
             [
               ['record', final ? 'סיכום' : 'רישום'],
@@ -346,21 +360,24 @@ function LiveGame({ game }: { game: Game }) {
           </p>
         )}
         {tab === 'record' && !final && (
-          <div className="grid gap-4 md:grid-cols-2">
+          // Both teams side by side on a phone too: the next basket is as likely to be the other team's, and nobody
+          // should have to scroll for it mid-play.
+          <div className="grid grid-cols-2 gap-2 md:gap-4">
             {(['home', 'away'] as const).map((side) => (
-              <section key={side} className="card p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <h2 className={`font-bold ${TEAM_TEXT[game[side].color]}`}>{game[side].name}</h2>
+              <section key={side} className="card p-2 md:p-3">
+                <div className="mb-2 flex items-center justify-between gap-1">
+                  <h2 className={`truncate px-1 font-bold ${TEAM_TEXT[game[side].color]}`}>{game[side].name}</h2>
                   <button
                     type="button"
                     aria-pressed={selected?.side === side && selected.playerId === null}
                     onClick={() => setSelected({ side, playerId: null })}
-                    className="chip text-xs"
+                    aria-label={`נקודה לקבוצה: ${game[side].name}`}
+                    className="chip min-h-11 shrink-0 px-2.5 text-xs md:px-3"
                   >
-                    נקודה לקבוצה
+                    <span className="hidden md:inline">נקודה</span> לקבוצה
                   </button>
                 </div>
-                <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                <ul className="grid gap-1.5 md:grid-cols-3 md:gap-2 lg:grid-cols-4">
                   {game[side].playerIds
                     .filter((pid) => game.onCourt.includes(pid))
                     .map((pid) => {
@@ -373,14 +390,16 @@ function LiveGame({ game }: { game: Game }) {
                             type="button"
                             aria-pressed={isSel}
                             onClick={() => setSelected(isSel ? null : { side, playerId: pid })}
-                            className={`relative flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${isSel ? `scale-105 border-ball ${TEAM_BG[game[side].color]} ${TEAM_ON[game[side].color]}` : 'border-line bg-panel-2'}`}
+                            className={`relative flex min-h-12 w-full items-center gap-2 rounded-xl border px-2 py-1 text-start transition md:flex-col md:gap-1 md:p-2 md:text-center ${isSel ? `scale-[1.03] border-ball ${TEAM_BG[game[side].color]} ${TEAM_ON[game[side].color]}` : 'border-line bg-panel-2'}`}
                           >
-                            <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} color={game[side].color} />
-                            <span className="w-full truncate text-center text-sm font-semibold">{map.get(pid)?.name ?? 'לשעבר'}</span>
-                            <span className="text-xs tabular-nums opacity-80">
-                              {line?.pts ?? 0} נק' · {line?.fouls ?? 0} עב'
+                            <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} color={game[side].color} size="sm" />
+                            <span className="grid min-w-0 flex-1 md:w-full">
+                              <span className="truncate text-sm font-semibold">{map.get(pid)?.name ?? 'לשעבר'}</span>
+                              <span className="text-xs whitespace-nowrap tabular-nums opacity-80">
+                                {line?.pts ?? 0} נק' · {line?.fouls ?? 0} עב'
+                              </span>
                             </span>
-                            {fouledOut && <span className="absolute -top-2 rounded-full bg-bad px-1.5 text-[11px] font-bold text-ink">בחוץ</span>}
+                            {fouledOut && <span className="absolute end-1 -top-2 rounded-full bg-bad px-1.5 text-[11px] font-bold text-ink">בחוץ</span>}
                           </button>
                         </li>
                       )
@@ -395,8 +414,9 @@ function LiveGame({ game }: { game: Game }) {
         {tab === 'record' && final && (
           <section className="card p-5 text-center">
             <p className="text-muted">תוצאה סופית</p>
-            <p className="text-3xl font-black">
-              {winner ? `${game[winner].name} ניצחו` : 'תיקו'} {box.score.home}-{box.score.away}
+            <p className="text-3xl font-black">{winner ? `${game[winner].name} ניצחו` : 'תיקו'}</p>
+            <p className="led mt-1 text-3xl whitespace-nowrap">
+              {scoreText(Math.max(box.score.home, box.score.away), Math.min(box.score.home, box.score.away))}
             </p>
             {gameMvp && (
               <div className="mt-4 flex items-center justify-center gap-3">
@@ -419,19 +439,20 @@ function LiveGame({ game }: { game: Game }) {
                   סיכום המפגש
                 </Link>
               )}
-              <button
-                type="button"
+              <ConfirmButton
+                label="מחיקת המשחק"
+                title="למחוק את המשחק?"
+                body="התוצאה וכל הסטטיסטיקות של המשחק יימחקו לכל הקבוצה. אי אפשר לבטל."
+                confirmLabel="מחיקה"
                 className="btn btn-ghost text-bad"
-                onClick={() => {
+                onConfirm={() => {
                   if (!removeGame(game.id)) {
                     toast(LATER_GAME_LOCK)
                     return
                   }
                   navigate(backTo)
                 }}
-              >
-                מחיקת המשחק
-              </button>
+              />
             </div>
           </section>
         )}
@@ -462,7 +483,7 @@ function LiveGame({ game }: { game: Game }) {
                   className="btn btn-primary min-h-14 text-2xl font-black"
                   onClick={() => record(selected.side, selected.playerId, k)}
                 >
-                  +{pointsFor(k, game.scoring)}
+                  {signed(pointsFor(k, game.scoring))}
                   <span className="text-xs font-medium">{k === 'made1' ? 'עונשין' : k === 'made3' ? 'מחוץ לקשת' : ''}</span>
                 </button>
               ))}
@@ -590,8 +611,8 @@ function Bench({ game, side, names, onSub }: { game: Game; side: Side; names: Ma
   const bench = game[side].playerIds.filter((pid) => !game.onCourt.includes(pid))
   const onCourt = game[side].playerIds.length - bench.length
   return (
-    <div className="mt-3 border-t border-line pt-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="mt-2 border-t border-line pt-2 md:mt-3 md:pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted">
           במגרש {onCourt}/{playersPerSide(game.format)} · ספסל {bench.length}
         </span>
@@ -602,7 +623,7 @@ function Bench({ game, side, names, onSub }: { game: Game; side: Side; names: Ma
         )}
       </div>
       {bench.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label="ספסל">
+        <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="ספסל">
           {bench.map((pid) => (
             <li key={pid}>
               <button type="button" className="chip min-h-10 text-xs opacity-80" onClick={() => onSub(pid)}>

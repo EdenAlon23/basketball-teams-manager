@@ -55,7 +55,7 @@ export function TeamsPage() {
                 <ul className="mb-3 flex flex-wrap gap-2">
                   {t.playerIds.map((pid) => (
                     <li key={pid} className="flex items-center gap-1 rounded-full bg-panel-2 py-0.5 pe-3 ps-0.5 text-sm">
-                      <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} size="sm" />
+                      <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} size="sm" color={t.color} />
                       {map.get(pid)?.name ?? 'לשעבר'}
                     </li>
                   ))}
@@ -164,12 +164,7 @@ export function TeamEditor({
               const on = ids.includes(p.id)
               return (
                 <li key={p.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
-                    className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 ${on ? 'border-ball bg-ball/15' : 'border-line opacity-60'}`}
-                  >
+                  <button type="button" aria-pressed={on} onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])} className="pick">
                     <Avatar playerId={p.id} name={p.name} size="sm" />
                     <span className="text-sm">{p.name}</span>
                   </button>
