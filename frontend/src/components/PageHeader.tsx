@@ -12,10 +12,12 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   )
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+/** `page`: the message is the whole screen ("not found"), so its title is the page's heading. */
+export function Empty({ title, page = false, children }: { title: string; page?: boolean; children?: ReactNode }) {
+  const Title = page ? 'h1' : 'p'
   return (
     <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
-      <p className="text-lg font-bold">{title}</p>
+      <Title className="text-lg font-bold">{title}</Title>
       {children}
     </div>
   )
