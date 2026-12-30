@@ -723,11 +723,11 @@ const LEAVE_RETRY_MS = 5000
 /**
  * Another tab opened another team (or signed in or out): save what this one still has, then start over from it.
  * This tab no longer writes to the device, so what could not be saved exists only here: it stays open and tries
- * again until it is saved, and only then reloads.
+ * again until it is saved, and only then reloads. Once this person's session is over there is nothing to wait for.
  */
 async function startOver(): Promise<void> {
   await flush().catch(() => undefined)
-  if (get().dirty) setTimeout(() => void startOver(), LEAVE_RETRY_MS)
+  if (get().dirty && get().user) setTimeout(() => void startOver(), LEAVE_RETRY_MS)
   else window.location.reload()
 }
 

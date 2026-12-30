@@ -3,7 +3,7 @@ import { clockStep } from '../src/domain/clock'
 import { mergeData, type MergeBase } from '../src/domain/merge'
 import { syncBaseOf } from '../src/domain/syncBase'
 import type { AppData, Game } from '../src/models'
-import type { GameRecorder, MyTeam, PlayerLink, Role, Workspace } from '../src/services/api'
+import { restoreSession, type GameRecorder, type MyTeam, type PlayerLink, type Role, type Workspace } from '../src/services/api'
 import { buildDemoData } from '../src/services/demo'
 import { deletePlayer, photoFingerprint, pull, pushNow, signIn, startSync, useAccount, useSyncBase } from '../src/store/useAccount'
 import { ACCOUNT_KEY, DATA_KEY } from '../src/store/deviceStorage'
@@ -92,6 +92,9 @@ class FakeServer {
   member = true
   sessionOver = false
   down = false
+  /** Whose refresh cookie the browser holds, and whether the access token ran out. */
+  cookieOf: typeof user | null = null
+  tokenOver = false
   links: PlayerLink[] = []
   recorders: GameRecorder[] = []
   /** Refuses a save the way the API does for what this member may not change. */
@@ -110,6 +113,11 @@ class FakeServer {
     if (this.down) return reply(503)
     if (path.endsWith('/health')) return reply(200)
     if (this.sessionOver) return reply(401)
+    if (path.endsWith('/auth/refresh')) {
+      this.tokenOver = false
+      return this.cookieOf ? reply(200, { accessToken: 'new', user: this.cookieOf }) : reply(401)
+    }
+    if (this.tokenOver) return reply(401)
     if (path.endsWith('/organizations/mine')) return reply(200, this.mine())
     if (!this.member) return reply(404)
     if (path.endsWith('/recorders')) return reply(200, this.recorders)
@@ -170,6 +178,12 @@ const freshDevice = (): void => {
 describe('sync with the server', () => {
   const rename = (name: string, at = 0) => useData.getState().upsertPlayer({ ...useData.getState().players[at]!, name })
   const live = (events: Game['events'] = [], elapsedSec = 5): Game => ({ ...clone(buildDemoData().games[0]!), id: 'live', status: 'live', endedAt: null, events, elapsedSec })
+
+  /** Signs in the way the app does at start, from the refresh cookie. */
+  const startAs = async (who: typeof user) => {
+    expect((await restoreSession())?.id).toBe(who.id)
+    await signIn(who)
+  }
 
   beforeEach(async () => {
     vi.useFakeTimers()
@@ -269,6 +283,23 @@ describe('sync with the server', () => {
     expect(server.links).toEqual([])
     expect(useAccount.getState().links).toEqual([])
     expect(useData.getState().players.some((p) => p.id === id)).toBe(false)
+  })
+
+  it('a session renewed as the same person goes on; as someone who signed in on another tab it never saves under their name', async () => {
+    server.cookieOf = user
+    await startAs(user)
+    server.tokenOver = true
+    rename('אותו אדם')
+    await pushNow()
+    expect(server.data().players[0]!.name).toBe('אותו אדם')
+
+    server.cookieOf = { ...user, id: 'someone-else' }
+    server.tokenOver = true
+    rename('לא בשם של אחר')
+    await pushNow()
+    await pushNow()
+    expect(server.data().players[0]!.name).toBe('אותו אדם')
+    expect(useAccount.getState()).toMatchObject({ user: null, status: 'anonymous', dirty: true })
   })
 
   // ---- two tabs of one browser. The last of them stops this module from writing, so it stays last. ----
