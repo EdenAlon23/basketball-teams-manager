@@ -1,6 +1,8 @@
 // Night summary as shareable text (WhatsApp-friendly) and as a 1080x1350 image card drawn on canvas.
 // Canvas instead of an HTML-to-image library: no dependency, and the output is identical on every phone.
 
+import { signed } from '../utils/format'
+
 export interface SummaryData {
   title: string
   date: string
@@ -22,7 +24,7 @@ export function summaryText(s: SummaryData): string {
     s.mvp ? `⭐ MVP: ${s.mvp.name} · ${s.mvp.line}` : '',
     '',
     'טבלה:',
-    ...s.standings.map((r, i) => `${i + 1}. ${r.name} ${r.wins}-${r.losses} (${r.diff > 0 ? '+' : ''}${r.diff})`),
+    ...s.standings.map((r, i) => `${i + 1}. ${r.name} ${r.wins}-${r.losses} (${signed(r.diff)})`),
     '',
     'מובילים:',
     ...s.leaders.map((l) => `• ${l.label}: ${l.name} (${l.value})`),
@@ -128,7 +130,7 @@ export async function summaryImage(s: SummaryData): Promise<Blob> {
     ctx.textAlign = 'right'
     ctx.fillText(`${i + 1}. ${r.name}`, W - 80, y + 40)
     ctx.textAlign = 'left'
-    ctx.fillText(`${r.wins}-${r.losses}  (${r.diff > 0 ? '+' : ''}${r.diff})`, 80, y + 40)
+    ctx.fillText(`${r.wins}-${r.losses}  (${signed(r.diff)})`, 80, y + 40)
     y += 56
   }
 

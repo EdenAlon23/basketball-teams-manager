@@ -3,6 +3,9 @@ import {
   COMPETITION_KINDS,
   GAME_FORMATS,
   MAX_BIO_LENGTH,
+  MAX_ELAPSED_SEC,
+  MAX_GAME_EVENTS,
+  MAX_TEAM_PLAYERS,
   MAX_TRAIT_LENGTH,
   MAX_TRAITS,
   MAX_STRENGTHS,
@@ -27,7 +30,7 @@ const side = z.object({
   teamId: id,
   name,
   color: z.enum(TEAM_COLORS),
-  playerIds: z.array(id).max(30),
+  playerIds: z.array(id).max(MAX_TEAM_PLAYERS),
 })
 
 export const teamDataSchema = z.object({
@@ -56,7 +59,7 @@ export const teamDataSchema = z.object({
         id,
         name,
         color: z.enum(TEAM_COLORS),
-        playerIds: z.array(id).max(30),
+        playerIds: z.array(id).max(MAX_TEAM_PLAYERS),
         saved: z.boolean(),
         createdAt: z.number(),
       }),
@@ -102,7 +105,7 @@ export const teamDataSchema = z.object({
           .min(0)
           .max(4 * 3600),
         targetScore: z.number().int().min(1).max(200).nullable(),
-        elapsedSec: z.number().min(0).max(36000),
+        elapsedSec: z.number().min(0).max(MAX_ELAPSED_SEC),
         secondsPlayed: z.record(id, z.number().min(0)),
         onCourt: z.array(id).max(30),
         lineupSet: z.boolean().optional(),
@@ -119,7 +122,7 @@ export const teamDataSchema = z.object({
               createdAt: z.number(),
             }),
           )
-          .max(2000),
+          .max(MAX_GAME_EVENTS),
         status: z.enum(['ready', 'live', 'final']),
         startedAt: z.number().nullable(),
         endedAt: z.number().nullable(),

@@ -45,6 +45,9 @@ public sealed class TeamWorkspaceSnapshot
 
     public string SavedByName { get; set; } = string.Empty;
 
+    /// <summary>Who that was. Null once the account is deleted, and in copies from before this was kept (those have no name either).</summary>
+    public Guid? SavedByUserId { get; set; }
+
     /// <summary>When the copy was taken (it is replaced by a newer version at that time).</summary>
     public DateTimeOffset TakenAt { get; set; }
 }
@@ -59,6 +62,12 @@ public sealed class TeamPlayerPhoto
     public const int MaxLength = 200_000;
 
     public const string Prefix = "data:image/jpeg;base64,";
+
+    /// <summary>At most one photo per player a team can have (the data document allows 500 players).</summary>
+    public const int MaxPerTeam = 500;
+
+    /// <summary>All of a team's photos together: 500 typical photos of ~40 KB fit, a few big ones too.</summary>
+    public const long MaxTotalLength = 25_000_000;
 
     public Guid OrganizationId { get; set; }
 

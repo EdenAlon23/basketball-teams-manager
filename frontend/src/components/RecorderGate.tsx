@@ -5,16 +5,19 @@ import type { Game } from '../models'
 import * as api from '../services/api'
 import { activeTeam, pull, useAccount, usePermissions } from '../store/useAccount'
 import { friendlyError } from '../utils/accountValidation'
+import { isTemporary } from '../utils/retry'
 import { Icon } from './Icon'
 
 const HEARTBEAT_MS = 30_000
 const WATCH_MS = 5_000
+const RECONNECT_MS = 15_000
 
-type RecorderState = { kind: 'off' } | { kind: 'loading' } | { kind: 'free' } | { kind: 'mine' } | { kind: 'other'; name: string }
+type RecorderState = { kind: 'off' } | { kind: 'loading' } | { kind: 'free' } | { kind: 'mine' } | { kind: 'offline' } | { kind: 'other'; name: string }
 
 /**
  * One recorder per game. Before scoring, someone says "I'm recording"; everyone else watches the score update
- * live and cannot tap the controls. Device-only use (no account) and finished games skip all of this.
+ * live and cannot tap the controls. A gym without reception is common, so when the server can't be reached the
+ * person may record anyway: the game is kept on the phone, and the hold is taken once the connection is back. Device-only use (no account) and finished games skip all of this.
  */
 export function RecorderGate({ game, backTo, children }: { game: Game; backTo: string; children: ReactNode }) {
   const team = useAccount(activeTeam)
@@ -23,6 +26,7 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
   const enabled = team !== null && me !== null && game.status !== 'final'
   const [state, setState] = useState<RecorderState>({ kind: enabled ? 'loading' : 'off' })
   const [error, setError] = useState<string | null>(null)
+  const [noServer, setNoServer] = useState(false)
   const teamId = team?.id ?? null
   const mine = useRef(false)
 
@@ -43,12 +47,28 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
   useEffect(() => {
     if (!enabled || !teamId) return
     if (state.kind === 'mine') {
-      const t = window.setInterval(() => void api.claimRecorder(teamId, game.id).catch(() => void refresh()), HEARTBEAT_MS)
+      const t = window.setInterval(() => void api.claimRecorder(teamId, game.id).catch(() => refresh()).catch(() => undefined), HEARTBEAT_MS)
+      return () => window.clearInterval(t)
+    }
+    if (state.kind === 'offline') {
+      const t = window.setInterval(() => {
+        api
+          .claimRecorder(teamId, game.id)
+          .then(() => {
+            mine.current = true
+            setState({ kind: 'mine' })
+            void pull()
+          })
+          // Someone else took it meanwhile: show who. Still no connection: keep recording on the phone.
+          .catch((e: unknown) => (e instanceof api.ApiError && e.status === 409 ? refresh() : undefined))
+          .catch(() => undefined)
+      }, RECONNECT_MS)
       return () => window.clearInterval(t)
     }
     if (state.kind === 'other' || state.kind === 'free') {
       const t = window.setInterval(() => {
-        void pull()
+        // Links between members and players don't change while a game is watched; the score does.
+        void pull({ links: false })
         void refresh().catch(() => undefined)
       }, WATCH_MS)
       return () => window.clearInterval(t)
@@ -67,13 +87,15 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
   const claim = async (force: boolean) => {
     if (!teamId) return
     setError(null)
+    setNoServer(false)
     try {
       await api.claimRecorder(teamId, game.id, force)
       mine.current = true
       setState({ kind: 'mine' })
       await pull()
     } catch (e) {
-      if (e instanceof api.ApiError && e.status === 409) await refresh()
+      if (e instanceof api.ApiError && e.status === 409) await refresh().catch(() => undefined)
+      else if (e instanceof api.ApiError && isTemporary(e.status)) setNoServer(true)
       else setError(e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'לא הצלחנו. נסו שוב.')
     }
   }
@@ -86,7 +108,8 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
   }
 
   if (!enabled || state.kind === 'off') return children
-  const watching = state.kind !== 'mine'
+  const recording = state.kind === 'mine' || state.kind === 'offline'
+  const watching = !recording
   return (
     <>
       {/* Recording: a slim bar above the game, never over the scoring buttons at the bottom. */}
@@ -100,11 +123,18 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
           </p>
         </div>
       )}
+      {state.kind === 'offline' && (
+        <div className="mx-auto flex max-w-5xl justify-center px-3 pt-2">
+          <p className="flex items-center gap-2 rounded-full border border-ball/50 bg-panel/95 px-4 py-1.5 text-sm" role="status">
+            <span className="size-2 rounded-full bg-ball" aria-hidden="true" /> רושמים בלי חיבור. המשחק נשמר בטלפון ויעלה לבד.
+          </p>
+        </div>
+      )}
       <div inert={watching} aria-hidden={watching || undefined} className={watching ? 'pointer-events-none select-none pb-64' : ''}>
         {children}
       </div>
       {createPortal(
-        state.kind === 'mine' ? null : (
+        recording ? null : (
           <div className="fixed inset-x-0 bottom-0 z-50 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" role="dialog" aria-label="מי רושם את המשחק">
             <div className="card mx-auto grid max-w-md gap-3 border-ball/50 p-4 shadow-2xl">
               {state.kind === 'loading' ? (
@@ -127,6 +157,14 @@ export function RecorderGate({ game, backTo, children }: { game: Game; backTo: s
                     </button>
                   )}
                 </>
+              )}
+              {noServer && (
+                <div role="alert" className="grid gap-2 text-sm">
+                  <p>אין כרגע חיבור לשרת. אפשר לרשום בטלפון הזה, והמשחק יעלה כשהחיבור יחזור. ודאו שאף אחד אחר לא רושם את אותו משחק.</p>
+                  <button type="button" className="btn" onClick={() => setState({ kind: 'offline' })}>
+                    לרשום בלי חיבור
+                  </button>
+                </div>
               )}
               {error && (
                 <p role="alert" className="text-sm text-bad">

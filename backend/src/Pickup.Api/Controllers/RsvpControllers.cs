@@ -50,7 +50,7 @@ public sealed class RsvpController(IRsvpService rsvps) : ControllerBase
 {
     /// <summary>Open to anyone with the link; counts only, never names, so a forwarded link leaks no one.</summary>
     [AllowAnonymous]
-    [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.LinkRateLimitPolicy)]
     [HttpGet]
     [ProducesResponseType<RsvpPreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]

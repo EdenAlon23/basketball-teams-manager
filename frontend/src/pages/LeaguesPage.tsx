@@ -153,7 +153,7 @@ function CompetitionCard({
   const body = (
     <>
       <div className="mb-2 flex items-start justify-between gap-2">
-        <h3 className="text-lg font-bold">{s.name}</h3>
+        <h2 className="text-lg font-bold">{s.name}</h2>
         <span className="chip shrink-0">{KIND_LABEL[s.kind]}</span>
       </div>
       <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
