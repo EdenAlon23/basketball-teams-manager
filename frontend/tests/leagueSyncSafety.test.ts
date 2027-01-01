@@ -209,6 +209,35 @@ describe('many games in play', () => {
     expect(reads).toBe(2 * MAX_GAME_READS_PER_REFRESH)
   })
 
+  it('take turns with fixtures that never load, so those cannot hold every refresh', async () => {
+    // Four early fixtures a member started without a recording, then one real game.
+    const fixtures = Array.from({ length: 5 }, (_, i) => ({ ...dto('L', `g${i}`, 'live').fixtures[0], id: `f${i}`, gameId: `g${i}` }))
+    const reads: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/leagues')) return json([{ ...dto('L', null, 'live'), fixtures }])
+        const id = url.match(/fixtures\/f(\d+)/)![1]
+        reads.push(id)
+        const game = id === '4' ? live('g4') : null
+        return json({ fixtureId: `f${id}`, gameId: `g${id}`, game, homeScore: 0, awayScore: 0, eventCount: 0 })
+      }),
+    )
+    useData.setState({ leagues: [], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {}, finals: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await refreshLeagues()
+      vi.setSystemTime(Date.now() + 61_000)
+      await refreshLeagues()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(reads).toContain('4')
+    expect(useData.getState().games.some((g) => g.id === 'g4')).toBe(true)
+  })
+
   it('stop being read once the API says too many requests', async () => {
     let reads = 0
     vi.stubGlobal(
