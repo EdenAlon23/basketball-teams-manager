@@ -418,6 +418,32 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task AMemberCannotReplaceAnAdminsForfeitOnceTheNextRoundStarted()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(4);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("cup", ["t1", "t2", "t3", "t4"]));
+
+        // The admin awards one semifinal through the season screens; the other is played and the final starts.
+        var season = Assert.Single((await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!);
+        var competition = Assert.Single((await owner.GetFromJsonAsync<List<CompetitionDto>>($"/api/v1/organizations/{team.Id}/seasons/{season.Id}/competitions", Json))!);
+        var semi = (await owner.GetFromJsonAsync<List<FixtureDto>>($"/api/v1/organizations/{team.Id}/competitions/{competition.Id}/fixtures", Json))!
+            .First(f => f.HomeTeamId is not null && f.AwayTeamId is not null);
+        var forfeit = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/fixtures/{semi.Id}/forfeit", new ForfeitRequest(semi.HomeTeamId!.Value), Json);
+        Assert.Equal(HttpStatusCode.OK, forfeit.StatusCode);
+        league = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!;
+        var awarded = league.Fixtures.Single(f => f.Round == 1 && f.Status == "final");
+        var other = league.Fixtures.Single(f => f.Round == 1 && f.Id != awarded.Id);
+        league = await PlayAsync(owner, team, league, other.Id, 12, 10);
+        await StartAsync(owner, team, league, league.Fixtures.Single(f => f.Round == 2).Id);
+
+        var overwrite = await player.PutAsJsonAsync($"{Url(team)}/{league.Id}/fixtures/{awarded.Id}/result", new AppFixtureResultRequest(awarded.AwayScore!.Value, awarded.HomeScore!.Value), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, overwrite.StatusCode);
+        var after = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!.Fixtures.Single(f => f.Id == awarded.Id);
+        Assert.Equal((awarded.HomeScore, awarded.AwayScore), (after.HomeScore, after.AwayScore));
+    }
+
+    [Fact]
     public async Task AClosedSeasonsCompetitionsNoLongerChange()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(2);
