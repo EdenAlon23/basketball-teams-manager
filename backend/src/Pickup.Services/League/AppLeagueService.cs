@@ -58,6 +58,15 @@ public interface IAppLeagueService
     /// </summary>
     /// <returns>The data without the moved leagues (null when nothing moved), and why any league could not move.</returns>
     Task<LeagueImportResult> ImportFromTeamDataAsync(Guid organizationId, System.Text.Json.JsonElement document, bool mayCreate, CancellationToken ct);
+
+    /// <summary>
+    /// The data a member who may not make leagues saves: without any league they added or changed that the server
+    /// does not have (null when there is none). A league already on the server stays, for the move to take out with
+    /// its games, and so does one the stored data already held as it is. Run before the data is saved, so no
+    /// league of theirs is ever stored for a later move (the one at startup may make leagues) to pick up.
+    /// </summary>
+    Task<System.Text.Json.JsonElement?> WithoutLeaguesOnlyManagersAddAsync(
+        Guid organizationId, System.Text.Json.JsonElement document, System.Text.Json.JsonElement? stored, CancellationToken ct);
 }
 
 internal sealed partial class AppLeagueService(
