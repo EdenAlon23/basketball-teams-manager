@@ -103,6 +103,7 @@ internal sealed class WorkspaceService(
         if (workspace is not null)
         {
             await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => sentPhotos?.GetValueOrDefault(r), ct);
+            await EnsureNoRemovedPlayerBroughtBackAsync(caller, workspace.Data, request.Data, ct);
         }
 
         if (sentPhotos is not null)
@@ -577,6 +578,39 @@ internal sealed class WorkspaceService(
             {
                 throw new ForbiddenException("Only a coach can change a player's level.");
             }
+        }
+    }
+
+    /// <summary>
+    /// A player that left the document can come back under its old id only through a team manager when it is
+    /// someone's approved player, or when league history still keeps its row (the row would take the new details,
+    /// and every roster and game that shows it would show them). Below that, a member adds players under new ids.
+    /// </summary>
+    private async Task EnsureNoRemovedPlayerBroughtBackAsync(Membership caller, string oldJson, JsonElement next, CancellationToken ct)
+    {
+        if (caller.Role >= RemoveLinkedPlayerRole)
+        {
+            return;
+        }
+
+        using var old = JsonDocument.Parse(oldJson);
+        var before = PlayersById(old.RootElement);
+        var added = PlayersById(next).Keys.Where(id => !before.ContainsKey(id)).ToHashSet(StringComparer.Ordinal);
+        if (added.Count == 0)
+        {
+            return;
+        }
+
+        var owner = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
+            .FirstOrDefault(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId && added.Contains(m.PlayerRef));
+        if (owner is not null)
+        {
+            throw new ForbiddenException($"Only a team manager can bring back {owner.FullName}'s player.");
+        }
+
+        if ((await people.ListMirroredPlayersAsync(caller.OrganizationId, ct)).Any(p => p.RemovedAt is not null && added.Contains(p.AppRef!)))
+        {
+            throw new ForbiddenException("Only a team manager can bring back a removed player. Add them as a new player instead.");
         }
     }
 

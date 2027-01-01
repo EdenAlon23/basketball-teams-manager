@@ -365,6 +365,44 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         Assert.Equal(["t4"], await db.Clubs.Where(c => c.OrganizationId == team.Id).Select(c => c.AppRef).ToListAsync());
     }
 
+    [Fact]
+    public async Task AMemberCannotBringBackARemovedPlayerUnderItsOldId()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"players":[{"id":"p1","name":"אבי"},{"id":"p2","name":"רוי"}]}""");
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        var (b, _) = await JoinAsync(owner, team, OrgRole.Player, "בני");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+
+        // A manager removes both cards; p2's row stays, as league history that refers to it would keep it.
+        var v = (await owner.GetFromJsonAsync<WorkspaceDto>(Url(team), Json))!.Version;
+        await PutAsync(owner, team, v, """{"players":[]}""");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            db.Players.Add(new Player { Id = Guid.CreateVersion7(), OrganizationId = team.Id, AppRef = "p2", FullName = "רוי", RemovedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        // Another member sends them back under their old ids with other details: refused, and nothing changes.
+        foreach (var forged in new[] { """{"players":[{"id":"p1","name":"מזויף"}]}""", """{"players":[{"id":"p2","name":"מזויף"}]}""" })
+        {
+            var save = await b.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(v + 1, TeamDocs.Complete(forged)), Json);
+            Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            Assert.Equal("רוי", (await db.Players.SingleAsync(p => p.OrganizationId == team.Id && p.AppRef == "p2")).FullName);
+        }
+
+        // A new player under a new id is fine, and a team manager may restore the old one.
+        await PutAsync(b, team, v + 1, """{"players":[{"id":"p3","name":"חדש"}]}""");
+        await PutAsync(owner, team, v + 2, """{"players":[{"id":"p3","name":"חדש"},{"id":"p2","name":"רוי"}]}""");
+    }
+
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";
 
     private static Task SaveAsync(HttpClient client, MyOrganizationDto team, long baseVersion, string title) =>
