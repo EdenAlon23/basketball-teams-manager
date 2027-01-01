@@ -73,6 +73,13 @@ export const MAX_BIO_LENGTH = 120
 export const TEAM_COLORS = ['orange', 'blue', 'red', 'green', 'purple', 'yellow', 'white', 'black'] as const
 export type TeamColor = (typeof TEAM_COLORS)[number]
 
+/** The most players one team can hold (the saved data refuses more). */
+export const MAX_TEAM_PLAYERS = 30
+
+/** A game's limits in the saved data: ten hours on the clock, and far more events than any game has. */
+export const MAX_ELAPSED_SEC = 36_000
+export const MAX_GAME_EVENTS = 2000
+
 export interface Team {
   id: Id
   name: string

@@ -35,7 +35,14 @@ export function PlayerPage() {
 
   const log = useMemo(() => playerGameLog(games, id), [games, id])
 
-  if (!player) return <Empty title="השחקן לא נמצא" />
+  if (!player)
+    return (
+      <Empty title="השחקן לא נמצא" page>
+        <Link to="/players" className="btn btn-primary">
+          לכל השחקנים
+        </Link>
+      </Empty>
+    )
 
   const l = t?.line
   const g = t?.games ?? 0

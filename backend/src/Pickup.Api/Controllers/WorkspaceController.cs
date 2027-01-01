@@ -16,12 +16,16 @@ public sealed class WorkspaceController(IWorkspaceService workspaces) : Controll
 {
     private const long MaxRequestBytes = TeamWorkspace.MaxBytes + (64 * 1024);
 
-    /// <summary>The latest saved data and its version (0 when nothing was saved yet).</summary>
+    /// <summary>
+    /// The latest saved data and its version (0 when nothing was saved yet). With <c>since</c>, the version the caller
+    /// has, the data is left out when it is still the latest.
+    /// </summary>
     [HttpGet]
     [ProducesResponseType<WorkspaceDto>(StatusCodes.Status200OK)]
-    public Task<WorkspaceDto> Get(Guid organizationId, CancellationToken ct) => workspaces.GetAsync(User.GetUserId(), organizationId, ct);
+    public Task<WorkspaceDto> Get(Guid organizationId, [FromQuery] long? since, CancellationToken ct) =>
+        workspaces.GetAsync(User.GetUserId(), organizationId, since, ct);
 
-    /// <summary>Saves the data. Refused with 409 when another device saved after BaseVersion.</summary>
+    /// <summary>Saves the data and answers with the new version only. Refused with 409 when another device saved after BaseVersion.</summary>
     [HttpPut]
     [RequestSizeLimit(MaxRequestBytes)]
     [ProducesResponseType<WorkspaceDto>(StatusCodes.Status200OK)]

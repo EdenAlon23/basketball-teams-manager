@@ -77,7 +77,7 @@ export function StatsPage() {
       <PageHeader title="סטטיסטיקות" subtitle={`${games.filter((g) => g.status === 'final').length} משחקים · ${totals.length} שחקנים`} />
 
       <section className="card mb-6 p-5">
-        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="מדד">
+        <div className="chip-row mb-3" role="group" aria-label="מדד">
           {METRICS.map((m) => (
             <button key={m.key} type="button" className="chip" aria-pressed={metric === m.key} onClick={() => setMetric(m.key)}>
               {m.label}
@@ -107,7 +107,7 @@ export function StatsPage() {
             <li key={t.playerId}>
               <Link
                 to={`/players/${t.playerId}`}
-                className="grid grid-cols-[1.5rem_auto_minmax(0,8rem)_1fr_3.5rem] items-center gap-3 rounded-xl p-1 hover:bg-panel-2"
+                className="grid grid-cols-[1.5rem_auto_minmax(0,5.5rem)_1fr_3rem] items-center gap-2 sm:grid-cols-[1.5rem_auto_minmax(0,8rem)_1fr_3.5rem] sm:gap-3 rounded-xl p-1 hover:bg-panel-2"
               >
                 <span className={`text-center font-black ${i < 3 ? 'text-ball' : 'text-muted'}`}>{i + 1}</span>
                 <Avatar playerId={t.playerId} name={map.get(t.playerId)?.name ?? '?'} size="sm" />

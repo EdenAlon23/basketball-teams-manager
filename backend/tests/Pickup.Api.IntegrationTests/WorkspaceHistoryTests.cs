@@ -181,6 +181,49 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task ATeamsPhotosStayWithinTheirLimitAndPhotosOfNoSavedPlayerGiveWayFirst()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var players = string.Join(",", Enumerable.Range(0, 130).Select(i => $$"""{"id":"p{{i}}"}"""));
+        await PutAsync(owner, team, 0, $$"""{"players":[{{players}}]}""");
+        var big = "data:image/jpeg;base64," + new string('A', TeamPlayerPhoto.MaxLength - 23);
+        var fit = (int)(TeamPlayerPhoto.MaxTotalLength / TeamPlayerPhoto.MaxLength);
+
+        // Photos sent for players that were never saved fill the room...
+        for (var i = 0; i < fit; i++)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"ghost{i}", big)).StatusCode);
+        }
+
+        // ...and give way to the photos of the team's real players.
+        for (var i = 0; i < fit; i++)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"p{i}", big)).StatusCode);
+        }
+
+        var photos = (await LoadAsync(owner, team)).GetProperty("photos");
+        Assert.DoesNotContain(photos.EnumerateObject(), p => p.Name.StartsWith("ghost", StringComparison.Ordinal));
+        Assert.Equal(fit, photos.EnumerateObject().Count());
+
+        // Once the real players' photos fill it, one more is refused, while replacing one still works.
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, $"p{fit}", big)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, "ghost", "data:image/jpeg;base64,small")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, "p0", "data:image/jpeg;base64,small")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"p{fit}", "data:image/jpeg;base64,small")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ASaveFromAnOlderAppCannotCarryMorePhotosThanATeamKeeps()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var photos = string.Join(",", Enumerable.Range(0, TeamPlayerPhoto.MaxPerTeam + 1).Select(i => $$"""
+            "p{{i}}":"data:image/jpeg;base64,x"
+            """));
+        var response = await owner.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(0, TeamDocs.Complete("{\"photos\":{" + photos + "}}")), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task OnlyAPlayersOwnerChangesTheirPhoto()
     {
         var (owner, team) = await SignUpTeamAsync(NewClient());
