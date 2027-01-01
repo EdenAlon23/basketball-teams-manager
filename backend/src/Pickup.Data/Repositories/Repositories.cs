@@ -56,15 +56,27 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
     public async Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct) =>
         await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId).ToListAsync(ct);
 
-    public Task<int> CountPhotosAsync(Guid organizationId, CancellationToken ct) =>
-        db.TeamPlayerPhotos.CountAsync(p => p.OrganizationId == organizationId, ct);
-
     public Task<TeamPlayerPhoto?> GetPhotoAsync(Guid organizationId, string playerRef, CancellationToken ct) =>
         db.TeamPlayerPhotos.FirstOrDefaultAsync(p => p.OrganizationId == organizationId && p.PlayerRef == playerRef, ct);
 
     public void AddPhoto(TeamPlayerPhoto photo) => db.TeamPlayerPhotos.Add(photo);
 
     public void RemovePhoto(TeamPlayerPhoto photo) => db.TeamPlayerPhotos.Remove(photo);
+
+    public async Task<(int Count, long Length)> PhotoUsageAsync(Guid organizationId, CancellationToken ct)
+    {
+        var usage = await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId)
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Length = g.Sum(p => (long)p.DataUrl.Length) })
+            .FirstOrDefaultAsync(ct);
+        return usage is null ? (0, 0) : (usage.Count, usage.Length);
+    }
+
+    public async Task<IReadOnlyList<string>> ListPhotoRefsAsync(Guid organizationId, CancellationToken ct) =>
+        await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId).Select(p => p.PlayerRef).ToListAsync(ct);
+
+    public Task DeletePhotosAsync(Guid organizationId, IReadOnlyCollection<string> playerRefs, CancellationToken ct) =>
+        db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId && playerRefs.Contains(p.PlayerRef)).ExecuteDeleteAsync(ct);
 }
 
 internal sealed class GameRecorderRepository(PickupDbContext db) : IGameRecorderRepository

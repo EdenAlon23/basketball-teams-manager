@@ -106,11 +106,6 @@ internal sealed class WorkspaceService(
 
         if (sentPhotos is not null)
         {
-            if (sentPhotos.Count > TeamPlayerPhoto.MaxPerTeam)
-            {
-                throw Invalid("photos", $"A team can keep up to {TeamPlayerPhoto.MaxPerTeam} photos.");
-            }
-
             ApplyPhotos(organizationId, photos, sentPhotos);
         }
 
@@ -168,6 +163,11 @@ internal sealed class WorkspaceService(
         }
 
         var photo = await workspaces.GetPhotoAsync(organizationId, playerRef, ct);
+        if (dataUrl is not null)
+        {
+            await EnsurePhotoRoomAsync(organizationId, workspace, playerRef, photo is null ? 0 : photo.DataUrl.Length, dataUrl.Length, ct);
+        }
+
         if (dataUrl is null)
         {
             if (photo is not null)
@@ -177,12 +177,6 @@ internal sealed class WorkspaceService(
         }
         else if (photo is null)
         {
-            // Any id is accepted (a new player's photo goes up before the player), so the number has to be bounded.
-            if (await workspaces.CountPhotosAsync(organizationId, ct) >= TeamPlayerPhoto.MaxPerTeam)
-            {
-                throw Invalid("dataUrl", $"A team can keep up to {TeamPlayerPhoto.MaxPerTeam} photos.");
-            }
-
             workspaces.AddPhoto(new TeamPlayerPhoto { OrganizationId = organizationId, PlayerRef = playerRef, DataUrl = dataUrl, UpdatedAt = clock.UtcNow });
         }
         else if (photo.DataUrl != dataUrl)
@@ -195,6 +189,40 @@ internal sealed class WorkspaceService(
     }
 
     private const string PhotosProperty = "photos";
+
+    /// <summary>
+    /// A team's photos are bounded in number and total size, so loading them with the team's data stays cheap. Photos
+    /// of players no longer in the saved data (a player removed, or a photo sent for a player never saved) give way
+    /// first; a photo for a player not saved yet still counts, so it cannot grow the set past the limit either.
+    /// </summary>
+    private async Task EnsurePhotoRoomAsync(Guid organizationId, TeamWorkspace? workspace, string playerRef, int replacedLength, int newLength, CancellationToken ct)
+    {
+        var (count, length) = await workspaces.PhotoUsageAsync(organizationId, ct);
+        bool Fits() => (replacedLength > 0 || count < TeamPlayerPhoto.MaxPerTeam) && length - replacedLength + newLength <= TeamPlayerPhoto.MaxTotalLength;
+        if (Fits())
+        {
+            return;
+        }
+
+        var saved = new HashSet<string>(StringComparer.Ordinal);
+        if (workspace is not null)
+        {
+            using var doc = JsonDocument.Parse(workspace.Data);
+            saved.UnionWith(PlayersById(doc.RootElement).Keys);
+        }
+
+        var orphans = (await workspaces.ListPhotoRefsAsync(organizationId, ct)).Where(r => r != playerRef && !saved.Contains(r)).ToList();
+        if (orphans.Count > 0)
+        {
+            await workspaces.DeletePhotosAsync(organizationId, orphans, ct);
+            (count, length) = await workspaces.PhotoUsageAsync(organizationId, ct);
+        }
+
+        if (!Fits())
+        {
+            throw Invalid("dataUrl", $"A team keeps at most {TeamPlayerPhoto.MaxPerTeam} photos of {TeamPlayerPhoto.MaxTotalLength / 1_000_000} MB in all.");
+        }
+    }
 
     private static bool IsPhoto(string value) =>
         value.Length <= TeamPlayerPhoto.MaxLength && value.StartsWith(TeamPlayerPhoto.Prefix, StringComparison.Ordinal);
@@ -210,6 +238,11 @@ internal sealed class WorkspaceService(
             }
 
             map[p.Name] = p.Value.GetString()!;
+        }
+
+        if (map.Count > TeamPlayerPhoto.MaxPerTeam || map.Values.Sum(v => (long)v.Length) > TeamPlayerPhoto.MaxTotalLength)
+        {
+            throw Invalid("photos", $"A team keeps at most {TeamPlayerPhoto.MaxPerTeam} photos of {TeamPlayerPhoto.MaxTotalLength / 1_000_000} MB in all.");
         }
 
         return map;
