@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -226,6 +227,26 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         Assert.False(doc.TryGetProperty("leagues", out _));
         // Their games stay in the data as ordinary games, so players' stats keep them.
         Assert.Equal(data.Doc.GetProperty("games").GetArrayLength(), doc.GetProperty("games").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task APlayersLeagueTheImportCannotReadIsNotStoredForTheStartupMove()
+    {
+        var data = Case();
+        var (owner, team) = await SignUpTeamAsync();
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(0, TeamDocs.Complete("{}")), Json)).StatusCode);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+
+        // "1e0" is a valid JSON number the import cannot read as a whole number; the database would store it as 1.
+        var raw = data.Doc.GetRawText();
+        var odd = Regex.Replace(raw, "\"legs\":\\s*1\\b", "\"legs\":1e0");
+        Assert.NotEqual(raw, odd);
+        var save = await player.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(1, JsonElement.Parse(odd)), Json);
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        Assert.False((await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Data!.Value.TryGetProperty("leagues", out _));
+
+        await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
+        Assert.Empty((await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!);
     }
 
     [Theory]

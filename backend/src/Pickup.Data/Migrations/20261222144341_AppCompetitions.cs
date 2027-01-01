@@ -11,6 +11,13 @@ namespace Pickup.Data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.AddColumn<bool>(
+                name: "AppManaged",
+                table: "seasons",
+                type: "boolean",
+                nullable: false,
+                defaultValue: false);
+
             migrationBuilder.DropIndex(
                 name: "IX_competitions_SeasonId",
                 table: "competitions");
@@ -120,6 +127,10 @@ namespace Pickup.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropColumn(
+                name: "AppManaged",
+                table: "seasons");
+
             migrationBuilder.DropTable(
                 name: "competition_teams");
 
