@@ -116,3 +116,21 @@ public sealed record AppLeagueDto(
     int Periods,
     int? ShotClockSec,
     AppLeagueStandingsDto Standings);
+
+// ---- A league game on the server (stage 3): its events are rows, sent one by one or in a batch with their own ids,
+// so a phone can resend after a lost answer or an offline stretch without anything counting twice.
+
+/// <param name="Side">"home" or "away".</param>
+/// <param name="PlayerId">The player's app id, or null for a team event.</param>
+/// <param name="Kind">The app's stat words: made1, made2, made3, miss2, miss3, reb, ast, stl, blk, tov, foul.</param>
+/// <param name="CreatedAt">Milliseconds since 1970, from the phone.</param>
+public sealed record AppGameEventDto(string Id, string Side, string? PlayerId, string Kind, int AtSec, long CreatedAt);
+
+public sealed record AddAppGameEventsRequest(IReadOnlyList<AppGameEventDto> Events);
+
+/// <param name="State">The app's game without its events: sides, clock, minutes, on court, status.</param>
+public sealed record SaveAppGameStateRequest(System.Text.Json.JsonElement State);
+
+/// <summary>A league game as the server keeps it: the app's game (state plus events) and the score its events add up to.</summary>
+/// <param name="Game">The app's Game, events included; null before the recorder first sent its state.</param>
+public sealed record AppLeagueGameDto(string FixtureId, string? GameId, System.Text.Json.JsonElement? Game, int HomeScore, int AwayScore, int EventCount);

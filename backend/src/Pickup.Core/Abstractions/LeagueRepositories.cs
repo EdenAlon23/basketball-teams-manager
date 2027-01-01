@@ -113,4 +113,21 @@ public interface ICompetitionRepository
     void AddRange(IEnumerable<Fixture> fixtures);
 
     void RemoveRange(IEnumerable<Fixture> fixtures);
+
+    /// <summary>A fixture's game events in the order they happened (tracked).</summary>
+    Task<IReadOnlyList<GameEvent>> ListEventsAsync(Guid fixtureId, CancellationToken ct);
+
+    /// <summary>Which of these event ids are already taken by another fixture's events.</summary>
+    Task<IReadOnlyList<Guid>> EventIdsElsewhereAsync(Guid fixtureId, IReadOnlyCollection<Guid> ids, CancellationToken ct);
+
+    void AddEvents(IEnumerable<GameEvent> events);
+
+    void RemoveEvent(GameEvent gameEvent);
+
+    /// <summary>The fixture's game state, tracked, or null before the recorder's first save.</summary>
+    Task<FixtureGameState?> GetGameStateAsync(Guid fixtureId, CancellationToken ct);
+
+    void Add(FixtureGameState state);
+
+    void Remove(FixtureGameState state);
 }

@@ -14,7 +14,7 @@ namespace Pickup.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/v1/organizations/{orgId:guid}/leagues")]
-public sealed class AppLeaguesController(IAppLeagueService leagues) : ControllerBase
+public sealed class AppLeaguesController(IAppLeagueService leagues, IAppLeagueGameService games) : ControllerBase
 {
     [HttpGet]
     public Task<IReadOnlyList<AppLeagueDto>> List(Guid orgId, CancellationToken ct) => leagues.ListAsync(User.GetUserId(), orgId, ct);
@@ -59,4 +59,26 @@ public sealed class AppLeaguesController(IAppLeagueService leagues) : Controller
     [HttpDelete("{leagueId}/fixtures/{fixtureId}/game")]
     public Task<AppLeagueDto> Unlink(Guid orgId, string leagueId, string fixtureId, CancellationToken ct) =>
         leagues.UnlinkGameAsync(User.GetUserId(), orgId, leagueId, fixtureId, ct);
+
+    // ---- the game itself (stage 3): state and events from the recorder's phone ----
+
+    [HttpGet("{leagueId}/fixtures/{fixtureId}/game")]
+    public Task<AppLeagueGameDto> Game(Guid orgId, string leagueId, string fixtureId, CancellationToken ct) =>
+        games.GetAsync(User.GetUserId(), orgId, leagueId, fixtureId, ct);
+
+    [HttpPut("{leagueId}/fixtures/{fixtureId}/game/state")]
+    public Task<AppLeagueGameDto> SaveState(Guid orgId, string leagueId, string fixtureId, SaveAppGameStateRequest request, CancellationToken ct) =>
+        games.SaveStateAsync(User.GetUserId(), orgId, leagueId, fixtureId, request, ct);
+
+    [HttpPost("{leagueId}/fixtures/{fixtureId}/game/events")]
+    public Task<AppLeagueGameDto> AddEvents(Guid orgId, string leagueId, string fixtureId, AddAppGameEventsRequest request, CancellationToken ct) =>
+        games.AddEventsAsync(User.GetUserId(), orgId, leagueId, fixtureId, request, ct);
+
+    [HttpDelete("{leagueId}/fixtures/{fixtureId}/game/events/{eventId}")]
+    public Task<AppLeagueGameDto> RemoveEvent(Guid orgId, string leagueId, string fixtureId, string eventId, CancellationToken ct) =>
+        games.RemoveEventAsync(User.GetUserId(), orgId, leagueId, fixtureId, eventId, ct);
+
+    [HttpPost("{leagueId}/fixtures/{fixtureId}/game/finish")]
+    public Task<AppLeagueDto> Finish(Guid orgId, string leagueId, string fixtureId, CancellationToken ct) =>
+        leagues.FinishGameAsync(User.GetUserId(), orgId, leagueId, fixtureId, ct);
 }
