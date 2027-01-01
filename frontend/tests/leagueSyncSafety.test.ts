@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Game, League } from '../src/models'
-import { baseOf, connectLeagueSync, createLeague, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
+import { baseOf, connectLeagueSync, createLeague, MAX_GAME_READS_PER_REFRESH, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
 import { forgetDeletedAccount, useAccount } from '../src/store/useAccount'
 import { useData } from '../src/store/useData'
 import { game } from './helpers/games'
@@ -49,7 +49,9 @@ const league = (id: string, gameId: string | null): League => ({
 const dto = (id: string, gameId: string | null, status: 'scheduled' | 'live') => ({
   ...league(id, gameId),
   shotClockSec: null,
-  fixtures: [{ id: 'f1', stage: 'regular', round: 1, homeTeamId: 't1', awayTeamId: 't2', gameId, group: null, slot: 0, status, homeScore: null, awayScore: null }],
+  fixtures: [
+    { id: 'f1', stage: 'regular', round: 1, homeTeamId: 't1', awayTeamId: 't2', gameId, group: null, slot: 0, status, homeScore: null, awayScore: null },
+  ],
 })
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -68,7 +70,10 @@ describe('the league cache on the device', () => {
       },
       removeItem: () => undefined,
     })
-    vi.stubGlobal('fetch', vi.fn(async () => json([dto('L', null, 'scheduled')])))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json([dto('L', null, 'scheduled')])),
+    )
     useData.setState({ leagues: [], games: [] })
     connectLeagueSync(() => ({ teamId: 'T' }))
     await refreshLeagues()
@@ -131,7 +136,14 @@ describe('a league made while the list loads', () => {
     release()
     await refresh
     await vi.waitFor(() => expect(lists).toBe(2))
-    await vi.waitFor(() => expect(useData.getState().leagues.map((l) => l.id).sort()).toEqual(['L', 'NEW']))
+    await vi.waitFor(() =>
+      expect(
+        useData
+          .getState()
+          .leagues.map((l) => l.id)
+          .sort(),
+      ).toEqual(['L', 'NEW']),
+    )
   })
 })
 
@@ -171,8 +183,52 @@ describe('a corrected final game read while this phone changes a league', () => 
   })
 })
 
+describe('many games in play', () => {
+  const manyLive = (count: number) => ({
+    ...dto('L', null, 'live'),
+    fixtures: Array.from({ length: count }, (_, i) => ({ ...dto('L', `g${i}`, 'live').fixtures[0], id: `f${i}`, gameId: `g${i}` })),
+  })
+
+  it('cost a bounded number of reads per refresh, however many a member started', async () => {
+    let reads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/leagues')) return json([manyLive(240)])
+        reads++
+        const id = url.match(/fixtures\/f(\d+)/)![1]
+        return json({ fixtureId: `f${id}`, gameId: `g${id}`, game: live(`g${id}`), homeScore: 4, awayScore: 2, eventCount: 0 })
+      }),
+    )
+    useData.setState({ leagues: [], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {}, finals: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    await refreshLeagues()
+    expect(reads).toBe(MAX_GAME_READS_PER_REFRESH)
+    await refreshLeagues()
+    expect(reads).toBe(2 * MAX_GAME_READS_PER_REFRESH)
+  })
+
+  it('stop being read once the API says too many requests', async () => {
+    let reads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/leagues')) return json([manyLive(10)])
+        reads++
+        return new Response(JSON.stringify({ title: 'Too many requests' }), { status: 429, headers: { 'Content-Type': 'application/json' } })
+      }),
+    )
+    useData.setState({ leagues: [], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {}, finals: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    await refreshLeagues()
+    expect(reads).toBe(1)
+  })
+})
+
 describe('a deleted account', () => {
-  it("leaves no league or league game of the team on the device", () => {
+  it('leaves no league or league game of the team on the device', () => {
     const g = live('g')
     useAccount.setState({
       user: { id: 'u', fullName: 'א', email: null, username: 'a' },
