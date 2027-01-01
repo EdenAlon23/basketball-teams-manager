@@ -97,9 +97,9 @@ internal sealed class SeasonRepository(PickupDbContext db) : ISeasonRepository
             .Select(r => r.PlayerId)
             .ToListAsync(ct);
 
-    public Task<Season?> GetCurrentAsync(Guid organizationId, CancellationToken ct) =>
+    public Task<Season?> GetCurrentAppSeasonAsync(Guid organizationId, CancellationToken ct) =>
         db.Seasons
-            .Where(s => s.OrganizationId == organizationId && s.Status == SeasonStatus.Active)
+            .Where(s => s.OrganizationId == organizationId && s.AppManaged && s.Status == SeasonStatus.Active)
             .OrderByDescending(s => s.StartsOn).ThenByDescending(s => s.CreatedAt)
             .FirstOrDefaultAsync(ct);
 
