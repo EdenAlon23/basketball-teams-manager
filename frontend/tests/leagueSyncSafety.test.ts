@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Game, League } from '../src/models'
-import { baseOf, connectLeagueSync, createLeague, MAX_GAME_READS_PER_REFRESH, refreshLeagues, resetLeagueSync, useLeagueSync } from '../src/store/leagueSync'
+import {
+  baseOf,
+  connectLeagueSync,
+  createLeague,
+  loadLeagueGame,
+  MAX_GAME_READS_PER_REFRESH,
+  refreshLeagues,
+  resetLeagueSync,
+  useLeagueSync,
+} from '../src/store/leagueSync'
 import { forgetDeletedAccount, useAccount } from '../src/store/useAccount'
 import { useData } from '../src/store/useData'
 import { game } from './helpers/games'
@@ -271,5 +280,39 @@ describe('a deleted account', () => {
     expect(useData.getState().leagues).toEqual([])
     expect(useData.getState().games).toEqual([])
     expect(useLeagueSync.getState()).toMatchObject({ teamId: null, mode: 'doc', bases: {} })
+  })
+})
+
+describe('opening a league game the phone has not read yet', () => {
+  it('reads that game at once instead of waiting for a later refresh', async () => {
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        return json({ fixtureId: 'f1', gameId: 'g', game: live('g'), homeScore: 4, awayScore: 2, eventCount: 0 })
+      }),
+    )
+    // The list came, but this game was not among the few a refresh reads.
+    useData.setState({ leagues: [league('L', 'g')], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    expect(await loadLeagueGame('g')).toBe(true)
+    expect(urls).toEqual([expect.stringMatching(/\/leagues\/L\/fixtures\/f1\/game$/)])
+    expect(useData.getState().games.map((g) => g.id)).toEqual(['g'])
+  })
+
+  it('says so when the read fails, and leaves the device as it was', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('offline')
+      }),
+    )
+    useData.setState({ leagues: [league('L', 'g')], games: [] })
+    useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
+    connectLeagueSync(() => ({ teamId: 'T' }))
+    expect(await loadLeagueGame('g')).toBe(false)
+    expect(useData.getState().games).toEqual([])
   })
 })

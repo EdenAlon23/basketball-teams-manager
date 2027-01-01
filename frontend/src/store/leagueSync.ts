@@ -445,6 +445,32 @@ async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promis
   return { games: out, finals: loaded }
 }
 
+/**
+ * Reads one league game now, for a screen that opens it: a refresh reads only a few games at a time, so on a phone
+ * that just joined, the game asked for may not have come yet. Resolves to whether the game is on the device.
+ */
+export async function loadLeagueGame(gameId: Id): Promise<boolean> {
+  if (useData.getState().games.some((g) => g.id === gameId)) return true
+  const s = session()
+  if (!s || leagueModeFor(s.teamId) !== 'server') return false
+  const league = useData.getState().leagues.find((l) => l.fixtures.some((f) => f.gameId === gameId))
+  const fixture = league?.fixtures.find((f) => f.gameId === gameId)
+  if (!league || !fixture) return false
+  const { teamId } = s
+  const gen = generation
+  triedAt.set(gameId, Date.now())
+  let game: Game | null
+  try {
+    game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, fixture.id))
+  } catch {
+    return false
+  }
+  if (!game || !isCurrent(teamId, gen)) return false
+  if (useData.getState().games.some((g) => g.id === gameId)) return true
+  applyServer(useData.getState().leagues, new Map([[game.id, game]]))
+  return useData.getState().games.some((g) => g.id === gameId)
+}
+
 /** This phone finished a game itself: the server's finish time is the one it has. */
 function rememberFinish(dto: leagueApi.AppLeagueDto, fixtureId: Id): void {
   const f = dto.fixtures.find((x) => x.id === fixtureId)

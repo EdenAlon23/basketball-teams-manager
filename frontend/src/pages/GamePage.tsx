@@ -35,6 +35,7 @@ export function GamePage() {
   const { id = '' } = useParams()
   const game = useData((s) => s.games.find((g) => g.id === id))
   const leagueId = useData((s) => s.leagues.find((l) => l.fixtures.some((f) => f.gameId === id))?.id)
+  if (!game && leagueId) return <LeagueGameLoader key={id} gameId={id} />
   if (!game)
     return (
       <div className="mx-auto max-w-xl px-4 pt-6">
@@ -51,6 +52,44 @@ export function GamePage() {
     <RecorderGate game={game} backTo={backTo}>
       {needsLineup(game) ? <LineupSetup game={game} backTo={backTo} /> : <LiveGame key={game.id} game={game} />}
     </RecorderGate>
+  )
+}
+
+/** A league game this phone has not read yet: it is read now, so opening it does not wait for the next refresh. */
+function LeagueGameLoader({ gameId }: { gameId: Id }) {
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let alive = true
+    void leagues.loadLeagueGame(gameId).then((ok) => {
+      if (alive && !ok) setFailed(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [gameId, attempt])
+  return (
+    <div className="mx-auto max-w-xl px-4 pt-6">
+      {failed ? (
+        <Empty title="לא הצלחנו לטעון את המשחק" page>
+          <p className="text-muted">בדקו את החיבור לאינטרנט ונסו שוב.</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setFailed(false)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            לנסות שוב
+          </button>
+        </Empty>
+      ) : (
+        <p className="text-muted text-center" role="status">
+          טוענים את המשחק…
+        </p>
+      )}
+    </div>
   )
 }
 
