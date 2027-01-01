@@ -325,6 +325,12 @@ internal sealed partial class AppLeagueService(
                 throw new InvalidStateException("Start the game before recording its result.");
             }
 
+            // A forfeit is an admin's ruling and a bye has no game: neither gets a played score through the app.
+            if (fixture.Status is FixtureStatus.Forfeit or FixtureStatus.Bye)
+            {
+                throw new InvalidStateException("This game was decided without being played; only an admin changes it.");
+            }
+
             await EnsureRecorderAsync(organizationId, fixture, userId, ct);
             ApplyResult(competition, fixture, request.HomeScore, request.AwayScore, userId);
             await unitOfWork.SaveChangesAsync(ct);
