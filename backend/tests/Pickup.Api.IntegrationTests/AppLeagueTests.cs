@@ -330,6 +330,30 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         Assert.False(await db.GameEvents.AnyAsync(e => e.FixtureId == fixtureRow.Id));
     }
 
+    [Fact]
+    public async Task AGameLeftUnfinishedInAClosedSeasonNoLongerChanges()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var fixture = league.Fixtures[0];
+        await StartAsync(owner, team, league, fixture.Id, "game-9");
+        var game = $"{Url(team)}/{league.Id}/fixtures/{fixture.Id}/game";
+        var made = Event("home", "made2");
+        await AddEventsAsync(owner, game, [made]);
+
+        var season = Assert.Single((await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!);
+        var close = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{season.Id}/status", new ChangeSeasonStatusRequest(SeasonStatus.Closed), Json);
+        Assert.Equal(HttpStatusCode.OK, close.StatusCode);
+
+        // Nobody holds the recorder lock, and still no member changes the archived game: state, events or finish.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.PutAsJsonAsync($"{game}/state", new SaveAppGameStateRequest(GameState("t1", "t2", 30)), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.PostAsJsonAsync($"{game}/events", new AddAppGameEventsRequest([Event("away", "made3")]), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.DeleteAsync($"{game}/events/{made.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.PostAsync($"{game}/finish", null)).StatusCode);
+        Assert.Equal(1, (await owner.GetFromJsonAsync<AppLeagueGameDto>(game, Json))!.EventCount);
+    }
+
     [Theory]
     [InlineData("""{"id":"not-a-uuid","side":"home","playerId":null,"kind":"made2","atSec":0,"createdAt":0}""")]
     [InlineData("""{"id":"00000000-0000-4000-8000-000000000001","side":"middle","playerId":null,"kind":"made2","atSec":0,"createdAt":0}""")]
@@ -417,6 +441,24 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         // It stays readable, but the app's list holds only open seasons' competitions.
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync($"{Url(team)}/{league.Id}")).StatusCode);
         Assert.Empty((await owner.GetFromJsonAsync<List<AppLeagueDto>>(Url(team), Json))!);
+    }
+
+    [Fact]
+    public async Task AnAdminsSeasonKeepsItsTeamsWhenTheAppMakesALeague()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var admins = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons", new CreateSeasonRequest("חורף", new DateOnly(2027, 1, 1), null), Json);
+        Assert.Equal(HttpStatusCode.Created, admins.StatusCode);
+        var adminSeason = (await admins.Content.ReadFromJsonAsync<SeasonDto>(Json))!;
+        var open = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{adminSeason.Id}/status", new ChangeSeasonStatusRequest(SeasonStatus.Active), Json);
+        Assert.Equal(HttpStatusCode.OK, open.StatusCode);
+
+        var manager = await JoinAsync(owner, team, OrgRole.LeagueManager);
+        await CreateAsync(manager, team, League("league", ["t1", "t2"]));
+
+        // The app's league went into a season of its own, and the admin's season got none of the app's teams.
+        Assert.Empty((await owner.GetFromJsonAsync<List<SeasonTeamDto>>($"/api/v1/organizations/{team.Id}/seasons/{adminSeason.Id}/teams", Json))!);
+        Assert.Equal(2, (await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!.Count);
     }
 
     [Fact]
