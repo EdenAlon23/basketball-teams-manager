@@ -249,6 +249,43 @@ public sealed class LeagueImportTests(PickupApiFactory factory) : IClassFixture<
         Assert.Empty((await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!);
     }
 
+    [Fact]
+    public async Task APlayersCopyOfALeagueTheServerHoldsIsNotStoredAndCannotBringItBackAtStartup()
+    {
+        var data = Case();
+        var (owner, team) = await SignUpTeamAsync();
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(0, TeamDocs.Complete("{}")), Json)).StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            var row = await db.TeamWorkspaces.SingleAsync(w => w.OrganizationId == team.Id);
+            row.Data = data.Doc.GetRawText();
+            await db.SaveChangesAsync();
+        }
+
+        await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
+        var onServer = (await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!;
+        Assert.NotEmpty(onServer);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+
+        // The player sends the leagues back under their server ids, one number written so the import cannot read it.
+        var version = (await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Version;
+        var odd = Regex.Replace(data.Doc.GetRawText(), "\"legs\":\\s*1\\b", "\"legs\":1e0");
+        Assert.NotEqual(data.Doc.GetRawText(), odd);
+        var save = await player.PutAsJsonAsync(Workspace(team), new SaveWorkspaceRequest(version, JsonElement.Parse(odd)), Json);
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        Assert.False((await owner.GetFromJsonAsync<WorkspaceDto>(Workspace(team), Json))!.Data!.Value.TryGetProperty("leagues", out _));
+
+        // A manager deletes the leagues; the next startup finds nothing to bring back.
+        foreach (var league in onServer)
+        {
+            Assert.True((await owner.DeleteAsync($"{Leagues(team)}/{league.Id}")).IsSuccessStatusCode);
+        }
+
+        await LeagueMove.MoveAllAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
+        Assert.Empty((await owner.GetFromJsonAsync<List<AppLeagueDto>>(Leagues(team), Json))!);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("1")]
