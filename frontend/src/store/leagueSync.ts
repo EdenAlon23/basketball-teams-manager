@@ -282,7 +282,7 @@ function setMode(teamId: string, mode: LeagueMode): void {
 export function resetLeagueSync(): void {
   generation++
   clearTimeout(pushTimer)
-  liveReadAt.clear()
+  triedAt.clear()
   sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
 }
 
@@ -380,8 +380,9 @@ async function refreshOnce(): Promise<void> {
   // The device may have left the team while the games loaded.
   if (!isCurrent(teamId, gen)) return
   // This phone changed a league since the list was read: the list is older than the screen, so read it again.
-  // The games it loaded are dropped too, so they are not marked as loaded: the next read fetches them again.
+  // The games it loaded are dropped too, so they are not marked as loaded or as tried: the next read fetches them.
   if (localChanges !== changes) {
+    for (const id of games.keys()) triedAt.delete(id)
     refreshAgain = true
     return
   }
@@ -394,14 +395,16 @@ async function refreshOnce(): Promise<void> {
  * on every member's phone, and the API allows each address a bounded number of requests a minute.
  */
 export const MAX_GAME_READS_PER_REFRESH = 4
-/** A game in play this phone read less than this long ago waits for a later refresh. */
-export const LIVE_READ_GAP_MS = 60_000
-/** When this phone last read each game in play (it resets with the page, which is fine: it only spaces reads). */
-const liveReadAt = new Map<Id, number>()
+/** A game this phone tried to read less than this long ago waits for a later refresh. */
+export const READ_GAP_MS = 60_000
+/** When this phone last tried to read each game (it resets with the page, which is fine: it only spaces reads). */
+const triedAt = new Map<Id, number>()
 
 /**
- * The server's copy of the league games this phone should refresh: games it lacks or has in another state first,
- * then games in play, the longest unread first, at most MAX_GAME_READS_PER_REFRESH of them. A "too many
+ * The server's copy of the league games this phone should refresh, at most MAX_GAME_READS_PER_REFRESH of them:
+ * the longest untried first (a game never tried comes first, one it lacks or has in another state before one in
+ * play), and none tried in the last READ_GAP_MS. Every attempt counts, also one that finds no recording or
+ * fails, so a few fixtures that never load cannot take every refresh's reads from the rest. A "too many
  * requests" answer ends the reading until the next refresh. finals: the finish time of each final game read, for
  * the caller to record once it puts the games on the device (recording it earlier would make a dropped read look
  * loaded).
@@ -410,30 +413,24 @@ async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promis
   const { games } = useData.getState()
   const { bases, finals = {} } = sync.getState()
   const now = Date.now()
-  const changed: { league: leagueApi.AppLeagueDto; f: leagueApi.AppFixtureDto }[] = []
-  const live: { league: leagueApi.AppLeagueDto; f: leagueApi.AppFixtureDto; readAt: number }[] = []
+  const due: { league: leagueApi.AppLeagueDto; f: leagueApi.AppFixtureDto; at: number; changed: boolean }[] = []
   for (const league of dtos) {
     for (const f of league.fixtures) {
       if (!f.gameId || f.status === 'scheduled') continue
       const local = games.find((g) => g.id === f.gameId)
       if (local && hasPending(local, bases[local.id])) continue
       if (!needsServerCopy(f, local, finals[f.gameId])) continue
-      // A game in play that this phone has: read it again only now and then. One it lacks, or whose state or
-      // result changed, is read first.
-      if (local && f.status === 'live' && local.status === 'live') {
-        const readAt = liveReadAt.get(f.gameId) ?? 0
-        if (now - readAt >= LIVE_READ_GAP_MS) live.push({ league, f, readAt })
-      } else {
-        changed.push({ league, f })
-      }
+      const at = triedAt.get(f.gameId) ?? 0
+      if (now - at < READ_GAP_MS) continue
+      due.push({ league, f, at, changed: !(local && f.status === 'live' && local.status === 'live') })
     }
   }
-  live.sort((a, b) => a.readAt - b.readAt)
+  due.sort((a, b) => a.at - b.at || Number(b.changed) - Number(a.changed))
   const out = new Map<Id, Game>()
   const loaded: Record<Id, number | null> = {}
-  for (const { league, f } of [...changed, ...live].slice(0, MAX_GAME_READS_PER_REFRESH)) {
+  for (const { league, f } of due.slice(0, MAX_GAME_READS_PER_REFRESH)) {
     const gameId = f.gameId as Id
-    if (f.status === 'live') liveReadAt.set(gameId, now)
+    triedAt.set(gameId, now)
     try {
       const game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, f.id))
       if (game) out.set(game.id, game)
