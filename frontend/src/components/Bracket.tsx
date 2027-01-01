@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router'
 import { knockoutSize, roundName, seedLabel, type BracketMatch, type BracketSide } from '../domain/league'
 import { boxScore } from '../domain/stats'
 import type { Game, Id, League, Team } from '../models'
-import { useData } from '../store/useData'
+import { startFixture as startLeagueFixture } from '../store/leagueSync'
 import { Icon } from './Icon'
 import { TeamDot } from './TeamBadge'
 import { useToast } from './Toast'
@@ -84,7 +84,6 @@ function MatchCard({
   gameMap: ReadonlyMap<Id, Game>
   teamMap: ReadonlyMap<Id, Team>
 }) {
-  const startFixture = useData((s) => s.startFixture)
   const navigate = useNavigate()
   const toast = useToast((s) => s.show)
   const { fixture } = match
@@ -120,7 +119,7 @@ function MatchCard({
         type="button"
         className={`${frame} transition hover:border-ball`}
         onClick={() => {
-          const gameId = startFixture(league.id, fixture.id)
+          const gameId = startLeagueFixture(league.id, fixture.id)
           if (gameId) navigate(`/game/${gameId}`)
           else toast('אחת הקבוצות נמחקה, אי אפשר להתחיל את המשחק')
         }}

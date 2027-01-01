@@ -21,6 +21,7 @@ import { boxScore, impactScore, winnerSide, type StatLine } from '../domain/stat
 import type { Game, Id, Side, StatKind } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import { useData } from '../store/useData'
+import * as leagues from '../store/leagueSync'
 import { clock, minutes, scoreText, signed } from '../utils/format'
 import { STAT_LABEL, TEAM_BG, TEAM_ON, TEAM_TEXT } from '../utils/labels'
 import { sounds } from '../utils/sound'
@@ -34,6 +35,7 @@ export function GamePage() {
   const { id = '' } = useParams()
   const game = useData((s) => s.games.find((g) => g.id === id))
   const leagueId = useData((s) => s.leagues.find((l) => l.fixtures.some((f) => f.gameId === id))?.id)
+  if (!game && leagueId) return <LeagueGameLoader key={id} gameId={id} />
   if (!game)
     return (
       <div className="mx-auto max-w-xl px-4 pt-6">
@@ -53,11 +55,49 @@ export function GamePage() {
   )
 }
 
+/** A league game this phone has not read yet: it is read now, so opening it does not wait for the next refresh. */
+function LeagueGameLoader({ gameId }: { gameId: Id }) {
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let alive = true
+    void leagues.loadLeagueGame(gameId).then((ok) => {
+      if (alive && !ok) setFailed(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [gameId, attempt])
+  return (
+    <div className="mx-auto max-w-xl px-4 pt-6">
+      {failed ? (
+        <Empty title="לא הצלחנו לטעון את המשחק" page>
+          <p className="text-muted">בדקו את החיבור לאינטרנט ונסו שוב.</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setFailed(false)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            לנסות שוב
+          </button>
+        </Empty>
+      ) : (
+        <p className="text-muted text-center" role="status">
+          טוענים את המשחק…
+        </p>
+      )}
+    </div>
+  )
+}
+
 const LATER_GAME_LOCK = 'משחק בשלב הבא כבר התחיל לפי התוצאה הזאת. מחקו או פתחו קודם את המשחק ההוא.'
 
 function LiveGame({ game }: { game: Game }) {
   const navigate = useNavigate()
-  const { tick, addEvent, undoEvent, finishGame, reopenGame, removeGame, editLineup } = useData()
+  const { tick, addEvent, undoEvent, finishGame, reopenGame, editLineup } = useData()
   const [subbing, setSubbing] = useState<{ side: Side; inId: Id | null } | null>(null)
   const settings = useData((s) => s.settings)
   const map = usePlayerMap()
@@ -438,11 +478,16 @@ function LiveGame({ game }: { game: Game }) {
                 confirmLabel="מחיקה"
                 className="btn btn-ghost text-bad"
                 onConfirm={() => {
-                  if (!removeGame(game.id)) {
-                    toast(LATER_GAME_LOCK)
-                    return
-                  }
-                  navigate(backTo)
+                  void leagues
+                    .removeGame(game.id)
+                    .then((removed) => {
+                      if (!removed) {
+                        toast(LATER_GAME_LOCK)
+                        return
+                      }
+                      navigate(backTo)
+                    })
+                    .catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : 'השמירה בשרת נכשלה. נסו שוב.'))
                 }}
               />
             </div>

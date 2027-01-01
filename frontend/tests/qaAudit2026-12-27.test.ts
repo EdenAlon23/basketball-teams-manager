@@ -39,7 +39,7 @@ describe('two phones of one team save different things', () => {
   const [g1, g2] = agreed.games
   const score = (d: AppData, id: string, eventId: string) => d.games.find((g) => g.id === id)!.events.push(basket(eventId))
 
-  it("a phone that recorded game 2 does not undo what another phone recorded in game 1", () => {
+  it('a phone that recorded game 2 does not undo what another phone recorded in game 1', () => {
     const remote = clone(agreed)
     score(remote, g1!.id, 'from-phone-1')
     const local = clone(agreed)
@@ -135,6 +135,8 @@ class FakeServer {
     if (this.down) return reply(503)
     if (path.endsWith('/organizations/mine')) return reply(200, this.mine.map(teamOf))
     if (path.endsWith('/player-links')) return reply(200, [])
+    // The leagues the server keeps (none here): the app reads them after opening a team.
+    if (path.endsWith('/leagues') && method === 'GET') return reply(200, [])
     if (path.endsWith('/organizations') && method === 'POST') {
       this.add('created', null)
       return reply(200, { id: 'created', name: 'created', slug: 'created', myRole: 'Owner' })
@@ -221,7 +223,12 @@ describe('sync with the server', () => {
     await pull()
     await settle()
     expect(useData.getState().players[0]!.name).toBe('נרשם עכשיו')
-    expect(server.data('t').players.slice(0, 2).map((p) => p.name)).toEqual(['נרשם עכשיו', 'מטלפון אחר'])
+    expect(
+      server
+        .data('t')
+        .players.slice(0, 2)
+        .map((p) => p.name),
+    ).toEqual(['נרשם עכשיו', 'מטלפון אחר'])
   })
 
   it("two phones: the second phone's save keeps the first phone's game", async () => {

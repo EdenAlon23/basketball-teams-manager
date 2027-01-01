@@ -168,7 +168,30 @@ const firstOnCourt = (home: Team, away: Team, format: GameFormat): Id[] => {
   return [...home.playerIds.slice(0, n), ...away.playerIds.slice(0, n)]
 }
 
-const syncLeagues = (leagues: League[], games: Game[]): League[] => leagues.map((l) => syncKnockout(l, games, newId))
+/**
+ * Whether this phone works out the next knockout games itself. It does for leagues kept in the team's data; for
+ * leagues kept on the server, the server schedules them (with its own ids), and the phone shows what it answers.
+ */
+/** Where the league sync store (leagueSync.ts) keeps its state; read here too, since this store loads first. */
+export const LEAGUE_SYNC_KEY = 'pickup:league-sync'
+const savedLeagueMode = (): unknown => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(LEAGUE_SYNC_KEY) ?? 'null')
+    return typeof saved === 'object' && saved !== null && 'state' in saved && typeof saved.state === 'object' && saved.state !== null && 'mode' in saved.state
+      ? saved.state.mode
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+// Until the account connects (and while this store loads its saved data), the saved league mode decides.
+let bracketsOnDevice: () => boolean = () => savedLeagueMode() !== 'server'
+/** Asked on every change, so it follows the open team's mode, also after a reload. */
+export function setBracketsOnDevice(decide: () => boolean): void {
+  bracketsOnDevice = decide
+}
+
+const syncLeagues = (leagues: League[], games: Game[]): League[] => (bracketsOnDevice() ? leagues.map((l) => syncKnockout(l, games, newId)) : leagues)
 
 const mapGame = (games: Game[], id: Id, fn: (g: Game) => Game): Game[] => games.map((g) => (g.id === id ? fn(g) : g))
 
@@ -371,7 +394,8 @@ export const useData = create<Data & Actions>()(
             }
           }),
         })),
-      setElapsed: (gameId, seconds) => set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, elapsedSec: Math.min(MAX_ELAPSED_SEC, Math.max(0, seconds)) })) })),
+      setElapsed: (gameId, seconds) =>
+        set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, elapsedSec: Math.min(MAX_ELAPSED_SEC, Math.max(0, seconds)) })) })),
       addEvent: (gameId, side, playerId, kind) =>
         set((s) => ({
           games: mapGame(s.games, gameId, (g) =>
