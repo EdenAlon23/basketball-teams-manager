@@ -11,6 +11,7 @@ import {
   needsServerCopy,
   planPush,
   pushGames,
+  scheduleGamePush,
   removeLeague,
   sendLeagueGamesBeforeLeaving,
   savedParts,
@@ -212,7 +213,19 @@ describe('the server answer', () => {
       groups: [],
       advance: 2,
       fixtures: [
-        { id: 'f', stage: 'ko', round: 1, homeTeamId: 't1', awayTeamId: 't2', gameId: null, group: null, slot: 0, status: 'scheduled', homeScore: null, awayScore: null },
+        {
+          id: 'f',
+          stage: 'ko',
+          round: 1,
+          homeTeamId: 't1',
+          awayTeamId: 't2',
+          gameId: null,
+          group: null,
+          slot: 0,
+          status: 'scheduled',
+          homeScore: null,
+          awayScore: null,
+        },
       ],
       createdAt: 5,
       periods: 2,
@@ -268,7 +281,10 @@ describe('sending league games', () => {
   })
 
   it("deleting a league is this phone's change: its games move into the team's data, which then saves", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204 })),
+    )
     const g = live('g')
     useData.setState({ leagues: [league('g')], games: [g] })
     useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: { g: baseOf(g) } })
@@ -282,8 +298,37 @@ describe('sending league games', () => {
     expect(seen).toEqual([false])
   })
 
+  it('a running clock does not hold a basket back: the push goes out while the game keeps changing', async () => {
+    vi.useFakeTimers()
+    try {
+      let posts = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          posts++
+          return new Response(JSON.stringify({ fixtureId: 'f1', gameId: 'g', game: null, homeScore: 0, awayScore: 0, eventCount: 0 }), { status: 200 })
+        }),
+      )
+      vi.stubGlobal('window', { dispatchEvent: () => true, setTimeout, clearTimeout })
+      useData.setState({ leagues: [league('g')], games: [live('g')] })
+      useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
+      connectLeagueSync(() => ({ teamId: 'T' }))
+      // The clock changes the game every second, and each change asks for a push.
+      for (let s = 0; s < 5; s++) {
+        scheduleGamePush()
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      expect(posts).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('leaving is fine once every league game was sent', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ fixtureId: 'f1', gameId: 'g', game: null, homeScore: 0, awayScore: 0, eventCount: 0 }), { status: 200 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ fixtureId: 'f1', gameId: 'g', game: null, homeScore: 0, awayScore: 0, eventCount: 0 }), { status: 200 })),
+    )
     useData.setState({ leagues: [league('g')], games: [live('g')] })
     useLeagueSync.setState({ teamId: 'T', mode: 'server', bases: {} })
     connectLeagueSync(() => ({ teamId: 'T' }))

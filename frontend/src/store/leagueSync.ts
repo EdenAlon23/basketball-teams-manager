@@ -282,6 +282,7 @@ function setMode(teamId: string, mode: LeagueMode): void {
 export function resetLeagueSync(): void {
   generation++
   clearTimeout(pushTimer)
+  pushTimer = undefined
   triedAt.clear()
   sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
 }
@@ -459,10 +460,16 @@ let pushing: Promise<boolean> | null = null
 let pushTimer: number | undefined
 const PUSH_DELAY_MS = 1200
 
+/**
+ * Sends the league games a moment after a change. A timer already waiting is kept, not restarted: the running clock
+ * changes the game every second, and restarting would hold a basket back until the clock stops.
+ */
 export function scheduleGamePush(): void {
-  if (currentMode() !== 'server') return
-  window.clearTimeout(pushTimer)
-  pushTimer = window.setTimeout(() => void pushGames(), PUSH_DELAY_MS)
+  if (currentMode() !== 'server' || pushTimer !== undefined) return
+  pushTimer = window.setTimeout(() => {
+    pushTimer = undefined
+    void pushGames()
+  }, PUSH_DELAY_MS)
 }
 
 /**
