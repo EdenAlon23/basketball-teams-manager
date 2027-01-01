@@ -22,8 +22,8 @@ const SCOPE = 'https://basketball-teams-manager.vercel.app/'
 const HTML = { headers: { 'content-type': 'text/html; charset=utf-8' } }
 
 /** Loads public/sw.js with a stand-in for the worker's global scope (and the given network) and returns its parts. */
-function loadWorker(fetch?: (url: string) => Promise<Response>, cache?: FakeCache): SwParts {
-  const self: Record<string, unknown> = { addEventListener: () => undefined, registration: { scope: SCOPE } }
+function loadWorker(fetch?: (url: string) => Promise<Response>, cache?: FakeCache, scope = SCOPE): SwParts {
+  const self: Record<string, unknown> = { addEventListener: () => undefined, registration: { scope } }
   const caches = { open: async () => cache }
   runInNewContext(readFileSync('public/sw.js', 'utf8'), { self, URL, Set, Promise, Response, caches, fetch })
   return self.__pickupSw as SwParts
@@ -50,6 +50,16 @@ const origin = 'https://basketball-teams-manager.vercel.app'
 const at = (path: string, method = 'GET', mode = 'cors') => sw.strategyFor(new URL(path, origin), method, mode, origin)
 
 describe('service worker', () => {
+  it('knows the app page and its files when the app is served from a sub-folder', () => {
+    const sub = loadWorker(undefined, undefined, `${origin}/pickup/`)
+    const nav = (path: string) => sub.strategyFor(new URL(path, origin), 'GET', 'navigate', origin)
+    expect(nav('/pickup/')).toBe('page')
+    expect(nav('/pickup/index.html')).toBe('page')
+    expect(nav('/pickup/favicon.svg')).toBe('network')
+    expect(nav('/')).toBe('network')
+    expect(sub.strategyFor(new URL('/pickup/assets/index-abc.js', origin), 'GET', 'cors', origin)).toBe('cache-first')
+  })
+
   it('never caches the API, writes or other sites', () => {
     expect(at('/api/v1/organizations/x/workspace')).toBe('network')
     expect(at('/api/v1/health', 'GET', 'navigate')).toBe('network')
