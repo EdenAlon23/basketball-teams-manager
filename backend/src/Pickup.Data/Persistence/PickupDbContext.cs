@@ -25,6 +25,7 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<RosterEntry> RosterEntries => Set<RosterEntry>();
     public DbSet<SeasonAward> SeasonAwards => Set<SeasonAward>();
     public DbSet<Competition> Competitions => Set<Competition>();
+    public DbSet<CompetitionTeam> CompetitionTeams => Set<CompetitionTeam>();
     public DbSet<Stage> Stages => Set<Stage>();
     public DbSet<StageGroup> StageGroups => Set<StageGroup>();
     public DbSet<StageGroupTeam> StageGroupTeams => Set<StageGroupTeam>();

@@ -102,8 +102,26 @@ internal sealed class CompetitionConfiguration : IEntityTypeConfiguration<Compet
     public void Configure(EntityTypeBuilder<Competition> b)
     {
         b.ToTable("competitions");
-        b.Property(c => c.Name).HasMaxLength(80).IsRequired();
+        b.Property(c => c.Name).HasMaxLength(Competition.MaxNameLength).IsRequired();
+        b.Property(c => c.AppRef).HasMaxLength(Player.MaxAppRefLength);
+        b.HasIndex(c => new { c.SeasonId, c.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasOne(c => c.Season).WithMany(s => s.Competitions).HasForeignKey(c => c.SeasonId).OnDelete(DeleteBehavior.Cascade);
+        b.HasMany(c => c.Teams).WithOne().HasForeignKey(t => t.CompetitionId).OnDelete(DeleteBehavior.Cascade);
+        b.ToTable(t =>
+        {
+            t.HasCheckConstraint("ck_competitions_periods", "\"Periods\" IN (1, 2, 4)");
+            t.HasCheckConstraint("ck_competitions_playoff", "\"PlayoffSize\" IN (0, 2, 4, 6, 8, 16)");
+        });
+    }
+}
+
+internal sealed class CompetitionTeamConfiguration : IEntityTypeConfiguration<CompetitionTeam>
+{
+    public void Configure(EntityTypeBuilder<CompetitionTeam> b)
+    {
+        b.ToTable("competition_teams");
+        b.HasKey(t => new { t.CompetitionId, t.SeasonTeamId });
+        b.HasOne(t => t.SeasonTeam).WithMany().HasForeignKey(t => t.SeasonTeamId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -147,6 +165,10 @@ internal sealed class FixtureConfiguration : IEntityTypeConfiguration<Fixture>
         b.Property(f => f.Venue).HasMaxLength(80).IsRequired();
         b.Ignore(f => f.WinnerTeamId);
         b.Ignore(f => f.IsDecided);
+        b.Ignore(f => f.IsStarted);
+        b.Property(f => f.AppRef).HasMaxLength(Player.MaxAppRefLength);
+        b.Property(f => f.GameRef).HasMaxLength(Player.MaxAppRefLength);
+        b.HasIndex(f => new { f.StageId, f.AppRef }).IsUnique().HasFilter("\"AppRef\" IS NOT NULL");
         b.HasIndex(f => new { f.StageId, f.Round, f.Slot, f.GameNumber, f.IsThirdPlace });
         b.HasIndex(f => f.ScheduledAt);
         b.HasIndex(f => f.HomeTeamId);

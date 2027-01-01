@@ -17,7 +17,36 @@ public sealed class Competition
     public int ForfeitScore { get; set; } = 20;
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>The competition's id in the app (a UUID string), unique in its season. Null for ones made by the older API.</summary>
+    public string? AppRef { get; set; }
+
+    /// <summary>First to this score wins (null = play the clock).</summary>
+    public int? TargetScore { get; set; }
+
+    /// <summary>1, 2 (halves) or 4 (quarters); <see cref="GameMinutes"/> is the length of each.</summary>
+    public int Periods { get; set; } = 1;
+
+    /// <summary>Seconds, 0 = off, null = each phone's own setting.</summary>
+    public int? ShotClockSec { get; set; }
+
+    /// <summary>League only: 0 = table only, otherwise the top N go to a knockout.</summary>
+    public int PlayoffSize { get; set; }
+
     public ICollection<Stage> Stages { get; set; } = [];
+
+    /// <summary>The teams in seed order (Seed 1 first).</summary>
+    public ICollection<CompetitionTeam> Teams { get; set; } = [];
+
+    public const int MaxNameLength = 80;
+}
+
+/// <summary>A season team's place in one competition: its seed (cups are drawn by it, and it breaks full ties).</summary>
+public sealed class CompetitionTeam
+{
+    public Guid CompetitionId { get; set; }
+    public Guid SeasonTeamId { get; set; }
+    public SeasonTeam? SeasonTeam { get; set; }
+    public int Seed { get; set; }
 }
 
 public sealed class Stage
