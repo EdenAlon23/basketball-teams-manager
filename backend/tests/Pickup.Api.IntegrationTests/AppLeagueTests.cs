@@ -425,6 +425,28 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task FinishingAGameAnAdminForfeitedKeepsTheForfeit()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2"]));
+        var fixture = league.Fixtures[0].Id;
+        await StartAsync(player, team, league, fixture, "game-1");
+
+        // The admin awards the running game through the season screens.
+        var season = Assert.Single((await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!);
+        var competition = Assert.Single((await owner.GetFromJsonAsync<List<CompetitionDto>>($"/api/v1/organizations/{team.Id}/seasons/{season.Id}/competitions", Json))!);
+        var row = Assert.Single((await owner.GetFromJsonAsync<List<FixtureDto>>($"/api/v1/organizations/{team.Id}/competitions/{competition.Id}/fixtures", Json))!);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/fixtures/{row.Id}/forfeit", new ForfeitRequest(row.AwayTeamId!.Value), Json)).StatusCode);
+        var awarded = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!.Fixtures.Single();
+
+        var finish = await player.PostAsync($"{Url(team)}/{league.Id}/fixtures/{fixture}/game/finish", null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, finish.StatusCode);
+        var after = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!.Fixtures.Single();
+        Assert.Equal((awarded.HomeScore, awarded.AwayScore), (after.HomeScore, after.AwayScore));
+    }
+
+    [Fact]
     public async Task AMemberCannotReplaceOrClearAnAdminsForfeit()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(4);
