@@ -573,10 +573,14 @@ internal sealed class AppLeagueService(
     private static Fixture RequireFixture(Competition c, string fixtureId) =>
         AllFixtures(c).FirstOrDefault(f => f.AppRef == fixtureId) ?? throw new NotFoundException(nameof(Fixture), fixtureId);
 
-    /// <summary>The season app competitions live in. Closing a season and starting the next comes with season close.</summary>
+    /// <summary>
+    /// The season app competitions live in: one the server made for them (AppManaged), never a season an admin made,
+    /// so app leagues cannot add teams to an admin's season or its standings. Closing a season and starting the next
+    /// comes with season close.
+    /// </summary>
     private async Task<Season> CurrentSeasonAsync(Guid organizationId, CancellationToken ct)
     {
-        if (await seasons.GetCurrentAsync(organizationId, ct) is { } season)
+        if (await seasons.GetCurrentAppSeasonAsync(organizationId, ct) is { } season)
         {
             return season;
         }
@@ -590,6 +594,7 @@ internal sealed class AppLeagueService(
             StartsOn = DateOnly.FromDateTime(now.UtcDateTime),
             Status = SeasonStatus.Active,
             CreatedAt = now,
+            AppManaged = true,
         };
         seasons.Add(season);
         return season;

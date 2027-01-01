@@ -60,7 +60,8 @@ public interface ISeasonRepository
     Task<IReadOnlyList<Guid>> PlayersOnOtherTeamsAsync(Guid seasonId, Guid exceptSeasonTeamId, IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
 
     /// <summary>The organization's newest active season (tracked), or null.</summary>
-    Task<Season?> GetCurrentAsync(Guid organizationId, CancellationToken ct);
+    /// <summary>The open season the server made for the app's leagues (AppManaged), never one an admin made.</summary>
+    Task<Season?> GetCurrentAppSeasonAsync(Guid organizationId, CancellationToken ct);
 
     void Add(Season season);
 
