@@ -1,3 +1,4 @@
+import { InstallCard } from '../components/InstallCard'
 import { LegalLinks } from '../components/LegalPage'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -151,6 +152,7 @@ function SignedIn() {
         {team && api.roleAtLeast(team.role, 'Admin') && <MembersCard team={team} />}
         {team && api.roleAtLeast(team.role, 'TeamManager') && <HistoryCard team={team} />}
         <PrivacyCard />
+        <InstallCard />
       </div>
       <LegalLinks className="mt-6" />
     </>
