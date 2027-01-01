@@ -45,6 +45,9 @@ public sealed class TeamWorkspaceSnapshot
 
     public string SavedByName { get; set; } = string.Empty;
 
+    /// <summary>Who that was. Null once the account is deleted, and in copies from before this was kept (those have no name either).</summary>
+    public Guid? SavedByUserId { get; set; }
+
     /// <summary>When the copy was taken (it is replaced by a newer version at that time).</summary>
     public DateTimeOffset TakenAt { get; set; }
 }

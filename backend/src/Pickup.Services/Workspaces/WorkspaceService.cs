@@ -14,8 +14,10 @@ namespace Pickup.Services.Workspaces;
 /// <summary>Reads and saves a team's data document (players, sessions, games, stats).</summary>
 public interface IWorkspaceService
 {
-    Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct);
+    /// <summary>The saved data. When the caller already has the saved version (<paramref name="since"/>), the data is left out.</summary>
+    Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, long? since, CancellationToken ct);
 
+    /// <summary>Saves the data and returns the new version; the data is not echoed back.</summary>
     Task<WorkspaceDto> SaveAsync(Guid userId, Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct);
 
     /// <summary>The earlier copies a team manager can put back, newest first.</summary>
@@ -46,9 +48,16 @@ internal sealed class WorkspaceService(
     public const OrgRole ReadRole = OrgRole.Player;
     public const OrgRole WriteRole = OrgRole.Player;
 
-    public async Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    public async Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, long? since, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, ReadRole, ct);
+        // Phones watching a live game ask every few seconds; most of the time nothing changed, and the data with all
+        // the photos can be megabytes.
+        if (since is > 0 && await workspaces.GetVersionAsync(organizationId, ct) == since)
+        {
+            return new WorkspaceDto(since.Value, null, null);
+        }
+
         var workspace = await workspaces.GetAsync(organizationId, ct);
         return workspace is null ? new WorkspaceDto(0, null, null) : await ToDtoAsync(workspace, ct);
     }
@@ -86,11 +95,13 @@ internal sealed class WorkspaceService(
             throw new ConflictException($"The team data changed on another device (version {currentVersion}). Load it first.");
         }
 
-        var photos = (await workspaces.ListPhotosAsync(organizationId, ct)).ToDictionary(p => p.PlayerRef, StringComparer.Ordinal);
+        // Loaded only for a save that carries photos: today's app never does, and it saves every few seconds.
+        var photos = sentPhotos is null
+            ? []
+            : (await workspaces.ListPhotosAsync(organizationId, ct)).ToDictionary(p => p.PlayerRef, StringComparer.Ordinal);
         if (workspace is not null)
         {
-            var nextPhotos = sentPhotos ?? photos.ToDictionary(p => p.Key, p => p.Value.DataUrl, StringComparer.Ordinal);
-            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => nextPhotos.GetValueOrDefault(r), ct);
+            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => sentPhotos?.GetValueOrDefault(r), ct);
         }
 
         if (sentPhotos is not null)
@@ -113,7 +124,7 @@ internal sealed class WorkspaceService(
 
         Write(workspace, stored, storedSize, currentVersion + 1, userId, saverName);
         await unitOfWork.SaveChangesAsync(ct);
-        return await ToDtoAsync(workspace, ct);
+        return new WorkspaceDto(workspace.Version, null, workspace.UpdatedAt);
     }
 
     public async Task SetPhotoAsync(Guid userId, Guid organizationId, string playerRef, string? dataUrl, CancellationToken ct)
@@ -358,11 +369,12 @@ internal sealed class WorkspaceService(
             SizeBytes = current.SizeBytes,
             SavedAt = current.UpdatedAt,
             SavedByName = current.UpdatedByName,
+            SavedByUserId = current.UpdatedByUserId,
             TakenAt = now,
         });
         foreach (var old in copies.Skip(TeamWorkspaceSnapshot.Keep - 1))
         {
-            workspaces.RemoveSnapshot(old);
+            workspaces.RemoveSnapshot(old.Id);
         }
     }
 

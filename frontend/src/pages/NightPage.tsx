@@ -15,7 +15,7 @@ import { suggestNextMatchup } from '../domain/rotation'
 import { PLAYERS_PER_SIDE } from '../domain/rules'
 import { shuffleTeams, skillSpread, suggestTeamCount } from '../domain/shuffle'
 import { boxScore, standings } from '../domain/stats'
-import { TEAM_COLORS, type Id, type ShuffleMode, type Team, type TeamColor } from '../models'
+import { MAX_TEAM_PLAYERS, TEAM_COLORS, type Id, type ShuffleMode, type Team, type TeamColor } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import * as api from '../services/api'
 import { useAccount } from '../store/useAccount'
@@ -85,6 +85,10 @@ export function NightPage() {
       return
     }
     const count = Math.min(Math.max(2, teamCount), pool.length)
+    if (!fixedSize && pool.length > count * MAX_TEAM_PLAYERS) {
+      toast(`עד ${MAX_TEAM_PLAYERS} שחקנים בקבוצה: צריך לפחות ${Math.ceil(pool.length / MAX_TEAM_PLAYERS)} קבוצות`)
+      return
+    }
     const size = fixedSize ? Math.min(perSide, Math.floor(pool.length / count)) : null
     const result = shuffleTeams(pool, { mode, teamCount: count, teamSize: size }, createRng(Date.now()))
     setRolling(true)
@@ -103,6 +107,11 @@ export function NightPage() {
   }
 
   const movePlayer = (pid: Id, toTeamId: Id | 'bench') => {
+    const target = teams.find((t) => t.id === toTeamId)
+    if (target && !target.playerIds.includes(pid) && target.playerIds.length >= MAX_TEAM_PLAYERS) {
+      toast(`בקבוצה אחת יש מקום ל-${MAX_TEAM_PLAYERS} שחקנים`)
+      return
+    }
     for (const t of teams) {
       const has = t.playerIds.includes(pid)
       if (t.id === toTeamId && !has) upsertTeam({ ...t, playerIds: [...t.playerIds, pid] })

@@ -31,23 +31,16 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
     public Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct) =>
         db.TeamWorkspaces.FirstOrDefaultAsync(w => w.OrganizationId == organizationId, ct);
 
+    public Task<long?> GetVersionAsync(Guid organizationId, CancellationToken ct) =>
+        db.TeamWorkspaces.Where(w => w.OrganizationId == organizationId).Select(w => (long?)w.Version).FirstOrDefaultAsync(ct);
+
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 
-    public async Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct) =>
-        await db.TeamWorkspaceSnapshots.AsNoTracking()
+    public async Task<IReadOnlyList<WorkspaceSnapshotView>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct) =>
+        await db.TeamWorkspaceSnapshots
             .Where(s => s.OrganizationId == organizationId)
             .OrderByDescending(s => s.TakenAt)
-            .Select(s => new TeamWorkspaceSnapshot
-            {
-                Id = s.Id,
-                OrganizationId = s.OrganizationId,
-                Version = s.Version,
-                Data = string.Empty,
-                SizeBytes = s.SizeBytes,
-                SavedAt = s.SavedAt,
-                SavedByName = s.SavedByName,
-                TakenAt = s.TakenAt,
-            })
+            .Select(s => new WorkspaceSnapshotView(s.Id, s.Version, s.SizeBytes, s.SavedAt, s.SavedByName, s.TakenAt))
             .ToListAsync(ct);
 
     public Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct) =>
@@ -55,7 +48,10 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
 
     public void AddSnapshot(TeamWorkspaceSnapshot snapshot) => db.TeamWorkspaceSnapshots.Add(snapshot);
 
-    public void RemoveSnapshot(TeamWorkspaceSnapshot snapshot) => db.TeamWorkspaceSnapshots.Remove(snapshot);
+    // A stand-in with the key alone is enough for the DELETE, and it stays part of the same SaveChanges transaction.
+    public void RemoveSnapshot(Guid snapshotId) =>
+        db.TeamWorkspaceSnapshots.Remove(
+            db.TeamWorkspaceSnapshots.Local.FirstOrDefault(s => s.Id == snapshotId) ?? new TeamWorkspaceSnapshot { Id = snapshotId });
 
     public async Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct) =>
         await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId).ToListAsync(ct);
@@ -227,6 +223,13 @@ internal sealed class AccountRepository(PickupDbContext db) : IAccountRepository
             {
                 await db.Organizations.Where(o => soleMemberTeams.Contains(o.Id)).ExecuteDeleteAsync(ct);
             }
+
+            // "Saved by" keeps a name next to the team's data and its copies: it goes with the person. Matched by user id
+            // only: names are not unique, so a match by name would let a namesake erase someone else's.
+            await db.TeamWorkspaces.Where(w => w.UpdatedByUserId == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(w => w.UpdatedByName, string.Empty).SetProperty(w => w.UpdatedByUserId, (Guid?)null), ct);
+            await db.TeamWorkspaceSnapshots.Where(s => s.SavedByUserId == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByName, string.Empty), ct);
 
             await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync(ct);
             await tx.CommitAsync(ct);
