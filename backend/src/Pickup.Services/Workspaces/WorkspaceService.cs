@@ -34,6 +34,7 @@ internal sealed class WorkspaceService(
     IWorkspaceRepository workspaces,
     IOrganizationRepository organizations,
     IUserRepository users,
+    IPeopleRepository people,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
     IClock clock) : IWorkspaceService
@@ -102,6 +103,7 @@ internal sealed class WorkspaceService(
         if (workspace is not null)
         {
             await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => sentPhotos?.GetValueOrDefault(r), ct);
+            await EnsureNoRemovedPlayerBroughtBackAsync(caller, workspace.Data, request.Data, ct);
         }
 
         if (sentPhotos is not null)
@@ -123,7 +125,11 @@ internal sealed class WorkspaceService(
         }
 
         Write(workspace, stored, storedSize, currentVersion + 1, userId, saverName);
-        await unitOfWork.SaveChangesAsync(ct);
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            await MirrorAsync(organizationId, document, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return new WorkspaceDto(workspace.Version, null, workspace.UpdatedAt);
     }
 
@@ -327,8 +333,72 @@ internal sealed class WorkspaceService(
         var name = await NameOfAsync(userId, ct);
         await KeepCopyAsync(workspace, force: true, ct);
         Write(workspace, json, size, workspace.Version + 1, userId, name);
-        await unitOfWork.SaveChangesAsync(ct);
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            using var restoredDoc = JsonDocument.Parse(json);
+            await MirrorAsync(organizationId, restoredDoc.RootElement, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
         return await ToDtoAsync(workspace, ct);
+    }
+
+    /// <summary>
+    /// Mirrors the document's players and saved teams as rows, in the same transaction as the save (the caller's).
+    /// Club names are unique among clubs in use, and the database checks that row by row, so when a club leaves,
+    /// comes back or is renamed, the names are first freed in one step (the clubs that leave are marked removed,
+    /// the ones that are renamed get a placeholder) and the final names are written by the caller's save.
+    /// </summary>
+    private async Task MirrorAsync(Guid organizationId, JsonElement document, CancellationToken ct)
+    {
+        var players = await people.ListMirroredPlayersAsync(organizationId, ct);
+        var clubs = await people.ListAllClubsTrackedAsync(organizationId, ct);
+        var before = clubs.ToDictionary(c => c.Id, c => (c.Name, c.RemovedAt));
+        var (newPlayers, newClubs) = WorkspaceMirror.Apply(organizationId, document, players, clubs, clock.UtcNow);
+        newPlayers.ForEach(people.Add);
+
+        // A record that left the document is kept only while league history refers to it; the rest are deleted, so
+        // saves that keep replacing ids cannot pile up rows (and every later save would load them again).
+        var goneClubs = clubs.Where(c => c.AppRef is not null && c.RemovedAt is not null).ToList();
+        var keptClubs = (await people.ReferencedClubIdsAsync([.. goneClubs.Select(c => c.Id)], ct)).ToHashSet();
+        foreach (var club in goneClubs.Where(c => !keptClubs.Contains(c.Id)))
+        {
+            people.Remove(club);
+        }
+
+        var gonePlayers = players.Where(p => p.RemovedAt is not null).ToList();
+        var keptPlayers = (await people.ReferencedPlayerIdsAsync([.. gonePlayers.Select(p => p.Id)], ct)).ToHashSet();
+        foreach (var player in gonePlayers.Where(p => !keptPlayers.Contains(p.Id)))
+        {
+            people.Remove(player);
+        }
+
+        var taking = clubs.Where(c => c.RemovedAt is null && (before[c.Id].RemovedAt is not null || before[c.Id].Name != c.Name)).ToList();
+        var leaving = clubs.Any(c => c.RemovedAt is not null && before[c.Id].RemovedAt is null);
+        if (taking.Count > 0 || (leaving && newClubs.Count > 0))
+        {
+            var final = taking.ToDictionary(c => c, c => c.Name);
+            foreach (var club in taking)
+            {
+                if (before[club.Id].RemovedAt is { } removedAt)
+                {
+                    club.RemovedAt = removedAt;
+                    club.Name = before[club.Id].Name;
+                }
+                else
+                {
+                    club.Name = WorkspaceMirror.Placeholder(club);
+                }
+            }
+
+            await unitOfWork.SaveChangesAsync(ct);
+            foreach (var (club, name) in final)
+            {
+                club.RemovedAt = null;
+                club.Name = name;
+            }
+        }
+
+        newClubs.ForEach(people.Add);
     }
 
     private void Write(TeamWorkspace workspace, string json, int size, long version, Guid userId, string name)
@@ -508,6 +578,39 @@ internal sealed class WorkspaceService(
             {
                 throw new ForbiddenException("Only a coach can change a player's level.");
             }
+        }
+    }
+
+    /// <summary>
+    /// A player that left the document can come back under its old id only through a team manager when it is
+    /// someone's approved player, or when league history still keeps its row (the row would take the new details,
+    /// and every roster and game that shows it would show them). Below that, a member adds players under new ids.
+    /// </summary>
+    private async Task EnsureNoRemovedPlayerBroughtBackAsync(Membership caller, string oldJson, JsonElement next, CancellationToken ct)
+    {
+        if (caller.Role >= RemoveLinkedPlayerRole)
+        {
+            return;
+        }
+
+        using var old = JsonDocument.Parse(oldJson);
+        var before = PlayersById(old.RootElement);
+        var added = PlayersById(next).Keys.Where(id => !before.ContainsKey(id)).ToHashSet(StringComparer.Ordinal);
+        if (added.Count == 0)
+        {
+            return;
+        }
+
+        var owner = (await organizations.ListMembersWithPlayerAsync(caller.OrganizationId, ct))
+            .FirstOrDefault(m => m.PlayerApproved && m.PlayerRef is not null && m.UserId != caller.UserId && added.Contains(m.PlayerRef));
+        if (owner is not null)
+        {
+            throw new ForbiddenException($"Only a team manager can bring back {owner.FullName}'s player.");
+        }
+
+        if ((await people.ListMirroredPlayersAsync(caller.OrganizationId, ct)).Any(p => p.RemovedAt is not null && added.Contains(p.AppRef!)))
+        {
+            throw new ForbiddenException("Only a team manager can bring back a removed player. Add them as a new player instead.");
         }
     }
 
