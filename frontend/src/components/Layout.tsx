@@ -1,5 +1,9 @@
+import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { activeTeam, useAccount, usePermissions } from '../store/useAccount'
+import { useScrollMemory } from '../hooks/useScrollMemory'
+import { useData } from '../store/useData'
+import { pageTitle } from '../utils/pageTitle'
 import { Ball } from './Ball'
 import { Icon, type IconName } from './Icon'
 import { TeamDataChoice } from './TeamDataChoice'
@@ -29,6 +33,11 @@ export function Layout() {
   const syncing = useAccount((s) => s.sync === 'saving' || s.dirty)
   const outdated = useAccount((s) => s.sync === 'outdated')
   const perms = usePermissions()
+  const title = useData((s) => pageTitle(location.pathname, s))
+  useScrollMemory()
+  useEffect(() => {
+    document.title = title
+  }, [title])
 
   return (
     <div className="min-h-dvh">
@@ -42,10 +51,12 @@ export function Layout() {
       )}
       {!immersive && (
         <header className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur-md">
-          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
-            <NavLink to="/" className="flex items-center gap-2 text-xl font-black">
+          <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-2 px-4 md:gap-4">
+            <NavLink to="/" className="flex min-h-11 shrink-0 items-center gap-2 text-xl font-black whitespace-nowrap" aria-label="פיקאפ כדורסל, לעמוד הבית">
               <Ball size={30} className="animate-spin-slow" />
-              פיקאפ <span className="text-ball">כדורסל</span>
+              <span>
+                פיקאפ<span className="hidden text-ball min-[430px]:inline"> כדורסל</span>
+              </span>
             </NavLink>
             <nav className="hidden gap-1 md:flex" aria-label="ניווט ראשי">
               {[...NAV, ...DESKTOP_EXTRA.filter((n) => n.to !== '/admin' || perms.manageTeam)].map((n) => (
@@ -61,7 +72,7 @@ export function Layout() {
                 </NavLink>
               ))}
             </nav>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 md:gap-2">
               <NavLink
                 to="/account"
                 className="chip min-h-11 max-w-[11rem]"
@@ -71,11 +82,11 @@ export function Layout() {
                 <span className="truncate">{signedIn ? (team?.name ?? 'חשבון') : 'כניסה'}</span>
                 {signedIn && <span className={`size-2 shrink-0 rounded-full ${syncing ? 'bg-led' : 'bg-good'}`} aria-hidden="true" />}
               </NavLink>
-              <NavLink to="/timer" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="שעון ושעון עצר">
+              <NavLink to="/timer" className="btn btn-ghost size-11 shrink-0 p-0 md:hidden" aria-label="שעון ושעון עצר">
                 <Icon name="timer" />
               </NavLink>
               {perms.manageTeam && (
-                <NavLink to="/admin" className="btn btn-ghost size-11 p-0 md:hidden" aria-label="ניהול והגדרות">
+                <NavLink to="/admin" className="btn btn-ghost size-11 shrink-0 p-0 md:hidden" aria-label="ניהול והגדרות">
                   <Icon name="admin" />
                 </NavLink>
               )}

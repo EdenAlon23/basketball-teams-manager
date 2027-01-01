@@ -12,6 +12,7 @@ internal static class ApiServiceCollectionExtensions
 {
     public const string CorsPolicyName = "Frontend";
     public const string AuthRateLimitPolicy = "auth";
+    public const string LinkRateLimitPolicy = "link";
 
     public static IServiceCollection AddPickupApi(this IServiceCollection services, IConfiguration configuration)
     {
@@ -58,22 +59,26 @@ internal static class ApiServiceCollectionExtensions
             .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")
             .AllowCredentials()));
 
-        // Baseline per-IP limit plus a strict policy on the auth endpoints.
-        var globalPermitPerMinute = configuration.GetValue("RateLimiting:GlobalPermitPerMinute", 100);
+        // Everyone in a hall shares one address (its Wi-Fi, or the mobile network's NAT), so a signed-in member is
+        // counted by who they are, and only anonymous callers by address. A strict policy covers password guessing.
+        var globalPermitPerMinute = configuration.GetValue("RateLimiting:GlobalPermitPerMinute", 200);
+        var userPermitPerMinute = configuration.GetValue("RateLimiting:UserPermitPerMinute", 300);
+        var linkPermitPerMinute = configuration.GetValue("RateLimiting:LinkPermitPerMinute", 60);
         var authPermitPerMinute = configuration.GetValue("RateLimiting:AuthPermitPerMinute", 10);
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions { PermitLimit = globalPermitPerMinute, Window = TimeSpan.FromMinutes(1) }));
+                context.User.TryGetUserId() is { } userId
+                    ? PerMinute($"user:{userId}", userPermitPerMinute)
+                    : PerMinute($"ip:{ClientAddress(context)}", globalPermitPerMinute));
 
-            // Login/register/refresh: tight per-IP window to slow down credential stuffing.
-            options.AddPolicy(AuthRateLimitPolicy, context =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                    _ => new FixedWindowRateLimiterOptions { PermitLimit = authPermitPerMinute, Window = TimeSpan.FromMinutes(1) }));
+            // Sign-in and sign-up: tight per-IP window to slow down credential stuffing.
+            options.AddPolicy(AuthRateLimitPolicy, context => PerMinute(ClientAddress(context), authPermitPerMinute));
+
+            // Opening a shared link, signing up through one, and staying signed in carry a secret of their own (a random
+            // token), so there is no password to guess, and a whole team does them in the same minute.
+            options.AddPolicy(LinkRateLimitPolicy, context => PerMinute(ClientAddress(context), linkPermitPerMinute));
         });
 
         // Render terminates TLS at its proxy; trust X-Forwarded-* so HTTPS redirection and client IPs are correct.
@@ -92,4 +97,9 @@ internal static class ApiServiceCollectionExtensions
 
         return services;
     }
+
+    private static string ClientAddress(HttpContext context) => context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    private static RateLimitPartition<string> PerMinute(string key, int permits) =>
+        RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1) });
 }

@@ -9,7 +9,7 @@ import { useToast } from '../components/Toast'
 import { boxScore, impactScore, mvp, playerTotals, standings, type PlayerTotals } from '../domain/stats'
 import { usePlayerMap } from '../store/selectors'
 import { useData } from '../store/useData'
-import { dateLabel, oneDecimal } from '../utils/format'
+import { dateLabel, oneDecimal, signed } from '../utils/format'
 import { FORMAT_LABEL } from '../utils/labels'
 import { shareImage, shareText, summaryImage, summaryText, type SummaryData } from '../services/share'
 
@@ -37,7 +37,14 @@ export function SummaryPage() {
   const totals = useMemo(() => [...playerTotals(games).values()], [games])
   const best = useMemo(() => mvp(games), [games])
 
-  if (!night) return <Empty title="המפגש לא נמצא" />
+  if (!night)
+    return (
+      <Empty title="המפגש לא נמצא" page>
+        <Link to="/nights" className="btn btn-primary">
+          לכל המפגשים
+        </Link>
+      </Empty>
+    )
   if (games.length === 0)
     return (
       <Empty title="עוד אין משחקים שהסתיימו">
@@ -127,8 +134,7 @@ export function SummaryPage() {
                 <TeamName name={winTeam.name} color={winTeam.color} />
               </p>
               <p className="text-muted">
-                {top.wins} נצחונות · {top.losses} הפסדים · הפרש {top.pointsFor - top.pointsAgainst > 0 ? '+' : ''}
-                {top.pointsFor - top.pointsAgainst}
+                {top.wins} נצחונות · {top.losses} הפסדים · הפרש {signed(top.pointsFor - top.pointsAgainst)}
               </p>
               <ul className="mt-2 flex flex-wrap justify-center gap-2">
                 {winTeam.playerIds.map((pid) => (
@@ -167,7 +173,7 @@ export function SummaryPage() {
             const l = leader(key)
             if (!l || l.line[key] === 0) return null
             return (
-              <li key={key} className="card flex flex-col items-center gap-1 p-4 text-center">
+              <li key={key} className="card flex flex-col items-center gap-1 p-4 text-center last:odd:col-span-2 md:last:odd:col-span-1">
                 <span className="text-sm text-muted">{label}</span>
                 <Avatar playerId={l.playerId} name={name(l.playerId)} />
                 <b>{name(l.playerId)}</b>

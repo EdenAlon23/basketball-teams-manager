@@ -16,8 +16,10 @@ namespace Pickup.Services.Workspaces;
 /// <summary>Reads and saves a team's data document (players, sessions, games, stats).</summary>
 public interface IWorkspaceService
 {
-    Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct);
+    /// <summary>The saved data. When the caller already has the saved version (<paramref name="since"/>), the data is left out.</summary>
+    Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, long? since, CancellationToken ct);
 
+    /// <summary>Saves the data and returns the new version; the data is not echoed back.</summary>
     Task<WorkspaceDto> SaveAsync(Guid userId, Guid organizationId, SaveWorkspaceRequest request, CancellationToken ct);
 
     /// <summary>The earlier copies a team manager can put back, newest first.</summary>
@@ -63,9 +65,16 @@ internal sealed class WorkspaceService(
     public const OrgRole ReadRole = OrgRole.Player;
     public const OrgRole WriteRole = OrgRole.Player;
 
-    public async Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, CancellationToken ct)
+    public async Task<WorkspaceDto> GetAsync(Guid userId, Guid organizationId, long? since, CancellationToken ct)
     {
         await access.RequireAsync(organizationId, userId, ReadRole, ct);
+        // Phones watching a live game ask every few seconds; most of the time nothing changed, and the data with all
+        // the photos can be megabytes.
+        if (since is > 0 && await workspaces.GetVersionAsync(organizationId, ct) == since)
+        {
+            return new WorkspaceDto(since.Value, null, null);
+        }
+
         var workspace = await workspaces.GetAsync(organizationId, ct);
         return workspace is null ? new WorkspaceDto(0, null, null) : await ToDtoAsync(workspace, ct);
     }
@@ -103,11 +112,13 @@ internal sealed class WorkspaceService(
             throw new ConflictException($"The team data changed on another device (version {currentVersion}). Load it first.");
         }
 
-        var photos = (await workspaces.ListPhotosAsync(organizationId, ct)).ToDictionary(p => p.PlayerRef, StringComparer.Ordinal);
+        // Loaded only for a save that carries photos: today's app never does, and it saves every few seconds.
+        var photos = sentPhotos is null
+            ? []
+            : (await workspaces.ListPhotosAsync(organizationId, ct)).ToDictionary(p => p.PlayerRef, StringComparer.Ordinal);
         if (workspace is not null)
         {
-            var nextPhotos = sentPhotos ?? photos.ToDictionary(p => p.Key, p => p.Value.DataUrl, StringComparer.Ordinal);
-            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => nextPhotos.GetValueOrDefault(r), ct);
+            await EnsureOwnPlayersUntouchedAsync(caller, workspace.Data, request.Data, r => photos.GetValueOrDefault(r)?.DataUrl, r => sentPhotos?.GetValueOrDefault(r), ct);
         }
 
         if (sentPhotos is not null)
@@ -146,7 +157,7 @@ internal sealed class WorkspaceService(
             await unitOfWork.SaveChangesAsync(ct);
         }, ct);
         await MoveLeaguesAsync(workspace, document, caller.Role >= AppLeagueService.ManageRole, ct);
-        return await ToDtoAsync(workspace, ct);
+        return new WorkspaceDto(workspace.Version, null, workspace.UpdatedAt);
     }
 
     public Task<IReadOnlyList<Guid>> ListTeamsWithLeaguesAsync(CancellationToken ct) => workspaces.ListWithLeaguesAsync(ct);
@@ -236,6 +247,11 @@ internal sealed class WorkspaceService(
         }
 
         var photo = await workspaces.GetPhotoAsync(organizationId, playerRef, ct);
+        if (dataUrl is not null)
+        {
+            await EnsurePhotoRoomAsync(organizationId, workspace, playerRef, photo is null ? 0 : photo.DataUrl.Length, dataUrl.Length, ct);
+        }
+
         if (dataUrl is null)
         {
             if (photo is not null)
@@ -258,6 +274,40 @@ internal sealed class WorkspaceService(
 
     private const string PhotosProperty = "photos";
 
+    /// <summary>
+    /// A team's photos are bounded in number and total size, so loading them with the team's data stays cheap. Photos
+    /// of players no longer in the saved data (a player removed, or a photo sent for a player never saved) give way
+    /// first; a photo for a player not saved yet still counts, so it cannot grow the set past the limit either.
+    /// </summary>
+    private async Task EnsurePhotoRoomAsync(Guid organizationId, TeamWorkspace? workspace, string playerRef, int replacedLength, int newLength, CancellationToken ct)
+    {
+        var (count, length) = await workspaces.PhotoUsageAsync(organizationId, ct);
+        bool Fits() => (replacedLength > 0 || count < TeamPlayerPhoto.MaxPerTeam) && length - replacedLength + newLength <= TeamPlayerPhoto.MaxTotalLength;
+        if (Fits())
+        {
+            return;
+        }
+
+        var saved = new HashSet<string>(StringComparer.Ordinal);
+        if (workspace is not null)
+        {
+            using var doc = JsonDocument.Parse(workspace.Data);
+            saved.UnionWith(PlayersById(doc.RootElement).Keys);
+        }
+
+        var orphans = (await workspaces.ListPhotoRefsAsync(organizationId, ct)).Where(r => r != playerRef && !saved.Contains(r)).ToList();
+        if (orphans.Count > 0)
+        {
+            await workspaces.DeletePhotosAsync(organizationId, orphans, ct);
+            (count, length) = await workspaces.PhotoUsageAsync(organizationId, ct);
+        }
+
+        if (!Fits())
+        {
+            throw Invalid("dataUrl", $"A team keeps at most {TeamPlayerPhoto.MaxPerTeam} photos of {TeamPlayerPhoto.MaxTotalLength / 1_000_000} MB in all.");
+        }
+    }
+
     private static bool IsPhoto(string value) =>
         value.Length <= TeamPlayerPhoto.MaxLength && value.StartsWith(TeamPlayerPhoto.Prefix, StringComparison.Ordinal);
 
@@ -272,6 +322,11 @@ internal sealed class WorkspaceService(
             }
 
             map[p.Name] = p.Value.GetString()!;
+        }
+
+        if (map.Count > TeamPlayerPhoto.MaxPerTeam || map.Values.Sum(v => (long)v.Length) > TeamPlayerPhoto.MaxTotalLength)
+        {
+            throw Invalid("photos", $"A team keeps at most {TeamPlayerPhoto.MaxPerTeam} photos of {TeamPlayerPhoto.MaxTotalLength / 1_000_000} MB in all.");
         }
 
         return map;
@@ -469,11 +524,12 @@ internal sealed class WorkspaceService(
             SizeBytes = current.SizeBytes,
             SavedAt = current.UpdatedAt,
             SavedByName = current.UpdatedByName,
+            SavedByUserId = current.UpdatedByUserId,
             TakenAt = now,
         });
         foreach (var old in copies.Skip(TeamWorkspaceSnapshot.Keep - 1))
         {
-            workspaces.RemoveSnapshot(old);
+            workspaces.RemoveSnapshot(old.Id);
         }
     }
 

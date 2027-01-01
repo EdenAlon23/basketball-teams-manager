@@ -14,6 +14,7 @@ import { LeaguePage } from './pages/LeaguePage'
 import { LeaguesPage } from './pages/LeaguesPage'
 import { NewNightPage } from './pages/NewNightPage'
 import { NightPage } from './pages/NightPage'
+import { NotFoundPage } from './pages/NotFoundPage'
 import { NightsPage } from './pages/NightsPage'
 import { PlayerPage } from './pages/PlayerPage'
 import { PlayersPage } from './pages/PlayersPage'
@@ -133,7 +134,7 @@ function AppRoutes() {
         <Route path="stats" element={<StatsPage />} />
         <Route path="timer" element={<TimerPage />} />
         <Route path="admin" element={<AdminPage />} />
-        <Route path="*" element={<HomePage />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
   )

@@ -28,7 +28,9 @@
   --color-team-white: #f2f2f2;
   --color-team-black: #4a4a4a;
   --radius-brand: 1rem;
-  --animate-page: page-in 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  /* "backwards", never "both": a transform animation that keeps filling makes <main> the containing block of every
+     position:fixed child, which pushed the scoring buttons below the screen on phones. */
+  --animate-page: page-in 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   --animate-pop: pop 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) both;
   --animate-rise: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-spin-slow: spin 9s linear infinite;
@@ -129,14 +131,19 @@ textarea {
   .btn {
     @apply inline-flex min-h-11 select-none items-center justify-center gap-2 rounded-brand border border-line bg-panel-2 px-4 font-semibold text-ink transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40;
   }
-  .btn:hover {
-    @apply border-muted;
+  /* Hover only where there is a real pointer: on a phone it stays stuck on the last button tapped. */
+  @media (hover: hover) {
+    .btn:hover {
+      @apply border-muted;
+    }
   }
   .btn-primary {
     @apply border-ball bg-ball text-ball-ink shadow-[0_6px_24px_-8px_var(--color-ball)];
   }
-  .btn-primary:hover {
-    @apply border-ball bg-ball-deep text-ink;
+  @media (hover: hover) {
+    .btn-primary:hover {
+      @apply border-ball bg-ball-deep text-ink;
+    }
   }
   .btn-ghost {
     @apply border-transparent bg-transparent;
@@ -155,6 +162,30 @@ textarea {
   }
   .chip[aria-pressed='true'] {
     @apply border-ball bg-ball/15 text-ink;
+  }
+  @media (pointer: coarse) {
+    .chip {
+      @apply min-h-11;
+    }
+  }
+  /* A row of chips that scrolls sideways on a phone (edge to edge of its card) and wraps where there is room. */
+  .chip-row {
+    @apply -mx-5 flex gap-2 overflow-x-auto px-5 py-1 whitespace-nowrap sm:mx-0 sm:flex-wrap sm:px-0;
+    scrollbar-width: none;
+  }
+  .chip-row > * {
+    @apply shrink-0;
+  }
+  /* Pick-a-player tile: the border, tint and check mark say "picked", so the rest never looks disabled. */
+  .pick {
+    @apply relative flex w-full flex-col items-center gap-1 rounded-xl border border-line bg-panel-2 p-2 transition;
+  }
+  .pick[aria-pressed='true'] {
+    @apply border-ball bg-ball/15;
+  }
+  .pick[aria-pressed='true']::after {
+    content: '✓';
+    @apply absolute start-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-ball text-xs font-black text-ball-ink;
   }
   .led {
     @apply font-bold tabular-nums text-led;

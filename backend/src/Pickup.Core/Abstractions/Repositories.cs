@@ -98,6 +98,9 @@ public interface IOrganizationRepository
     void Add(Invitation invitation);
 }
 
+/// <summary>An earlier copy without its content: up to 4 MB each, so lists and checks must never load it.</summary>
+public sealed record WorkspaceSnapshotView(Guid Id, long Version, int SizeBytes, DateTimeOffset SavedAt, string SavedByName, DateTimeOffset TakenAt);
+
 public interface IWorkspaceRepository
 {
     Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct);
@@ -105,16 +108,19 @@ public interface IWorkspaceRepository
     /// <summary>The teams whose data still holds leagues (stage 5 moves them to the competition tables).</summary>
     Task<IReadOnlyList<Guid>> ListWithLeaguesAsync(CancellationToken ct);
 
+    /// <summary>The saved version alone, without loading the data; null when nothing was saved yet.</summary>
+    Task<long?> GetVersionAsync(Guid organizationId, CancellationToken ct);
+
     void Add(TeamWorkspace workspace);
 
-    /// <summary>The team's earlier copies, newest first.</summary>
-    Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
+    /// <summary>The team's earlier copies, newest first, without their content.</summary>
+    Task<IReadOnlyList<WorkspaceSnapshotView>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
 
     Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct);
 
     void AddSnapshot(TeamWorkspaceSnapshot snapshot);
 
-    void RemoveSnapshot(TeamWorkspaceSnapshot snapshot);
+    void RemoveSnapshot(Guid snapshotId);
 
     /// <summary>Every player photo of the team (tracked, so a save can change them).</summary>
     Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct);
@@ -124,6 +130,14 @@ public interface IWorkspaceRepository
     void AddPhoto(TeamPlayerPhoto photo);
 
     void RemovePhoto(TeamPlayerPhoto photo);
+
+    /// <summary>How many photos the team has and their total length, counted by the database.</summary>
+    Task<(int Count, long Length)> PhotoUsageAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>The player ids that have a photo.</summary>
+    Task<IReadOnlyList<string>> ListPhotoRefsAsync(Guid organizationId, CancellationToken ct);
+
+    Task DeletePhotosAsync(Guid organizationId, IReadOnlyCollection<string> playerRefs, CancellationToken ct);
 }
 
 public sealed record UserRsvpView(string TeamName, string NightRef, string DisplayName, Entities.RsvpStatus Status, DateTimeOffset RespondedAt);
