@@ -139,10 +139,14 @@ internal sealed partial class AppLeagueService
         foreach (var item in sent.EnumerateArray())
         {
             var id = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            var allowed = id is { Length: > 0 } &&
-                          ((before.TryGetValue(id, out var was) && JsonElement.DeepEquals(was, item)) ||
-                           known.Contains(id) ||
-                           (id.Length <= Player.MaxAppRefLength && await competitions.GetAppCompetitionAsync(organizationId, id, ct) is not null));
+            // A league the server holds belongs to the server: a member's copy of it is never stored, changed or not,
+            // so it can neither replace the league's settings nor bring it back at startup once a manager deletes it.
+            // Any other league stays only as the team's data already had it (one the startup move has yet to read).
+            var onServer = id is { Length: > 0 } &&
+                           (known.Contains(id) ||
+                            (id.Length <= Player.MaxAppRefLength && await competitions.GetAppCompetitionAsync(organizationId, id, ct) is not null));
+            var allowed = id is { Length: > 0 } && !onServer &&
+                          before.TryGetValue(id, out var was) && JsonElement.DeepEquals(was, item);
             if (allowed)
             {
                 keep.Add(JsonNode.Parse(item.GetRawText()));
