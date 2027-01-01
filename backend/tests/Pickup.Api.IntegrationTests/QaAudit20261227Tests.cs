@@ -7,6 +7,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -126,7 +128,7 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
     public async Task OneMemberCannotFillTheTeamWithPhotos()
     {
         var (owner, team) = await SignUpTeamAsync(NewClient());
-        // All saved players: a photo of a player that was never saved would give way to the next one.
+        // Photos of saved players: those of nobody would give way to a new one.
         var players = string.Join(",", Enumerable.Range(0, TeamPlayerPhoto.MaxPerTeam).Select(i => $$"""{"id":"p{{i}}"}"""));
         await PutAsync(owner, team, 0, $$"""{"players":[{{players}}]}""");
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -187,11 +189,14 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
         Assert.Equal("יוסי כהן", Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
     }
 
-    [Fact]
-    public async Task ACopySavedBeforeThePersonJoinedIsNotTheirs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANamesakeCannotEraseTheNameOfAnAuthorWhoLeft(bool namesakeJoinedFirst)
     {
-        // The author has left the team since, so nobody else in it has the name; the namesake joined later.
+        // The author has left the team since, so nobody else in it has the name.
         var (owner, team) = await SignUpTeamAsync(NewClient());
+        var namesake = namesakeJoinedFirst ? (await JoinAsync(owner, team, "נועם לוי")).Client : null;
         var (author, authorId) = await JoinAsync(owner, team, "נועם לוי");
         await PutAsync(author, team, 0, "{}");
         await PutAsync(author, team, 1, "{}");
@@ -202,28 +207,43 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
             await db.Memberships.Where(m => m.UserId == authorId && m.OrganizationId == team.Id).ExecuteDeleteAsync();
         }
 
-        var (namesake, _) = await JoinAsync(owner, team, "נועם לוי");
+        namesake ??= (await JoinAsync(owner, team, "נועם לוי")).Client;
         (await namesake.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).EnsureSuccessStatusCode();
 
         Assert.Equal("נועם לוי", Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
     }
 
     [Fact]
-    public async Task ACopyFromBeforeTheIdWasKeptStillLosesTheDeletedPersonsName()
+    public async Task CopiesFromBeforeTheIdWasKeptLoseTheirNamesInTheMigration()
     {
-        var (owner, team) = await SignUpTeamAsync(NewClient());
-        var (member, _) = await JoinAsync(owner, team, "רותם היחיד");
-        await PutAsync(member, team, 0, "{}");
-        await PutAsync(member, team, 1, "{}");
-        await using (var scope = factory.Services.CreateAsyncScope())
+        // A database of its own: the schema goes back and forth.
+        await using var own = new PickupApiFactory();
+        try
         {
-            await scope.ServiceProvider.GetRequiredService<PickupDbContext>().TeamWorkspaceSnapshots
-                .Where(s => s.OrganizationId == team.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByUserId, (Guid?)null));
+            var (owner, team) = await SignUpTeamAsync(Client(own));
+            await PutAsync(owner, team, 0, "{}");
+            await PutAsync(owner, team, 1, "{}");
+            Assert.NotEqual(string.Empty, Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
+
+            await using (var scope = own.Services.CreateAsyncScope())
+            {
+                var migrator = scope.ServiceProvider.GetRequiredService<PickupDbContext>().GetService<IMigrator>();
+                await migrator.MigrateAsync("PrivacyConsentAndAccountDeletion");
+                await migrator.MigrateAsync();
+            }
+
+            var copy = Assert.Single(await SnapshotsAsync(owner, team));
+            Assert.Equal(string.Empty, copy.SavedByName);
+            Assert.Equal(1, copy.Version);
+
+            // The last editor is known, so that name stays.
+            await using var after = own.Services.CreateAsyncScope();
+            Assert.Equal("בעלים", (await after.ServiceProvider.GetRequiredService<PickupDbContext>().TeamWorkspaces.SingleAsync(w => w.OrganizationId == team.Id)).UpdatedByName);
         }
-
-        (await member.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).EnsureSuccessStatusCode();
-
-        Assert.Equal(string.Empty, Assert.Single(await SnapshotsAsync(owner, team)).SavedByName);
+        finally
+        {
+            await ((IAsyncLifetime)own).DisposeAsync();
+        }
     }
 
     /// <summary>Collects the SQL the API runs.</summary>

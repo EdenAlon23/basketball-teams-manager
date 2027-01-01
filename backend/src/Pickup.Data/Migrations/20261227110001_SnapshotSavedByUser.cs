@@ -29,6 +29,13 @@ namespace Pickup.Data.Migrations
                 principalTable: "users",
                 principalColumn: "Id",
                 onDelete: ReferentialAction.SetNull);
+
+            // The copies made so far hold a name and nothing that proves whose it is, so it could never be erased for
+            // the right person when an account is deleted. Clear it once here; the copies themselves are not touched.
+            migrationBuilder.Sql("""UPDATE team_workspace_snapshots SET "SavedByName" = '' WHERE "SavedByUserId" IS NULL;""");
+
+            // The same for team data whose last editor has already deleted the account: the id is gone, the name stayed.
+            migrationBuilder.Sql("""UPDATE team_workspaces SET "UpdatedByName" = '' WHERE "UpdatedByUserId" IS NULL;""");
         }
 
         /// <inheritdoc />
