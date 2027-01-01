@@ -1,4 +1,5 @@
 import type { AppData, Game, Id, League, Night, Player } from '../models'
+import { leagueStarted } from './league'
 import { fingerprint, settingsFingerprint, type SyncBase } from './syncBase'
 
 /** True when the device holds nothing a team would miss (a fresh install, or data already cleared). */
@@ -43,6 +44,8 @@ const union = (a: Id[], b: Id[]): Id[] => [...new Set([...a, ...b])]
 
 /** Rules from outside the data: which players this device may change (the server refuses the rest). */
 export interface MergeRules {
+  /** For a game both copies changed: the version to keep. Default: this device's. */
+  game?: (remote: Game, local: Game) => Game
   /** For a player both copies have: the version to keep. Default: this device's. */
   player?: (remote: Player, local: Player) => Player
   /** Whether this device may change this player's photo. Default: yes. */
@@ -60,6 +63,17 @@ export interface MergeBase {
 
 /** Nothing happened in it yet: no stat, no second on the clock. Only such a duplicate is safe to drop. */
 const untouched = (g: Game | undefined): boolean => !g || (g.events.length === 0 && g.elapsedSec === 0 && Object.keys(g.secondsPlayed).length === 0)
+
+/** Whether both copies hold the same season: the same teams, and the same games of the table or the groups. */
+function sameSchedule(a: League, b: League): boolean {
+  const ids = (l: League) =>
+    l.fixtures
+      .filter((f) => f.stage !== 'ko')
+      .map((f) => f.id)
+      .sort()
+      .join()
+  return JSON.stringify(a.teamIds) === JSON.stringify(b.teamIds) && ids(a) === ids(b)
+}
 
 /** Of two games started for one fixture (two phones at once), the one to keep: more recorded, more played, then older. */
 function keptGame(a: Game | undefined, b: Game | undefined): Game | undefined {
@@ -87,16 +101,21 @@ export function mergeData(local: AppData, remote: AppData, rules: MergeRules = {
     teamIds: union(r.teamIds, l.teamIds),
     gameIds: union(r.gameIds, l.gameIds),
   })
-  const allGames = byId({ remote: remote.games, local: local.games, base: base?.data.games })
+  const allGames = byId({ remote: remote.games, local: local.games, pick: rules.game, base: base?.data.games })
   const gameMap = new Map(allGames.map((g) => [g.id, g]))
   const dropped = new Set<Id>()
   const leagues = byId<League>({
     remote: remote.leagues ?? [],
     local: local.leagues ?? [],
     base: base?.data.leagues,
-    pick: (r, l) => ({
-      ...l,
-      fixtures: byId({
+    pick: (r, l) => {
+      if (!sameSchedule(r, l)) {
+        // One side rebuilt the schedule for other teams: both lists together would be two seasons in one. The one
+        // that is already being played stays, else this device's.
+        const kept = leagueStarted(r) && !leagueStarted(l) ? r : l
+        return { ...l, teamIds: kept.teamIds, groups: kept.groups, fixtures: kept.fixtures }
+      }
+      const fixtures = byId({
         remote: r.fixtures,
         local: l.fixtures,
         pick: (rf, lf) => {
@@ -106,8 +125,9 @@ export function mergeData(local: AppData, remote: AppData, rules: MergeRules = {
           if (untouched(gameMap.get(other))) dropped.add(other)
           return { ...lf, gameId: keep?.id ?? lf.gameId }
         },
-      }),
-    }),
+      })
+      return { ...l, fixtures }
+    },
   })
   const players = byId({ remote: remote.players, local: local.players, pick: rules.player, base: base?.data.players, mayRemove: rules.canRemovePlayer })
   const teams = byId({ remote: remote.teams, local: local.teams, base: base?.data.teams })

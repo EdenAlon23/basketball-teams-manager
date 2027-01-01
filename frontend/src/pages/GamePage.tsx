@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Avatar } from '../components/Avatar'
 import { LineupSetup } from '../components/LineupSetup'
 import { RecorderGate } from '../components/RecorderGate'
+import { RecordingContext } from '../components/recordingContext'
 import { ConfirmButton } from '../components/ConfirmButton'
 import { Confetti } from '../components/Confetti'
 import { Icon } from '../components/Icon'
@@ -12,7 +13,7 @@ import { Stopwatch } from '../components/Stopwatch'
 import { TeamDot } from '../components/TeamBadge'
 import { useToast } from '../components/Toast'
 import { useTicker, useWakeLock } from '../hooks/useTicker'
-import { atPeriodBreak, currentPeriod, nextStop, periodName, periodsOf, shotClockOff } from '../domain/clock'
+import { atPeriodBreak, clockStep, currentPeriod, nextStop, periodName, periodsOf, shotClockOff } from '../domain/clock'
 import { readShot, saveShot } from '../utils/shotClock'
 import { needsLineup, playersPerSide } from '../domain/lineup'
 import { pointsFor } from '../domain/rules'
@@ -93,10 +94,17 @@ function LiveGame({ game }: { game: Game }) {
     if (shotLen > 0) saveShot(game.id, shot)
   }, [game.id, shot, shotLen])
 
+  // Someone else records now, or this phone let go: its clock must stop, or it would keep changing their game.
+  const recording = useContext(RecordingContext)
+  useEffect(() => {
+    if (!recording) setRunning(false)
+  }, [recording])
+
   useWakeLock(running)
 
   // Whole seconds go to the store (minutes played per player); the fraction stays local for a smooth display.
-  useTicker(running && !final, (d) => {
+  useTicker(running && recording && !final, (delta) => {
+    const d = clockStep(game, elapsed, shotLen > 0 ? shot : null, delta)
     if (shotLen > 0) setShot((s) => Math.max(0, s - d))
     setFraction((f) => {
       let acc = f + d

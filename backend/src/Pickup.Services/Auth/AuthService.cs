@@ -143,21 +143,29 @@ internal sealed class AuthService(
         await inviteRegisterValidator.EnsureValidAsync(request, ct);
         // Check the link before creating anything, so a wrong or expired code leaves no account behind.
         await organizationService.PreviewInvitationAsync(request.Token, ct);
-        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, ct);
-        await organizationService.AcceptInvitationAsync(user.Id, new AcceptInvitationRequest(request.Token), ct);
-        return result;
+        return await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, user => organizationService.AddToTeamAsync(user, request.Token, ct), ct);
     }
 
     public async Task<AuthResult> RegisterWithRsvpAsync(RsvpRegisterRequest request, string? ipAddress, CancellationToken ct)
     {
         await rsvpRegisterValidator.EnsureValidAsync(request, ct);
         await rsvpService.EnsureUsableAsync(request.Token, ct);
-        var (user, result) = await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, ct);
-        await rsvpService.JoinAsync(user.Id, request.Token, ct);
-        return result;
+        return await CreateProfileAsync(request.DisplayName, request.Username, request.Password, request.Consent!, ipAddress, user => rsvpService.AddToTeamAsync(user.Id, request.Token, ct), ct);
     }
 
-    private async Task<(User User, AuthResult Result)> CreateProfileAsync(string displayName, string rawUsername, string password, PrivacyConsent consent, string? ipAddress, CancellationToken ct)
+    /// <summary>
+    /// Creates a profile and its place in a team (<paramref name="addToTeam"/>) in one save. If the team can't take
+    /// the person, no account stays behind holding the username; and when a whole team opens one link at the same
+    /// moment, the ones who collided are tried again instead of being refused.
+    /// </summary>
+    private Task<AuthResult> CreateProfileAsync(string displayName, string rawUsername, string password, PrivacyConsent consent, string? ipAddress, Func<User, Task> addToTeam, CancellationToken ct)
+    {
+        // Slow on purpose, so done once and not on every try.
+        var passwordHash = new Lazy<string>(() => passwordHasher.Hash(password));
+        return unitOfWork.RetryOnConflictAsync(() => CreateProfileOnceAsync(displayName, rawUsername, passwordHash, consent, ipAddress, addToTeam, ct), ct);
+    }
+
+    private async Task<AuthResult> CreateProfileOnceAsync(string displayName, string rawUsername, Lazy<string> passwordHash, PrivacyConsent consent, string? ipAddress, Func<User, Task> addToTeam, CancellationToken ct)
     {
         var username = NormalizeUsername(rawUsername.Trim());
         if (await users.UsernameExistsAsync(username, ct))
@@ -171,15 +179,16 @@ internal sealed class AuthService(
             Id = Guid.CreateVersion7(),
             Username = username,
             FullName = displayName.Trim(),
-            PasswordHash = passwordHasher.Hash(password),
+            PasswordHash = passwordHash.Value,
             CreatedAt = now,
             LastLoginAt = now,
         };
         ApplyConsent(user, consent, now);
         users.Add(user);
+        await addToTeam(user);
         var result = IssueTokens(user, ipAddress, now, out _);
         await unitOfWork.SaveChangesAsync(ct);
-        return (user, result);
+        return result;
     }
 
     public async Task<AuthResult> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken ct)

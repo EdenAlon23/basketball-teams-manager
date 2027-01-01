@@ -1,4 +1,8 @@
+using System.Security.Cryptography;
+
 using Microsoft.EntityFrameworkCore;
+
+using Npgsql;
 
 using Pickup.Core.Abstractions;
 using Pickup.Core.Entities;
@@ -36,6 +40,29 @@ public sealed class PickupDbContext(DbContextOptions<PickupDbContext> options) :
     public DbSet<TeamPlayerPhoto> TeamPlayerPhotos => Set<TeamPlayerPhoto>();
 
     Task IUnitOfWork.SaveChangesAsync(CancellationToken ct) => SaveChangesAsync(ct);
+
+    /// <summary>Enough for a whole hall opening one link together: every round at least one of them gets through.</summary>
+    private const int MaxTries = 12;
+
+    async Task<T> IUnitOfWork.RetryOnConflictAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await work();
+            }
+            catch (DbUpdateException e) when (attempt < MaxTries && LostARace(e))
+            {
+                ChangeTracker.Clear();
+                // Spread out, so the ones who collided do not collide again.
+                await Task.Delay(RandomNumberGenerator.GetInt32(5, 30 * Math.Min(attempt, 5)), ct);
+            }
+        }
+    }
+
+    private static bool LostARace(DbUpdateException e) =>
+        e is DbUpdateConcurrencyException || e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
     async Task IUnitOfWork.InTransactionAsync(Func<Task> work, CancellationToken ct)
     {

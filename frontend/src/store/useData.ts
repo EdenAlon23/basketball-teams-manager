@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import { MAX_ELAPSED_SEC, MAX_GAME_EVENTS } from '../models'
 import type {
   AppData,
@@ -23,6 +23,7 @@ import type {
   PeriodCount,
 } from '../models'
 import {
+  competitionPhase,
   initialFixtures,
   isKnockoutGame,
   laterGameStarted,
@@ -38,6 +39,7 @@ import { durationFor } from '../domain/clock'
 import { isTied } from '../domain/stats'
 import { newId } from '../utils/id'
 import { playersPerSide, substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
+import { DATA_KEY, PHOTOS_KEY, safeStorage } from './deviceStorage'
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFormat: '5v5',
@@ -49,32 +51,6 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: true,
   adminPinHash: null,
   introSeen: false,
-}
-
-/** Storage that never throws into React: a full disk or private mode just reports through an event. */
-export const STORAGE_ERROR_EVENT = 'hoops:storage-error'
-export const safeStorage: StateStorage = {
-  getItem: (k) => {
-    try {
-      return localStorage.getItem(k)
-    } catch {
-      return null
-    }
-  },
-  setItem: (k, v) => {
-    try {
-      localStorage.setItem(k, v)
-    } catch {
-      window.dispatchEvent(new Event(STORAGE_ERROR_EVENT))
-    }
-  },
-  removeItem: (k) => {
-    try {
-      localStorage.removeItem(k)
-    } catch {
-      /* ignore */
-    }
-  },
 }
 
 export interface NewNightInput {
@@ -120,7 +96,8 @@ interface Actions {
   upsertPlayer: (p: Omit<Player, 'id' | 'createdAt'> & { id?: Id }) => Id
   removePlayer: (id: Id) => void
   upsertTeam: (t: Omit<Team, 'id' | 'createdAt'> & { id?: Id }) => Id
-  removeTeam: (id: Id) => void
+  /** Refused (returns false) while a competition that is not over still needs the team. */
+  removeTeam: (id: Id) => boolean
   createNight: (input: NewNightInput) => Id
   updateNight: (id: Id, patch: Partial<Night>) => void
   setNightTeams: (nightId: Id, drafts: TeamDraft[]) => void
@@ -203,11 +180,16 @@ export const useData = create<Data & Actions>()(
         })
         return id
       },
-      removeTeam: (id) =>
+      removeTeam: (id) => {
+        const { leagues, games } = get()
+        // Its remaining games could never be played, so the season (and the playoff after it) would never end.
+        if (leagues.some((l) => l.teamIds.includes(id) && competitionPhase(l, games) !== 'done')) return false
         set((s) => ({
           teams: s.teams.filter((t) => t.id !== id),
           nights: s.nights.map((n) => ({ ...n, teamIds: n.teamIds.filter((x) => x !== id) })),
-        })),
+        }))
+        return true
+      },
 
       createNight: (input) => {
         const id = newId()
@@ -458,7 +440,7 @@ export const useData = create<Data & Actions>()(
       resetAll: () => set({ ...initial, settings: { ...DEFAULT_SETTINGS, introSeen: true } }),
     }),
     {
-      name: 'hoops-night:data',
+      name: DATA_KEY,
       version: 1,
       storage: createJSONStorage(() => safeStorage),
       partialize: (s): Data => ({
@@ -499,7 +481,7 @@ export const usePhotos = create<PhotoState>()(
         }),
       replacePhotos: (photos) => set({ photos }),
     }),
-    { name: 'hoops-night:photos', storage: createJSONStorage(() => safeStorage) },
+    { name: PHOTOS_KEY, storage: createJSONStorage(() => safeStorage) },
   ),
 )
 

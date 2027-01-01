@@ -85,6 +85,7 @@ async function authenticate(path: string, body: unknown): Promise<AccountUser> {
   if (!res.ok) throw await readError(res)
   const data = (await res.json()) as AuthResponse
   accessToken = data.accessToken
+  signedInAs = data.user.id
   return data.user
 }
 
@@ -108,7 +109,13 @@ export const registerPersonal = (fullName: string, email: string, password: stri
   authenticate('/auth/register', { fullName, email, password, consent })
 
 /** Restores a session from the HttpOnly refresh cookie. Returns the user, or null when there is no session. */
-export function restoreSession(): Promise<AccountUser | null> {
+export async function restoreSession(): Promise<AccountUser | null> {
+  const user = await sharedRefresh()
+  signedInAs = user?.id ?? null
+  return user
+}
+
+function sharedRefresh(): Promise<AccountUser | null> {
   // One refresh at a time: calls that need it together share it. Sending the same refresh cookie twice would
   // look like a replayed (stolen) token to the server.
   inFlight ??= refreshOnce().finally(() => {
@@ -146,9 +153,19 @@ async function refreshOnce(): Promise<AccountUser | null> {
   return data.user
 }
 
+/** Who this tab is signed in as. */
+let signedInAs: string | null = null
+
 function refreshSession(): Promise<'ok' | 'expired' | 'down'> {
-  return restoreSession().then(
-    (user) => (user ? 'ok' : 'expired'),
+  return sharedRefresh().then(
+    (user) => {
+      if (!user) return 'expired'
+      if (signedInAs === null || user.id === signedInAs) return 'ok'
+      // The cookie is the whole browser's: another tab signed in as someone else. What this tab still holds must
+      // never be read or saved under their name.
+      accessToken = null
+      return 'expired'
+    },
     () => 'down',
   )
 }

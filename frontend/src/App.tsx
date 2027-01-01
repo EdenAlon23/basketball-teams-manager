@@ -26,7 +26,7 @@ import { SummaryPage } from './pages/SummaryPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { TimerPage } from './pages/TimerPage'
 import { startSync, useAccount } from './store/useAccount'
-import { STORAGE_ERROR_EVENT } from './store/useData'
+import { STORAGE_ERROR_EVENT } from './store/deviceStorage'
 
 const INTRO_KEY = 'hoops-night:intro-played'
 
@@ -81,7 +81,15 @@ function Gate({ children }: { children: React.ReactNode }) {
   const status = useAccount((s) => s.status)
   const knownOnDevice = useAccount((s) => s.activeTeamId !== null)
   const [skipped, setSkipped] = useState(false)
+  const signedOutElsewhere = useAccount((s) => s.signedOutElsewhere)
   const { pathname } = useLocation()
+  // Before anything else: whoever uses this browser next must not see the team of the person who left.
+  if (signedOutElsewhere)
+    return (
+      <div className="court-glow grid min-h-dvh place-items-center text-muted" role="status">
+        התנתקת בלשונית אחרת...
+      </div>
+    )
   // Invite links, public player profiles and the privacy policy open for anyone; the join page signs people in itself.
   if (pathname.startsWith('/join/') || pathname.startsWith('/rsvp/') || pathname.startsWith('/p/') || pathname === '/privacy') return children
   // A device that was signed in opens straight into its (locally saved) team while the session is checked.

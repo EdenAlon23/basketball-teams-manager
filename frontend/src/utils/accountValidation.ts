@@ -33,9 +33,15 @@ export function friendlyError(status: number, fallback: string): string {
     case 401:
       return 'שם משתמש או סיסמה שגויים'
     case 403:
+      if (/removed you/i.test(fallback)) return 'מנהל הקבוצה הסיר אותך מהקבוצה. בקשו ממנו קישור הזמנה כדי לחזור.'
       return 'אין לך הרשאה לפעולה הזאת'
     case 409:
-      return /team name|username/i.test(fallback) ? 'השם הזה כבר תפוס' : 'כבר קיים חשבון כזה'
+      // The server's words say which of the two sides collided; only one of them is about an account.
+      if (/team name|username/i.test(fallback)) return 'השם הזה כבר תפוס'
+      if (/account|e-mail/i.test(fallback)) return 'כבר קיים חשבון כזה'
+      if (/owner/i.test(fallback)) return 'קודם הופכים חבר אחר למנהל ראשי.'
+      if (/player/i.test(fallback)) return 'השחקן הזה כבר מקושר לפרופיל אחר'
+      return 'מישהו אחר שינה את זה באותו רגע. נסו שוב.'
     case 404:
     case 405:
       return 'השרת עדיין לא מחובר לאתר. נסו שוב בעוד כמה דקות.'
@@ -45,6 +51,8 @@ export function friendlyError(status: number, fallback: string): string {
       // The free API host sleeps when idle; the first request wakes it.
       return 'השרת מתעורר (זה לוקח עד דקה). נסו שוב בעוד רגע.'
     case 422:
+      if (/owner/i.test(fallback)) return 'בקבוצה חייב להישאר מנהל ראשי אחד לפחות.'
+      if (/full/i.test(fallback)) return 'הקישור מלא. בקשו מהמארגן קישור חדש.'
       return 'הקישור לא תקף או שפג תוקפו'
     case 423:
       return 'יותר מדי ניסיונות. נסו שוב בעוד 15 דקות.'

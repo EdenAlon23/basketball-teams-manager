@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { Empty, PageHeader } from '../components/PageHeader'
 import { TeamDot } from '../components/TeamBadge'
+import { useToast } from '../components/Toast'
 import { standings } from '../domain/stats'
 import { MAX_TEAM_PLAYERS, TEAM_COLORS, type Team, type TeamColor } from '../models'
 import { usePlayerMap } from '../store/selectors'
@@ -20,6 +21,7 @@ export function TeamsPage() {
   const { upsertTeam, removeTeam } = useData()
   const map = usePlayerMap()
   const perms = usePermissions()
+  const toast = useToast((s) => s.show)
   const [editing, setEditing] = useState<Team | 'new' | null>(null)
   const records = useMemo(() => new Map(standings(games).map((r) => [r.teamId, r])), [games])
 
@@ -69,7 +71,9 @@ export function TeamsPage() {
                       body="הקבוצה תימחק. משחקים קודמים נשמרים."
                       confirmLabel="מחיקה"
                       className="btn btn-ghost text-bad"
-                      onConfirm={() => removeTeam(t.id)}
+                      onConfirm={() => {
+                        if (!removeTeam(t.id)) toast('הקבוצה משחקת בתחרות שעוד לא הסתיימה. מסיימים או מוחקים קודם את התחרות.')
+                      }}
                     />
                   )}
                 </div>
