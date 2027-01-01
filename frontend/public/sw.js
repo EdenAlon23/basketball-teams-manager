@@ -2,9 +2,10 @@
 // home screen. Hand-written, no build step: it only caches the app's own files. The API is never cached; the app
 // keeps its data on the device and syncs by itself when the connection is back.
 //
-//   loads of the app's page (/ or /index.html): network first, the saved page when offline
+// Paths are read from the worker's scope (the folder the app is served from: / on Vercel, or a sub-folder):
+//   loads of the app's page (<scope> or <scope>index.html): network first, the saved page when offline
 //   other page loads (a link straight to a file): straight to the network, never saved as the page
-//   /assets/*  (hashed, never change): cache first
+//   <scope>assets/*  (hashed, never change): cache first
 //   other files of the app (icons, manifest): cached copy at once, refreshed in the background
 //   /api/*, other sites, anything but GET: straight to the network
 
@@ -15,9 +16,15 @@ const PAGE = './index.html'
 const MATCH = { ignoreVary: true }
 const SHELL = [PAGE, './favicon.svg', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png']
 
-/** The app's own page: its screens are # routes, so it is only ever loaded at / (or /index.html). */
+/** The folder the app is served from, ending in /: / at a site's root, /pickup/ in a sub-folder. */
+function basePath() {
+  return new URL(self.registration.scope).pathname
+}
+
+/** The app's own page: its screens are # routes, so it is only ever loaded at its folder (or its index.html). */
 function isAppPagePath(pathname) {
-  return pathname === '/' || pathname === '/index.html'
+  const base = basePath()
+  return pathname === base || pathname === base + 'index.html'
 }
 
 /** @returns {'network' | 'page' | 'cache-first' | 'refresh'} */
@@ -27,7 +34,7 @@ function strategyFor(url, method, mode, origin) {
   // A link straight to a file (the icon, say) is a page load too, but it is not the app: it must never be saved
   // as the page the app opens from offline.
   if (mode === 'navigate') return isAppPagePath(url.pathname) ? 'page' : 'network'
-  if (url.pathname.startsWith('/assets/')) return 'cache-first'
+  if (url.pathname.startsWith(basePath() + 'assets/')) return 'cache-first'
   return 'refresh'
 }
 
@@ -67,7 +74,7 @@ async function savePage(cache, response) {
   const keep = new Set([...needed, ...fonts].map((a) => new URL(a, self.registration.scope).pathname))
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname
-    if (path.startsWith('/assets/') && !keep.has(path)) await cache.delete(request)
+    if (path.startsWith(basePath() + 'assets/') && !keep.has(path)) await cache.delete(request)
   }
 }
 
