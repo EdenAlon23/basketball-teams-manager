@@ -590,7 +590,7 @@ internal sealed class AppLeagueService(
     }
 
     /// <summary>A closed season is history: its competitions no longer change.</summary>
-    private static void EnsureSeasonOpen(Competition competition)
+    internal static void EnsureSeasonOpen(Competition competition)
     {
         if (competition.Season?.Status == SeasonStatus.Closed)
         {

@@ -190,6 +190,8 @@ internal sealed class AppLeagueGameService(
     private async Task<(Competition, Fixture)> RequirePlayableAsync(Guid userId, Guid organizationId, string leagueId, string fixtureId, CancellationToken ct)
     {
         var (competition, fixture) = await RequireAsync(organizationId, leagueId, fixtureId, ct, forChange: true);
+        // A closed season is history, a game left unfinished in it too: its recording no longer changes.
+        AppLeagueService.EnsureSeasonOpen(competition);
         if (fixture.GameRef is null)
         {
             throw new InvalidStateException("Start the game first.");
