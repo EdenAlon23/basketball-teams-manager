@@ -41,6 +41,13 @@ public sealed class PickupApiFactory : WebApplicationFactory<Program>, IAsyncLif
         builder.UseSetting("RateLimiting:GlobalPermitPerMinute", "100000");
     }
 
+    /// <summary>Every test client is the current app: it says which version it is (see RequiresAppVersionAttribute).</summary>
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add(Infrastructure.RequiresAppVersionAttribute.Header, Infrastructure.RequiresAppVersionAttribute.Minimum.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>Registers a fresh user and returns a client that sends its access token.</summary>
     public async Task<(HttpClient Client, AuthResponse Auth)> SignUpAsync(string? email = null)
     {

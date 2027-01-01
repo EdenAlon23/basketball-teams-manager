@@ -9,6 +9,8 @@ using Pickup.Core.Enums;
 using Pickup.Core.Exceptions;
 using Pickup.Services.Organizations;
 
+using Pickup.Services.League;
+
 namespace Pickup.Services.Workspaces;
 
 /// <summary>Reads and saves a team's data document (players, sessions, games, stats).</summary>
@@ -28,6 +30,16 @@ public interface IWorkspaceService
 
     /// <summary>Sets (or, with null, removes) one player's photo, by the same rules as editing that player.</summary>
     Task SetPhotoAsync(Guid userId, Guid organizationId, string playerRef, string? dataUrl, CancellationToken ct);
+
+    /// <summary>
+    /// Moves the leagues still saved inside every team's data into the competition tables (stage 5, once at
+    /// startup). A copy of each team's data is kept first, so it can be put back. Returns what could not move.
+    /// </summary>
+    /// <summary>The teams whose data still holds leagues (stage 5's move at startup).</summary>
+    Task<IReadOnlyList<Guid>> ListTeamsWithLeaguesAsync(CancellationToken ct);
+
+    /// <summary>Moves one team's leagues out of its data, all at once or not at all. The startup runs it per team, each in its own scope.</summary>
+    Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(Guid organizationId, CancellationToken ct);
 }
 
 internal sealed class WorkspaceService(
@@ -37,8 +49,12 @@ internal sealed class WorkspaceService(
     IPeopleRepository people,
     IOrgAccess access,
     IUnitOfWork unitOfWork,
-    IClock clock) : IWorkspaceService
+    IClock clock,
+    IAppLeagueService leagues) : IWorkspaceService
 {
+    /// <summary>Who the moving of leagues out of the team data is credited to in its copies.</summary>
+    private const string LeagueMoveName = "העברת ליגות לשרת";
+
     /// <summary>Putting an earlier copy back overwrites everyone's latest work, so it is the team manager's call.</summary>
     public const OrgRole RestoreRole = OrgRole.TeamManager;
 
@@ -111,6 +127,17 @@ internal sealed class WorkspaceService(
             ApplyPhotos(organizationId, photos, sentPhotos);
         }
 
+        // Only a league manager adds leagues. Anyone else's new or changed league never reaches the stored data,
+        // where a later move (at startup it may make leagues) would turn it into a competition.
+        if (caller.Role < AppLeagueService.ManageRole)
+        {
+            using var storedDoc = workspace is null ? null : JsonDocument.Parse(workspace.Data);
+            if (await leagues.WithoutLeaguesOnlyManagersAddAsync(organizationId, document, storedDoc?.RootElement, ct) is { } allowed)
+            {
+                document = allowed;
+            }
+        }
+
         var stored = document.GetRawText();
         var storedSize = Encoding.UTF8.GetByteCount(stored);
         var saverName = await NameOfAsync(userId, ct);
@@ -130,7 +157,59 @@ internal sealed class WorkspaceService(
             await MirrorAsync(organizationId, document, ct);
             await unitOfWork.SaveChangesAsync(ct);
         }, ct);
+        await MoveLeaguesAsync(workspace, document, caller.Role >= AppLeagueService.ManageRole, ct);
         return new WorkspaceDto(workspace.Version, null, workspace.UpdatedAt);
+    }
+
+    public Task<IReadOnlyList<Guid>> ListTeamsWithLeaguesAsync(CancellationToken ct) => workspaces.ListWithLeaguesAsync(ct);
+
+    public async Task<IReadOnlyList<string>> MoveLeaguesOutOfTeamDataAsync(Guid organizationId, CancellationToken ct)
+    {
+        var workspace = await workspaces.GetAsync(organizationId, ct);
+        if (workspace is null)
+        {
+            return [];
+        }
+
+        using var document = JsonDocument.Parse(workspace.Data);
+        IReadOnlyList<string> problems = [];
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            await KeepCopyAsync(workspace, force: true, ct);
+
+            // A new version, so every phone loads the data without its leagues and takes them from the server.
+            workspace.Version++;
+            workspace.UpdatedAt = clock.UtcNow;
+            workspace.UpdatedByUserId = null;
+            workspace.UpdatedByName = LeagueMoveName;
+
+            // Data last saved before players and saved teams had rows of their own gets them first, so the leagues
+            // point at the real teams and their events at the real players.
+            await MirrorAsync(organizationId, document.RootElement, ct);
+            await unitOfWork.SaveChangesAsync(ct);
+            problems = [.. (await MoveLeaguesAsync(workspace, document.RootElement, mayCreate: true, ct)).Select(p => $"Team {organizationId}: {p}")];
+            await unitOfWork.SaveChangesAsync(ct);
+        }, ct);
+        return problems;
+    }
+
+    /// <summary>
+    /// Leagues saved inside the team's data move to the competition tables (stage 5), and the data is saved without
+    /// them in the same version: the phones that read it next get leagues from the server. The save before this is
+    /// already committed, so a league that can't move only stays where it was.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> MoveLeaguesAsync(TeamWorkspace workspace, JsonElement document, bool mayCreate, CancellationToken ct)
+    {
+        var result = await leagues.ImportFromTeamDataAsync(workspace.OrganizationId, document, mayCreate, ct);
+        if (result.Document is { } without)
+        {
+            var json = without.GetRawText();
+            workspace.Data = json;
+            workspace.SizeBytes = Encoding.UTF8.GetByteCount(json);
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+
+        return result.Problems;
     }
 
     public async Task SetPhotoAsync(Guid userId, Guid organizationId, string playerRef, string? dataUrl, CancellationToken ct)
@@ -339,6 +418,13 @@ internal sealed class WorkspaceService(
             await MirrorAsync(organizationId, restoredDoc.RootElement, ct);
             await unitOfWork.SaveChangesAsync(ct);
         }, ct);
+
+        // A copy from before the move holds leagues: the server's competitions are newer, so they only leave the data.
+        using (var restoredDoc = JsonDocument.Parse(json))
+        {
+            await MoveLeaguesAsync(workspace, restoredDoc.RootElement, mayCreate: false, ct);
+        }
+
         return await ToDtoAsync(workspace, ct);
     }
 

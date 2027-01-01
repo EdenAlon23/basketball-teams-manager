@@ -105,6 +105,9 @@ public interface IWorkspaceRepository
 {
     Task<TeamWorkspace?> GetAsync(Guid organizationId, CancellationToken ct);
 
+    /// <summary>The teams whose data still holds leagues (stage 5 moves them to the competition tables).</summary>
+    Task<IReadOnlyList<Guid>> ListWithLeaguesAsync(CancellationToken ct);
+
     /// <summary>The saved version alone, without loading the data; null when nothing was saved yet.</summary>
     Task<long?> GetVersionAsync(Guid organizationId, CancellationToken ct);
 

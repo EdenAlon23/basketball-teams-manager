@@ -25,7 +25,8 @@ import { DEFAULT_SETTINGS, exportAll, safeStorage, useData, usePhotos } from './
 // an old version is refused, and then the two copies are merged (nothing recorded on either phone is lost). The
 // device also keeps a fingerprint of every record as last agreed with the server, so the merge knows who changed what.
 
-export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly'
+/** outdated: the server needs a newer app to save (426); the page must be reloaded. */
+export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly' | 'outdated'
 
 interface AccountState {
   user: api.AccountUser | null
@@ -265,6 +266,10 @@ function onNetworkError(e: unknown): void {
     set({ user: null, status: 'anonymous', teams: [] })
     return
   }
+  if (e instanceof api.ApiError && e.status === 426) {
+    set({ sync: 'outdated' })
+    return
+  }
   set({ sync: isUnreachable(e) ? 'offline' : 'error' })
 }
 
@@ -298,8 +303,9 @@ async function saveBeforeLeaving(): Promise<void> {
 
 async function doPush(attempt = 0): Promise<void> {
   const { activeTeamId, version, user } = get()
-  // An open "merge or replace?" question: saving now would answer it for the person.
-  if (!user || !activeTeamId || !canWrite() || restoring || get().undecided) return
+  // An outdated app keeps its changes on the phone; the reloaded page saves them. An open "merge or replace?"
+  // question: saving now would answer it for the person.
+  if (!user || !activeTeamId || !canWrite() || restoring || get().sync === 'outdated' || get().undecided) return
   set({ sync: 'saving' })
   try {
     const seen = changes
@@ -421,7 +427,7 @@ export async function pull({ links = true }: { links?: boolean } = {}): Promise<
       // A device from before the fingerprints existed: nothing unsaved here, so its copy is the server's.
       setBase(activeTeamId, exportAll())
     }
-    set({ sync: canWrite() ? 'idle' : 'readonly' })
+    if (get().sync !== 'outdated') set({ sync: canWrite() ? 'idle' : 'readonly' })
   } catch (e) {
     onNetworkError(e)
   }
