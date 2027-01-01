@@ -72,6 +72,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** The same browser with nobody signed in yet, in an app loaded anew. */
+const startWithoutTeam = async () => {
+  vi.resetModules()
+  memory.clear()
+  account = await import('../src/store/useAccount')
+  data = await import('../src/store/useData')
+  await account.startSync()
+  data.useData.getState().upsertPlayer({ ...buildDemoData().players[0]!, id: undefined, name: 'פרטי' } as never)
+}
+
 const hidden = () => account.useAccount.getState().signedOutElsewhere
 
 describe('signing out in another tab', () => {
@@ -141,5 +151,58 @@ describe('signing out in another tab', () => {
     expect(reload).not.toHaveBeenCalled()
     await account.signIn(user as never)
     expect(memory.get(ACCOUNT_KEY)).toContain('"activeTeamId":"t"')
+  })
+})
+
+describe('a tab without a team, while another tab joins one', () => {
+  // The other tab chose not to bring this device's own players into the team.
+  const joinElsewhere = () => {
+    memory.set(ACCOUNT_KEY, teamRecord('t'))
+    memory.set(DATA_KEY, 'the data of the team')
+  }
+
+  it('never writes its own players over the data of that team, and starts over', async () => {
+    await startWithoutTeam()
+    expect(memory.get(DATA_KEY)).toContain('פרטי')
+    joinElsewhere()
+    // The browser has not told this tab yet.
+    data.useData.getState().createNight({ title: 'מפגש', date: '2027-01-01', location: '', attendeeIds: [] } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(memory.get(DATA_KEY)).toBe('the data of the team')
+    expect(memory.get(ACCOUNT_KEY)).toBe(teamRecord('t'))
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('nor when someone signed out in between', async () => {
+    await startWithoutTeam()
+    memory.set(SIGNED_OUT_KEY, 'now')
+    joinElsewhere()
+    data.useData.getState().createNight({ title: 'מפגש', date: '2027-01-01', location: '', attendeeIds: [] } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(memory.get(DATA_KEY)).toBe('the data of the team')
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('nor when the tab opened before this browser had any account record', async () => {
+    vi.resetModules()
+    memory.clear()
+    data = await import('../src/store/useData')
+    account = await import('../src/store/useAccount')
+    joinElsewhere()
+    await account.startSync()
+    data.useData.getState().createNight({ title: 'מפגש', date: '2027-01-01', location: '', attendeeIds: [] } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(memory.get(ACCOUNT_KEY)).toBe(teamRecord('t'))
+    expect(memory.get(DATA_KEY)).toBe('the data of the team')
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('but a sign-out alone leaves it working', async () => {
+    await startWithoutTeam()
+    inOtherTab(SIGNED_OUT_KEY, 'now')
+    data.useData.getState().createNight({ title: 'מפגש', date: '2027-01-01', location: '', attendeeIds: [] } as never)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(memory.get(DATA_KEY)).toContain('מפגש')
+    expect(reload).not.toHaveBeenCalled()
   })
 })

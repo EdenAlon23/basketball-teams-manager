@@ -72,13 +72,16 @@ export function stopWriting(): void {
 export function checkOwnership(): void {
   const now = teamIn(read(ACCOUNT_KEY))
   const lastOut = lastSignOut()
-  const signedOut = lastOut !== signOutSeen || (!frozen && now === null && typeof mine === 'string')
-  if (!signedOut && (frozen || now === undefined || mine === undefined || now === mine)) return
+  const switched = !frozen && now !== undefined && mine !== undefined && now !== mine
+  const hadTeam = typeof mine === 'string'
+  const signedOut = lastOut !== signOutSeen || (switched && now === null)
+  if (!switched && !signedOut) return
   signOutSeen = lastOut
-  // A tab with no team open goes on: onLost decides, by whether someone is signed in there.
-  if (typeof mine === 'string') frozen = true
-  // Not in the middle of the state change that is being written.
-  setTimeout(() => onLost(signedOut), 0)
+  // Any change of team ends this tab's writing, also from no team to one: its players are not that team's. Only a
+  // sign-out that leaves a tab without a team as it was does not.
+  if (switched || hadTeam) frozen = true
+  // A tab without a team has nobody's team to hide. Not in the middle of the state change that is being written.
+  setTimeout(() => onLost(signedOut && (hadTeam || !switched)), 0)
 }
 
 /** Storage that never throws into React: a full disk or private mode just reports through an event. */
@@ -86,7 +89,8 @@ export const safeStorage: StateStorage = {
   getItem: (k) => {
     try {
       const v = localStorage.getItem(k)
-      if (k === ACCOUNT_KEY) mine = teamIn(v)
+      // No record yet is no team: a team that appears in it later was opened by another tab.
+      if (k === ACCOUNT_KEY) mine = teamIn(v) ?? null
       return v
     } catch {
       return null
