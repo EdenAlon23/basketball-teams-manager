@@ -19,6 +19,7 @@ interface SwParts {
 }
 
 const SCOPE = 'https://basketball-teams-manager.vercel.app/'
+const HTML = { headers: { 'content-type': 'text/html; charset=utf-8' } }
 
 /** Loads public/sw.js with a stand-in for the worker's global scope (and the given network) and returns its parts. */
 function loadWorker(fetch?: (url: string) => Promise<Response>, cache?: FakeCache): SwParts {
@@ -63,6 +64,27 @@ describe('service worker', () => {
     expect(at('/icons/icon-192.png')).toBe('refresh')
   })
 
+  it('opens a link straight to a file from the network, without saving it as the page', () => {
+    expect(at('/index.html', 'GET', 'navigate')).toBe('page')
+    expect(at('/favicon.svg', 'GET', 'navigate')).toBe('network')
+    expect(at('/manifest.webmanifest', 'GET', 'navigate')).toBe('network')
+  })
+
+  it('keeps the saved page and its files when what loaded is not the app page', async () => {
+    const files = new Map([
+      ['/index.html', '<script src="./assets/old-1.js"></script>'],
+      ['/assets/old-1.js', 'old'],
+    ])
+    const online = async () => new Response('x')
+    const worker = loadWorker(online)
+    const svg = new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', { headers: { 'content-type': 'image/svg+xml' } })
+    await expect(worker.savePage(fakeCache(files, online), svg)).rejects.toThrow()
+    // An HTML page that does not load the app's script is not the app either.
+    await expect(worker.savePage(fakeCache(files, online), new Response('<p>error</p>', HTML))).rejects.toThrow()
+    expect(files.get('/index.html')).toContain('old-1.js')
+    expect(files.has('/assets/old-1.js')).toBe(true)
+  })
+
   it('finds the files a built page loads', () => {
     const html = `<script type="module" crossorigin src="./assets/index-a1.js"></script>
       <link rel="stylesheet" crossorigin href="./assets/index-b2.css"><link rel="icon" href="./favicon.svg">
@@ -86,7 +108,7 @@ describe('service worker', () => {
     }
     const worker = loadWorker(offlineHalfway)
     const html = '<script src="./assets/new-1.js"></script><script src="./assets/new-2.js"></script>'
-    await expect(worker.savePage(fakeCache(files, offlineHalfway), new Response(html))).rejects.toThrow()
+    await expect(worker.savePage(fakeCache(files, offlineHalfway), new Response(html, HTML))).rejects.toThrow()
     expect(files.get('/index.html')).toContain('old-1.js')
     expect(files.has('/assets/old-1.js')).toBe(true)
   })
@@ -99,7 +121,7 @@ describe('service worker', () => {
     const online = async (url: string) => new Response(url.endsWith('.css') ? '@font-face{src:url(./rubik-hebrew-a.woff2)}' : 'x')
     const worker = loadWorker(online)
     const html = '<script src="./assets/new-1.js"></script><link rel="stylesheet" href="./assets/new-2.css">'
-    await worker.savePage(fakeCache(files, online), new Response(html))
+    await worker.savePage(fakeCache(files, online), new Response(html, HTML))
     expect(files.get('/index.html')).toBe(html)
     expect([...files.keys()].sort()).toEqual(['/assets/new-1.js', '/assets/new-2.css', '/assets/rubik-hebrew-a.woff2', '/index.html'])
   })
@@ -109,7 +131,7 @@ describe('service worker', () => {
     const slow = new Promise<void>((resolve) => (release = resolve))
     const network = async (url: string) => {
       if (url.includes('assets/')) await slow
-      return new Response(url.includes('assets/') ? 'x' : '<script src="./assets/a.js"></script>')
+      return url.includes('assets/') ? new Response('x') : new Response('<script src="./assets/a.js"></script>', HTML)
     }
     const files = new Map<string, string>()
     const worker = loadWorker(network, fakeCache(files, network))

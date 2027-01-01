@@ -2,7 +2,8 @@
 // home screen. Hand-written, no build step: it only caches the app's own files. The API is never cached; the app
 // keeps its data on the device and syncs by itself when the connection is back.
 //
-//   page loads (navigations): network first, the saved page when offline
+//   loads of the app's page (/ or /index.html): network first, the saved page when offline
+//   other page loads (a link straight to a file): straight to the network, never saved as the page
 //   /assets/*  (hashed, never change): cache first
 //   other files of the app (icons, manifest): cached copy at once, refreshed in the background
 //   /api/*, other sites, anything but GET: straight to the network
@@ -14,11 +15,18 @@ const PAGE = './index.html'
 const MATCH = { ignoreVary: true }
 const SHELL = [PAGE, './favicon.svg', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png']
 
+/** The app's own page: its screens are # routes, so it is only ever loaded at / (or /index.html). */
+function isAppPagePath(pathname) {
+  return pathname === '/' || pathname === '/index.html'
+}
+
 /** @returns {'network' | 'page' | 'cache-first' | 'refresh'} */
 function strategyFor(url, method, mode, origin) {
   if (method !== 'GET' || url.origin !== origin) return 'network'
   if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/sw.js')) return 'network'
-  if (mode === 'navigate') return 'page'
+  // A link straight to a file (the icon, say) is a page load too, but it is not the app: it must never be saved
+  // as the page the app opens from offline.
+  if (mode === 'navigate') return isAppPagePath(url.pathname) ? 'page' : 'network'
   if (url.pathname.startsWith('/assets/')) return 'cache-first'
   return 'refresh'
 }
@@ -40,8 +48,11 @@ function cssAssetsOf(css) {
  * works with the phone's own font), so a missing one doesn't hold the page back.
  */
 async function savePage(cache, response) {
+  const type = response.headers.get('content-type') || ''
   const html = await response.clone().text()
   const needed = assetsOf(html)
+  // Only the app's page (an HTML page that loads the app's script) replaces the saved one and clears old files.
+  if (!type.includes('text/html') || !needed.some((a) => a.endsWith('.js'))) throw new Error('not the app page')
   await Promise.all(needed.map((a) => cache.match(a, MATCH).then((hit) => hit || cache.add(a))))
   const fonts = []
   // The page's fonts come from its stylesheets, not from the page itself.
