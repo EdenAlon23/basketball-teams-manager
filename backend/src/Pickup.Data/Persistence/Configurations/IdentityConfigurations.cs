@@ -54,7 +54,8 @@ internal sealed class SignInAttemptConfiguration : IEntityTypeConfiguration<Sign
         b.HasIndex(a => a.CreatedAt);
         // Codes guessed in parallel must each count, and an attempt must be used only once.
         b.Property<uint>("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
-        b.HasOne<User>().WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+        // Not Cascade: a deleted account must not take the count of codes it sent with it (see DeleteUserAsync).
+        b.HasOne<User>().WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 

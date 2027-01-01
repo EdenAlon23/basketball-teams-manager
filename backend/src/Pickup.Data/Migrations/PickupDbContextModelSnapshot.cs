@@ -1483,7 +1483,7 @@ namespace Pickup.Data.Migrations
                     b.HasOne("Pickup.Core.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Stage", b =>

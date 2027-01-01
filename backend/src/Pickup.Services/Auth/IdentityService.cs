@@ -29,10 +29,13 @@ public interface IIdentityService
     /// <summary>Sends a code. The answer is the same whether or not the address has an account here.</summary>
     Task<string> StartEmailAsync(StartEmailSignInRequest request, Guid? userId, string? currentSecret, CancellationToken ct);
 
-    Task<SignInOutcome> VerifyEmailCodeAsync(VerifyEmailCodeRequest request, string? secret, string? ipAddress, CancellationToken ct);
+    Task<SignInOutcome> VerifyEmailCodeAsync(VerifyEmailCodeRequest request, Guid? userId, string? secret, string? ipAddress, CancellationToken ct);
 
     /// <summary>Uses the proven identity: signs in, links, confirms, or says an account is needed.</summary>
-    Task<SignInOutcome> CompleteAsync(string? secret, string? ipAddress, CancellationToken ct);
+    Task<SignInOutcome> CompleteAsync(Guid? userId, string? secret, string? ipAddress, CancellationToken ct);
+
+    /// <summary>Signing out also ends whatever this browser left halfway, so the next person can't finish it.</summary>
+    Task AbandonAsync(string? secret, CancellationToken ct);
 
     Task<AuthResult> RegisterAsync(IdentityRegisterRequest request, string? secret, string? ipAddress, CancellationToken ct);
 
@@ -141,9 +144,10 @@ internal sealed class IdentityService(
         return secret;
     }
 
-    public async Task<SignInOutcome> VerifyEmailCodeAsync(VerifyEmailCodeRequest request, string? secret, string? ipAddress, CancellationToken ct)
+    public async Task<SignInOutcome> VerifyEmailCodeAsync(VerifyEmailCodeRequest request, Guid? userId, string? secret, string? ipAddress, CancellationToken ct)
     {
         var attempt = await RequireAttemptAsync(secret, ct);
+        RequireSameCaller(attempt, userId);
         if (attempt.CodeHash is null || attempt.FailedCodes >= SignInAttempt.MaxFailedCodes)
         {
             throw new InvalidStateException("This code can't be used any more. Ask for a new one.");
@@ -159,12 +163,13 @@ internal sealed class IdentityService(
         attempt.EmailIsProven = true;
         attempt.MarkVerified(clock.UtcNow);
         await unitOfWork.SaveChangesAsync(ct);
-        return await CompleteAsync(secret, ipAddress, ct);
+        return await CompleteAsync(userId, secret, ipAddress, ct);
     }
 
-    public async Task<SignInOutcome> CompleteAsync(string? secret, string? ipAddress, CancellationToken ct)
+    public async Task<SignInOutcome> CompleteAsync(Guid? userId, string? secret, string? ipAddress, CancellationToken ct)
     {
         var attempt = await RequireVerifiedAsync(secret, ct);
+        RequireSameCaller(attempt, userId);
         return attempt.Purpose switch
         {
             SignInPurpose.Link => await LinkAsync(attempt, ct),
@@ -172,6 +177,9 @@ internal sealed class IdentityService(
             _ => await SignInAsync(attempt, ipAddress, ct),
         };
     }
+
+    public Task AbandonAsync(string? secret, CancellationToken ct) =>
+        string.IsNullOrEmpty(secret) ? Task.CompletedTask : attempts.ExpireAsync(tokenFactory.Hash(secret), clock.UtcNow, ct);
 
     public async Task<AuthResult> RegisterAsync(IdentityRegisterRequest request, string? secret, string? ipAddress, CancellationToken ct)
     {
@@ -444,6 +452,29 @@ internal sealed class IdentityService(
     {
         var attempt = await RequireAttemptAsync(secret, ct);
         return attempt.VerifiedAt is not null ? attempt : throw new InvalidStateException(ExpiredMessage);
+    }
+
+    /// <summary>
+    /// A link or a confirmation acts on the account that started it, so the cookie alone is not enough: on a shared
+    /// browser it may outlive that person's session, and the next person's Google account would open their user.
+    /// </summary>
+    private static void RequireSameCaller(SignInAttempt attempt, Guid? userId)
+    {
+        if (attempt.Purpose == SignInPurpose.SignIn)
+        {
+            return;
+        }
+
+        if (userId is null)
+        {
+            // 401, so the app renews an access token that ran out meanwhile and asks again.
+            throw new AuthenticationFailedException("Sign in first.");
+        }
+
+        if (attempt.UserId != userId)
+        {
+            throw new InvalidStateException(ExpiredMessage);
+        }
     }
 
     private async Task<User> RequireUserAsync(Guid? userId, CancellationToken ct) =>

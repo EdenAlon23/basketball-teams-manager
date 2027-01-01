@@ -53,6 +53,10 @@ internal sealed class SignInAttemptRepository(PickupDbContext db) : ISignInAttem
     public Task DeleteOlderThanAsync(DateTimeOffset createdBefore, CancellationToken ct) =>
         db.SignInAttempts.Where(a => a.CreatedAt < createdBefore).ExecuteDeleteAsync(ct);
 
+    public Task ExpireAsync(string secretHash, DateTimeOffset now, CancellationToken ct) =>
+        db.SignInAttempts.Where(a => a.SecretHash == secretHash && a.ExpiresAt > now)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.ExpiresAt, now), ct);
+
     public void Add(SignInAttempt attempt) => db.SignInAttempts.Add(attempt);
 
     public void Remove(SignInAttempt attempt) => db.SignInAttempts.Remove(attempt);
@@ -263,6 +267,9 @@ internal sealed class AccountRepository(PickupDbContext db) : IAccountRepository
             await db.TeamWorkspaceSnapshots.Where(s => s.SavedByUserId == userId)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.SavedByName, string.Empty), ct);
 
+            // Codes already sent still count towards their address's limit, or deleting throwaway accounts would reset
+            // it. Those rows stay, without the user, until the daily clean-up; a Google or Apple identity goes now.
+            await db.SignInAttempts.Where(a => a.UserId == userId && a.Provider != SignInProvider.Email).ExecuteDeleteAsync(ct);
             await db.Users.Where(u => u.Id == userId).ExecuteDeleteAsync(ct);
             await tx.CommitAsync(ct);
         });

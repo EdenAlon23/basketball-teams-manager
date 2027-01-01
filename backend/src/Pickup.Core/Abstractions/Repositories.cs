@@ -42,6 +42,9 @@ public interface ISignInAttemptRepository
 
     Task DeleteOlderThanAsync(DateTimeOffset createdBefore, CancellationToken ct);
 
+    /// <summary>Ends an attempt but keeps its row, because a code that was sent still counts towards the limit.</summary>
+    Task ExpireAsync(string secretHash, DateTimeOffset now, CancellationToken ct);
+
     void Add(SignInAttempt attempt);
 
     void Remove(SignInAttempt attempt);

@@ -56,7 +56,7 @@ public sealed class IdentityController(IIdentityService identity, ISignInMethods
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<SignInOutcomeDto> Complete(CancellationToken ct) =>
-        Deliver(await identity.CompleteAsync(SignInAttemptCookie.Read(Request), ClientIp, ct));
+        Deliver(await identity.CompleteAsync(User.TryGetUserId(), SignInAttemptCookie.Read(Request), ClientIp, ct));
 
     /// <summary>Sends a 6-digit code. The answer never says whether the address has an account.</summary>
     [HttpPost("identity/email/start")]
@@ -79,7 +79,7 @@ public sealed class IdentityController(IIdentityService identity, ISignInMethods
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<SignInOutcomeDto> VerifyEmail(VerifyEmailCodeRequest request, CancellationToken ct) =>
-        Deliver(await identity.VerifyEmailCodeAsync(request, SignInAttemptCookie.Read(Request), ClientIp, ct));
+        Deliver(await identity.VerifyEmailCodeAsync(request, User.TryGetUserId(), SignInAttemptCookie.Read(Request), ClientIp, ct));
 
     /// <summary>Opens a new account for the proven identity (no password) with a new team, an invite or a session link.</summary>
     [HttpPost("identity/register")]

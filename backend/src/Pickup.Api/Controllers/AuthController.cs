@@ -14,7 +14,7 @@ namespace Pickup.Api.Controllers;
 [ApiController]
 [Route("api/v1/auth")]
 [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
-public sealed class AuthController(IAuthService authService, IConfiguration configuration) : ControllerBase
+public sealed class AuthController(IAuthService authService, IIdentityService identity, IConfiguration configuration) : ControllerBase
 {
     /// <summary>Creates an account and signs it in.</summary>
     [HttpPost("register")]
@@ -123,13 +123,20 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         }
     }
 
-    /// <summary>Revokes the current refresh token and clears the cookie.</summary>
+    /// <summary>Revokes the current refresh token, ends a sign-in or link left halfway, and clears both cookies.</summary>
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         await authService.LogoutAsync(RefreshTokenCookie.Read(Request), ct);
         RefreshTokenCookie.Clear(Response);
+        // Unlike the refresh cookie this one is sent cross-site, so another site must not be able to cancel a sign-in.
+        if (IsTrustedOrigin())
+        {
+            await identity.AbandonAsync(SignInAttemptCookie.Read(Request), ct);
+            SignInAttemptCookie.Clear(Response);
+        }
+
         return NoContent();
     }
 

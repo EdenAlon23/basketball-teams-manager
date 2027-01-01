@@ -320,6 +320,70 @@ public sealed class IdentitySignInTests(PickupApiFactory factory) : IClassFixtur
     }
 
     [Fact]
+    public async Task ALinkLeftOnASharedBrowserCantBeFinishedByTheNextPerson()
+    {
+        var (owner, ownerAuth) = await RegisterAsync(NewName());
+        var (_, otherAuth) = await RegisterAsync(NewName());
+        await GoogleReturnsAsync(owner, await StartAsync(owner, "google", SignInPurpose.Link, Password), NewSubject());
+
+        // The cookie is still there, but the session is gone, or is someone else's.
+        owner.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await owner.PostAsync($"{Auth}/identity/complete", null)).StatusCode);
+        owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherAuth.AccessToken);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsync($"{Auth}/identity/complete", null)).StatusCode);
+
+        // The refusals didn't spend it: the person who started it can still finish.
+        owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ownerAuth.AccessToken);
+        Assert.Equal(SignInStatus.Linked, (await CompleteAsync(owner)).Status);
+    }
+
+    [Fact]
+    public async Task SigningOutEndsALinkLeftHalfway()
+    {
+        // The cookie is sent by hand, as a copy kept from before signing out would be.
+        var (browser, auth) = await RegisterAsync(NewName());
+        var started = await browser.PostAsJsonAsync($"{Auth}/identity/google/start", new StartExternalSignInRequest(SignInPurpose.Link, Password), Json);
+        var cookie = started.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("pk_signin=", StringComparison.Ordinal)).Split(';')[0];
+        await GoogleReturnsAsync(browser, (await started.Content.ReadFromJsonAsync<StartExternalSignInResponse>(Json))!.Url, NewSubject());
+
+        // Another site can't cancel it.
+        using var foreign = new HttpRequestMessage(HttpMethod.Post, $"{Auth}/logout");
+        foreign.Headers.Add("Origin", "https://evil.example");
+        Assert.DoesNotContain((await browser.SendAsync(foreign)).Headers.GetValues("Set-Cookie"), c => c.StartsWith("pk_signin=", StringComparison.Ordinal));
+
+        var signedOut = await browser.PostAsync($"{Auth}/logout", null);
+        Assert.Contains(signedOut.Headers.GetValues("Set-Cookie"), c => c.StartsWith("pk_signin=;", StringComparison.Ordinal));
+        using var replay = new HttpRequestMessage(HttpMethod.Post, $"{Auth}/identity/complete");
+        replay.Headers.Add("Cookie", cookie);
+        replay.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        var bare = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = browser.BaseAddress!, HandleCookies = false });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await bare.SendAsync(replay)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DeletingAnAccountOrSigningOutDoesNotResetAnAddressesCodeLimit()
+    {
+        var target = NewEmail();
+        for (var sent = 0; sent < 5; sent++)
+        {
+            var (sender, _) = await RegisterAsync(NewName());
+            var start = await sender.PostAsJsonAsync($"{Auth}/identity/email/start", new StartEmailSignInRequest(target, SignInPurpose.Link, Password), Json);
+            Assert.Equal(HttpStatusCode.NoContent, start.StatusCode);
+            if (sent == 0)
+            {
+                await sender.PostAsync($"{Auth}/logout", null);
+            }
+            else
+            {
+                Assert.Equal(HttpStatusCode.NoContent, (await sender.PostAsJsonAsync("/api/v1/account/delete", new DeleteAccountRequest(Password), Json)).StatusCode);
+            }
+        }
+
+        var next = await NewClient().PostAsJsonAsync($"{Auth}/identity/email/start", new StartEmailSignInRequest(target), Json);
+        Assert.Equal(HttpStatusCode.TooManyRequests, next.StatusCode);
+    }
+
+    [Fact]
     public async Task WorkThatStartedBeforeAPasswordChangeCantFinishAfterIt()
     {
         var name = NewName();

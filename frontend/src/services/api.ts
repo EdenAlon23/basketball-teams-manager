@@ -134,9 +134,8 @@ export const verifyEmailCode = (code: string) => outcomeOf('/auth/identity/email
 export const completeExternalSignIn = () => outcomeOf('/auth/identity/complete')
 
 async function outcomeOf(path: string, body?: unknown): Promise<SignInOutcome> {
-  const res = await send(path, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, false)
-  if (!res.ok) throw await readError(res)
-  const outcome = (await res.json()) as SignInOutcome
+  // request, not send: linking and confirming need the session, and its token may have run out meanwhile.
+  const outcome = await request<SignInOutcome>(path, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   if (outcome.auth) accessToken = outcome.auth.accessToken
   return outcome
 }
