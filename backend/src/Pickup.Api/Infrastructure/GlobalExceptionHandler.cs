@@ -26,6 +26,7 @@ internal sealed partial class GlobalExceptionHandler(IProblemDetailsService prob
             DbUpdateException { InnerException: Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } } =>
                 (StatusCodes.Status409Conflict, "This was just saved by another request. Reload and try again."),
             InvalidStateException => (StatusCodes.Status422UnprocessableEntity, exception.Message),
+            TooManyRequestsException => (StatusCodes.Status429TooManyRequests, exception.Message),
             AccountLockedException => (StatusCodes.Status423Locked, exception.Message),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred."),
         };

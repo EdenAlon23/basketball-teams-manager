@@ -14,7 +14,7 @@ namespace Pickup.Api.Controllers;
 [ApiController]
 [Route("api/v1/auth")]
 [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
-public sealed class AuthController(IAuthService authService, IConfiguration configuration) : ControllerBase
+public sealed class AuthController(IAuthService authService, IIdentityService identity, IConfiguration configuration) : ControllerBase
 {
     /// <summary>Creates an account and signs it in.</summary>
     [HttpPost("register")]
@@ -80,7 +80,7 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         return Created("/api/v1/auth/me", result.Response);
     }
 
-    /// <summary>Signs in to a team account with its username.</summary>
+    /// <summary>Signs in with a username (a person's or a shared team's) or an e-mail address, and a password.</summary>
     [HttpPost("team/login")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
@@ -123,13 +123,20 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
         }
     }
 
-    /// <summary>Revokes the current refresh token and clears the cookie.</summary>
+    /// <summary>Revokes the current refresh token, ends a sign-in or link left halfway, and clears both cookies.</summary>
     [HttpPost("logout")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> Logout(CancellationToken ct)
     {
         await authService.LogoutAsync(RefreshTokenCookie.Read(Request), ct);
         RefreshTokenCookie.Clear(Response);
+        // Unlike the refresh cookie this one is sent cross-site, so another site must not be able to cancel a sign-in.
+        if (IsTrustedOrigin())
+        {
+            await identity.AbandonAsync(SignInAttemptCookie.Read(Request), ct);
+            SignInAttemptCookie.Clear(Response);
+        }
+
         return NoContent();
     }
 
@@ -142,15 +149,5 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
     private string? ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();
 
     /// <summary>Defense in depth on top of SameSite=Strict: a browser Origin on the cookie call must be ours.</summary>
-    private bool IsTrustedOrigin()
-    {
-        var origin = Request.Headers.Origin.ToString();
-        if (string.IsNullOrEmpty(origin))
-        {
-            return true;
-        }
-
-        var allowed = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-        return allowed.Contains(origin, StringComparer.OrdinalIgnoreCase);
-    }
+    private bool IsTrustedOrigin() => TrustedOrigin.IsTrusted(Request, configuration);
 }

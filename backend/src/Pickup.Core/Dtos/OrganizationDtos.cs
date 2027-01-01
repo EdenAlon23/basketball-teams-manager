@@ -17,7 +17,7 @@ public sealed record PlayerLinkDto(Guid UserId, string DisplayName, string Playe
 /// <summary>Links the caller to their player in the team's data; null unlinks.</summary>
 public sealed record SetMyPlayerRequest(string? PlayerRef);
 
-public sealed record MemberDto(Guid UserId, string FullName, string? Email, OrgRole Role, DateTimeOffset JoinedAt);
+public sealed record MemberDto(Guid UserId, string FullName, OrgRole Role, DateTimeOffset JoinedAt);
 
 /// <summary>Email null creates a shareable team link instead of a personal invitation.</summary>
 public sealed record CreateInvitationRequest(string? Email, OrgRole Role);

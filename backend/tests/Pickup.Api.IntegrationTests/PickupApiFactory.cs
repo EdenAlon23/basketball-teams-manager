@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,6 +31,11 @@ public sealed class PickupApiFactory : WebApplicationFactory<Program>, IAsyncLif
         Environment.GetEnvironmentVariable("PICKUP_TEST_DB") ?? "Host=localhost;Port=5432;Username=pickup;Password=pickup_dev")
     { Database = $"pickup_test_{Guid.NewGuid():N}" }.ConnectionString;
 
+    /// <summary>Google and Apple, as the API sees them.</summary>
+    public FakeIdentityServer IdentityServer { get; } = new();
+
+    public FakeMailbox Mailbox { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -39,6 +45,19 @@ public sealed class PickupApiFactory : WebApplicationFactory<Program>, IAsyncLif
         builder.UseSetting("Cors:AllowedOrigins:0", AllowedOrigin);
         builder.UseSetting("RateLimiting:AuthPermitPerMinute", "1000");
         builder.UseSetting("RateLimiting:GlobalPermitPerMinute", "100000");
+        builder.UseSetting("SignIn:PublicBaseUrl", AllowedOrigin);
+        builder.UseSetting("SignIn:Google:ClientId", "google-client");
+        builder.UseSetting("SignIn:Google:ClientSecret", "google-secret");
+        builder.UseSetting("SignIn:Apple:ClientId", "com.pickup.test");
+        builder.UseSetting("SignIn:Apple:TeamId", "TESTTEAM01");
+        builder.UseSetting("SignIn:Apple:KeyId", "TESTKEY001");
+        using var appleKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        builder.UseSetting("SignIn:Apple:PrivateKey", appleKey.ExportPkcs8PrivateKeyPem().Replace("\n", "\\n", StringComparison.Ordinal));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddHttpClient("oidc").ConfigurePrimaryHttpMessageHandler(() => IdentityServer);
+            services.AddSingleton<Core.Abstractions.IEmailSender>(Mailbox);
+        });
     }
 
     /// <summary>Registers a fresh user and returns a client that sends its access token.</summary>

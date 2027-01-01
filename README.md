@@ -34,7 +34,11 @@ dotnet test                                    # unit + integration (needs Postg
 dotnet run --project src/Pickup.Api            # http://localhost:5250/swagger (Development)
 dotnet ef migrations add <Name> -p src/Pickup.Data -s src/Pickup.Api -o Migrations
 ```
-Security: Argon2id passwords, 15-minute JWT access tokens, rotated refresh tokens only in an HttpOnly + Secure +
+Sign-in: username and password, a 6-digit e-mail code, Google and Apple, all linkable to one account. Keys and setup:
+[docs/sign-in-setup.md](docs/sign-in-setup.md). A way in without keys is off and hidden in the app.
+
+Security: Argon2id passwords, OpenID Connect with PKCE and nonce (accounts match by the provider's id, never by e-mail
+address), single-use e-mail codes, a fresh proof of identity before any change to the ways in, 15-minute JWT access tokens, rotated refresh tokens only in an HttpOnly + Secure +
 SameSite=Strict cookie (reuse revokes every session), account lockout, per-IP rate limits, strict CORS allow-list,
 server-side validation (FluentValidation), and tenant isolation: organization roles are read from the database on
 every call, and non-members get 404.

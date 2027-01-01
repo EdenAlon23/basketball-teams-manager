@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
 import { LinkStatus } from '../components/LinkStatus'
 import { PageHeader } from '../components/PageHeader'
@@ -28,7 +28,9 @@ function Join({ token }: { token: string }) {
   const { data: preview, ...load } = useRemote(token, () => api.previewInvitation(token))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [joined, setJoined] = useState(false)
+  // Someone who signed up through Google or Apple comes back here already in the team.
+  const { state } = useLocation() as { state: { joined?: boolean } | null }
+  const [joined, setJoined] = useState(state?.joined === true)
   const toast = useToast((s) => s.show)
 
   // Joined: link the profile to the player with the same name, if there is exactly one. Otherwise ask.

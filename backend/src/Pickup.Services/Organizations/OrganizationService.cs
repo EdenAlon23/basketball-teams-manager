@@ -112,7 +112,7 @@ internal sealed class OrganizationService(
     {
         // E-mails are personal data: only admins see the member list.
         await access.RequireAsync(organizationId, userId, OrgRole.Admin, ct);
-        return [.. (await organizations.ListMembersAsync(organizationId, ct)).Select(m => new MemberDto(m.UserId, m.FullName, m.Email, m.Role, m.JoinedAt))];
+        return [.. (await organizations.ListMembersAsync(organizationId, ct)).Select(m => new MemberDto(m.UserId, m.FullName, m.Role, m.JoinedAt))];
     }
 
     public async Task<MemberDto> ChangeRoleAsync(Guid userId, Guid organizationId, Guid memberUserId, OrgRole role, CancellationToken ct)
@@ -135,7 +135,7 @@ internal sealed class OrganizationService(
         target.Role = role;
         await unitOfWork.SaveChangesAsync(ct);
         var user = await users.GetByIdAsync(memberUserId, ct) ?? throw new NotFoundException(nameof(User), memberUserId);
-        return new MemberDto(user.Id, user.FullName, user.Email, role, target.CreatedAt);
+        return new MemberDto(user.Id, user.FullName, role, target.CreatedAt);
     }
 
     public async Task RemoveMemberAsync(Guid userId, Guid organizationId, Guid memberUserId, CancellationToken ct)

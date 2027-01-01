@@ -23,6 +23,10 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
 
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<ISessionIssuer, SessionIssuer>();
+        services.AddScoped<IReauthentication, Reauthentication>();
+        services.AddScoped<IIdentityService, IdentityService>();
+        services.AddScoped<ISignInMethodsService, SignInMethodsService>();
         services.AddScoped<Account.IAccountService, Account.AccountService>();
         services.AddScoped<IOrgAccess, OrgAccess>();
         services.AddScoped<IOrganizationService, OrganizationService>();

@@ -47,8 +47,11 @@ public sealed record AuthResult(AuthResponse Response, string RefreshToken, Date
 /// <summary>Shows or hides the caller's public player page.</summary>
 public sealed record SetProfileVisibilityRequest(bool IsPublic);
 
-/// <summary>Deleting an account asks for the password again, so a phone left open can't do it.</summary>
-public sealed record DeleteAccountRequest(string Password);
+/// <summary>
+/// Deleting an account asks for the password again, so a phone left open can't do it. An account without a password
+/// confirms with Google, Apple or an e-mail code first.
+/// </summary>
+public sealed record DeleteAccountRequest(string? Password = null);
 
 /// <summary>Everything the server keeps about one person (Privacy Protection Law s.13; GDPR arts. 15 and 20).</summary>
 public sealed record AccountExportDto(
@@ -56,7 +59,8 @@ public sealed record AccountExportDto(
     AccountExportUserDto Account,
     IReadOnlyList<AccountExportTeamDto> Teams,
     IReadOnlyList<AccountExportRsvpDto> Rsvps,
-    IReadOnlyList<AccountExportSessionDto> Sessions);
+    IReadOnlyList<AccountExportSessionDto> Sessions,
+    IReadOnlyList<AccountExportLinkedAccountDto> LinkedAccounts);
 
 public sealed record AccountExportUserDto(
     Guid Id,
@@ -69,7 +73,11 @@ public sealed record AccountExportUserDto(
     DateTimeOffset? PrivacyConsentAt,
     bool IsMinor,
     DateTimeOffset? GuardianConsentAt,
-    bool ProfileIsPublic);
+    bool ProfileIsPublic,
+    DateTimeOffset? EmailVerifiedAt);
+
+/// <summary>A linked Google or Apple account: the provider's id for the person and the address it gave.</summary>
+public sealed record AccountExportLinkedAccountDto(string Provider, string Subject, string? Email, DateTimeOffset LinkedAt, DateTimeOffset? LastUsedAt);
 
 /// <summary>One team: the membership, and if a player is linked, that player's card, photo and games.</summary>
 public sealed record AccountExportTeamDto(
