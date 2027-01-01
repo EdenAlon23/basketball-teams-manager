@@ -1,14 +1,16 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { isEmptyData, mergeData, type MergeRules } from '../domain/merge'
+import { isEmptyData, mergeData, type MergeBase, type MergeRules } from '../domain/merge'
+import { syncBaseOf, type SyncBase } from '../domain/syncBase'
 import type { AppData } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
-import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
+import { DEFAULT_SETTINGS, exportAll, safeStorage, useData, usePhotos } from './useData'
 
 // Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
 // active team's copy on the server follows a moment later. The server copy carries a version; a save based on
-// an old version is refused, and then the two copies are merged (nothing recorded on either phone is lost).
+// an old version is refused, and then the two copies are merged (nothing recorded on either phone is lost). The
+// device also keeps a fingerprint of every record as last agreed with the server, so the merge knows who changed what.
 
 export type SyncState = 'idle' | 'saving' | 'offline' | 'error' | 'readonly'
 
@@ -24,8 +26,13 @@ interface AccountState {
   dirty: boolean
   sync: SyncState
   lastSyncedAt: number | null
-  /** Team data that is waiting for the person to choose: replace this device, or merge both. */
-  pendingChoice: { teamId: string; version: number; data: AppData } | null
+  /**
+   * The team whose opening waits for the person to choose what happens to this device's own data: into the team, or
+   * off this device. `data` is null when nothing was ever saved in the team.
+   */
+  pendingChoice: { teamId: string; version: number; data: AppData | null } | null
+  /** That choice is still open. Kept on the device, so closing the app before answering asks again. */
+  undecided: boolean
   /** Who claimed which player in the active team (approved or waiting for a manager). */
   links: api.PlayerLink[]
   /** A fingerprint of each photo as the server has it, so a save uploads only the photos that changed. */
@@ -33,6 +40,8 @@ interface AccountState {
 }
 
 const DEBOUNCE_MS = 1500
+/** A run of quick changes (a fast break, say) is saved at least this often, not only once it ends. */
+const MAX_WAIT_MS = 5000
 const PULL_EVERY_MS = 30_000
 
 export const useAccount = create<AccountState>()(
@@ -47,6 +56,7 @@ export const useAccount = create<AccountState>()(
       sync: 'idle',
       lastSyncedAt: null,
       pendingChoice: null,
+      undecided: false,
       links: [],
       photoBase: {},
     }),
@@ -58,6 +68,7 @@ export const useAccount = create<AccountState>()(
         activeTeamId: s.activeTeamId,
         version: s.version,
         dirty: s.dirty,
+        undecided: s.undecided,
         lastSyncedAt: s.lastSyncedAt,
         photoBase: s.photoBase,
       }),
@@ -67,6 +78,30 @@ export const useAccount = create<AccountState>()(
 
 const set = useAccount.setState
 const get = useAccount.getState
+
+/**
+ * The team data as last agreed with the server, as fingerprints. A store of its own: it can reach ~100 KB, and the
+ * account store above is written on every small status change.
+ */
+export const useSyncBase = create<{ teamId: string | null; data: SyncBase | null }>()(
+  persist((): { teamId: string | null; data: SyncBase | null } => ({ teamId: null, data: null }), {
+    name: 'pickup:sync-base',
+    storage: createJSONStorage(() => safeStorage),
+  }),
+)
+
+function setBase(teamId: string, data: Omit<AppData, 'photos'>): void {
+  useSyncBase.setState({ teamId, data: syncBaseOf(data) })
+}
+
+function forgetBase(): void {
+  useSyncBase.setState({ teamId: null, data: null })
+}
+
+function mergeBase(teamId: string): MergeBase | undefined {
+  const { teamId: of, data } = useSyncBase.getState()
+  return data && of === teamId ? { data, photos: get().photoBase, photoFingerprint } : undefined
+}
 
 export const activeTeam = (s: AccountState): api.MyTeam | null => s.teams.find((t) => t.id === s.activeTeamId) ?? null
 
@@ -114,7 +149,15 @@ function applyToDevice(data: AppData): void {
   }
 }
 
+/** The server's copy replaces this device's, and both now agree on it. */
+function adopt(teamId: string, data: AppData, version: number): void {
+  applyToDevice(data)
+  setBase(teamId, exportAll())
+  set({ version, photoBase: fingerprints(data.photos), dirty: false, lastSyncedAt: Date.now() })
+}
+
 function clearDevice(): void {
+  forgetBase()
   set({ photoBase: {} })
   applyToDevice({ version: 1, players: [], teams: [], nights: [], games: [], settings: DEFAULT_SETTINGS, photos: {} })
 }
@@ -123,7 +166,6 @@ function parseRemote(ws: api.Workspace): AppData | null {
   if (ws.data === null || ws.data === undefined) return null
   const r = parseAppData(ws.data)
   if (!r.ok) throw new api.ApiError(422, r.error)
-  set({ photoBase: fingerprints(r.data.photos) })
   return r.data
 }
 
@@ -189,40 +231,72 @@ function dataToSave(): Omit<AppData, 'photos'> & { photos?: AppData['photos'] } 
 
 // ---- saving ----
 
-let timer: number | undefined
 let saving: Promise<void> | null = null
+/** Counts this device's changes, so a save can tell whether something changed while it was on its way. */
+let changes = 0
+/** A save was asked for while another one was running: it carried an older copy, so one more must follow. */
+let saveAgain = false
 /**
  * True while a restore is on its way. Saving then would send the copy from before the restore on the old version,
  * and the 409 merge would put it back over the restored data, so saves wait and the restored data replaces it.
  */
 let restoring = false
 
+/** No answer, or only the proxy's: the free host sleeps and needs about a minute to wake up. */
+const isUnreachable = (e: unknown): boolean => e instanceof api.ApiError && [0, 502, 503, 504].includes(e.status)
+
 function onNetworkError(e: unknown): void {
   if (e instanceof api.ApiError && e.status === 401) {
     set({ user: null, status: 'anonymous', teams: [] })
     return
   }
-  set({ sync: e instanceof api.ApiError && e.status === 0 ? 'offline' : 'error' })
+  set({ sync: isUnreachable(e) ? 'offline' : 'error' })
 }
 
 export function pushNow(): Promise<void> {
-  saving ??= doPush().finally(() => {
+  if (saving) {
+    saveAgain = true
+    return saving
+  }
+  cancelScheduledPush()
+  saving = doPush().finally(() => {
     saving = null
+    if (saveAgain && get().dirty) schedulePush()
+    saveAgain = false
   })
   return saving
 }
 
+/** Saves until nothing is left: a save already on its way may have started before the last change. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 3 && get().dirty; i++) {
+    await pushNow()
+    if (get().sync !== 'idle') return
+  }
+}
+
+/** Before this device's copy is replaced by another team's. Throws when something could not be saved. */
+async function saveBeforeLeaving(): Promise<void> {
+  await flush()
+  if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
+}
+
 async function doPush(attempt = 0): Promise<void> {
   const { activeTeamId, version, user } = get()
-  if (!user || !activeTeamId || !canWrite() || restoring) return
+  // An open "merge or replace?" question: saving now would answer it for the person.
+  if (!user || !activeTeamId || !canWrite() || restoring || get().undecided) return
   set({ sync: 'saving' })
   try {
+    const seen = changes
     await pushPhotos(activeTeamId, 'upload')
-    const saved = await api.saveWorkspace(activeTeamId, version, dataToSave())
+    const sent = dataToSave()
+    const saved = await api.saveWorkspace(activeTeamId, version, sent)
     if (get().activeTeamId !== activeTeamId) return
+    setBase(activeTeamId, sent)
     set({ version: saved.version })
     await pushPhotos(activeTeamId, 'remove')
-    set({ version: saved.version, dirty: false, sync: 'idle', lastSyncedAt: Date.now() })
+    // Something recorded while this save was on its way is not on the server yet.
+    set({ dirty: changes !== seen, sync: 'idle', lastSyncedAt: Date.now() })
   } catch (e) {
     // 409: another phone saved first. 403: this copy holds a player this member may not change (an old copy of
     // someone's own player, say). Either way: take the saved copy, merge ours on top by the same rules as the
@@ -231,8 +305,13 @@ async function doPush(attempt = 0): Promise<void> {
       try {
         if (e.status === 403) await refreshLinks()
         const remote = await api.getWorkspace(activeTeamId)
+        if (get().activeTeamId !== activeTeamId || restoring) return
         const data = parseRemote(remote)
-        if (data) applyToDevice(mergeData(exportAll(), data, mergeRules()))
+        if (data) {
+          applyToDevice(mergeData(exportAll(), data, mergeRules(), mergeBase(activeTeamId)))
+          setBase(activeTeamId, data)
+          set({ photoBase: fingerprints(data.photos) })
+        }
         set({ version: remote.version })
       } catch (again) {
         onNetworkError(again)
@@ -244,14 +323,50 @@ async function doPush(attempt = 0): Promise<void> {
   }
 }
 
+let changeTimer: number | undefined
+let quietTimer: number | undefined
+let waitingSince: number | null = null
+
+function cancelScheduledPush(): void {
+  clearTimeout(changeTimer)
+  clearTimeout(quietTimer)
+  waitingSince = null
+}
+
+function saveInBackground(): void {
+  if (get().dirty) void pushNow()
+}
+
+/** Saves shortly after the last change, and at least every few seconds while changes keep coming. */
 function schedulePush(): void {
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => void pushNow(), DEBOUNCE_MS)
+  waitingSince ??= Date.now()
+  clearTimeout(changeTimer)
+  changeTimer = setTimeout(saveInBackground, Math.min(DEBOUNCE_MS, Math.max(0, waitingSince + MAX_WAIT_MS - Date.now()))) as unknown as number
+}
+
+/**
+ * The running clock changes the game every second. It must not keep pushing a basket's save back (the phones that
+ * watch would see the score late), nor cause a save every second: it rides along, and is saved once it stops.
+ */
+function scheduleQuietPush(): void {
+  clearTimeout(quietTimer)
+  quietTimer = setTimeout(saveInBackground, DEBOUNCE_MS) as unknown as number
+}
+
+type DataState = ReturnType<typeof useData.getState>
+
+/** Only the clock of a game moved: no basket, no substitution, no change of status. */
+export function onlyClockMoved(now: DataState, before: DataState): boolean {
+  if (now.players !== before.players || now.teams !== before.teams || now.nights !== before.nights) return false
+  if (now.leagues !== before.leagues || now.settings !== before.settings || now.games.length !== before.games.length) return false
+  return now.games.every((g, i) => {
+    const b = before.games[i]
+    return g === b || (b !== undefined && g.id === b.id && g.status === b.status && g.events === b.events && g.onCourt === b.onCourt && g.elapsedSec !== b.elapsedSec)
+  })
 }
 
 // ---- loading ----
 
-/** Gets newer team data from the server when this device has nothing unsaved. */
 /** Reloads who claimed which player. Failures keep the last list: it only shapes what the app offers. */
 export async function refreshLinks(): Promise<void> {
   const teamId = get().activeTeamId
@@ -264,18 +379,29 @@ export async function refreshLinks(): Promise<void> {
   }
 }
 
-export async function pull(): Promise<void> {
-  const { activeTeamId, user, dirty, version } = get()
+/**
+ * Gets newer team data from the server when this device has nothing unsaved; otherwise saves first.
+ * Watching a live game asks every few seconds and leaves the player links out.
+ */
+export async function pull({ links = true }: { links?: boolean } = {}): Promise<void> {
+  const { activeTeamId, user, dirty, version, undecided } = get()
   if (!user || !activeTeamId) return
-  void refreshLinks()
+  if (links) void refreshLinks()
+  // Replacing this device's data is the person's call while the question is open.
+  if (undecided || restoring) return
   if (dirty && canWrite()) return pushNow()
   try {
-    const remote = await api.getWorkspace(activeTeamId)
-    if (get().activeTeamId !== activeTeamId) return
-    if (remote.version > version) {
+    const remote = await api.getWorkspace(activeTeamId, version)
+    if (get().activeTeamId !== activeTeamId || restoring || get().undecided) return
+    // Something was recorded here while the answer was on its way: merge it, never replace it.
+    if (get().dirty && canWrite()) return pushNow()
+    if (remote.version > get().version) {
       const data = parseRemote(remote)
-      if (data) applyToDevice(data)
-      set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
+      if (data) adopt(activeTeamId, data, remote.version)
+      else set({ version: remote.version, lastSyncedAt: Date.now() })
+    } else if (remote.version === get().version && remote.version > 0 && !mergeBase(activeTeamId)) {
+      // A device from before the fingerprints existed: nothing unsaved here, so its copy is the server's.
+      setBase(activeTeamId, exportAll())
     }
     set({ sync: canWrite() ? 'idle' : 'readonly' })
   } catch (e) {
@@ -284,26 +410,40 @@ export async function pull(): Promise<void> {
 }
 
 /**
- * Opens a team on this device. `carryLocal` is true right after signing in on a device that may hold data
- * from before the account (Eden's players): an empty team takes it as is, a team with data asks first.
+ * Opens a team on this device. A device that belongs to no team yet may hold data from before the account (Eden's
+ * players). A team the person just created takes it as is. Any other team asks first, also an empty one: everyone in
+ * it would see what this device holds, and whoever sent the link may be a stranger. The role proves nothing here,
+ * since an owner can be made of anyone.
+ * The device moves to the team only once its data arrived: a failure halfway must not leave one team's data under
+ * another team's name, where the next save would mix them.
  */
-async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
-  set({ activeTeamId: teamId, pendingChoice: null, sync: 'saving', links: [] })
-  void refreshLinks()
-  const remote = await api.getWorkspace(teamId)
-  const data = parseRemote(remote)
-  const local = exportAll()
-  const write = canWrite()
-  if (!data) {
-    if (!carryLocal) clearDevice()
-    set({ version: remote.version, photoBase: {}, dirty: write && !isEmptyData(local) && carryLocal })
-    if (get().dirty) await pushNow()
-  } else if (carryLocal && !isEmptyData(local) && write) {
-    set({ pendingChoice: { teamId, version: remote.version, data } })
-  } else {
-    applyToDevice(data)
-    set({ version: remote.version, dirty: false, lastSyncedAt: Date.now() })
+async function openTeam(teamId: string, justCreated = false): Promise<void> {
+  const before = get().activeTeamId
+  const carryLocal = before === null || get().undecided
+  set({ sync: 'saving' })
+  let remote: api.Workspace
+  let data: AppData | null
+  try {
+    remote = await api.getWorkspace(teamId)
+    data = parseRemote(remote)
+  } catch (e) {
+    onNetworkError(e)
+    throw e
   }
+  if (!carryLocal && before !== teamId) await saveBeforeLeaving()
+  const local = exportAll()
+  set({ activeTeamId: teamId, pendingChoice: null, undecided: false, links: [] })
+  void refreshLinks()
+  const write = canWrite()
+  const hasOwnData = carryLocal && write && !isEmptyData(local)
+  if (hasOwnData && !(justCreated && !data)) {
+    set({ pendingChoice: { teamId, version: remote.version, data }, undecided: true, dirty: false })
+  } else if (!data) {
+    if (!hasOwnData) clearDevice()
+    forgetBase()
+    set({ version: remote.version, photoBase: {}, dirty: hasOwnData })
+    if (hasOwnData) await pushNow()
+  } else adopt(teamId, data, remote.version)
   set({ sync: write ? 'idle' : 'readonly' })
 }
 
@@ -315,69 +455,94 @@ async function openTeam(teamId: string, carryLocal: boolean): Promise<void> {
 export async function restoreSnapshot(snapshotId: string): Promise<void> {
   const teamId = get().activeTeamId
   if (!get().user || !teamId) return
-  if (get().dirty) await pushNow()
+  await flush()
   if (get().dirty) throw new api.ApiError(0, 'יש שינויים שעוד לא נשמרו בשרת. התחברו לאינטרנט ונסו שוב.')
   restoring = true
   try {
     const restored = await api.restoreWorkspaceSnapshot(teamId, snapshotId, get().version)
     if (get().activeTeamId !== teamId) return
-    window.clearTimeout(timer)
+    cancelScheduledPush()
     const data = parseRemote(restored)
-    if (data) applyToDevice(data)
-    set({ version: restored.version, dirty: false, lastSyncedAt: Date.now() })
+    if (data) adopt(teamId, data, restored.version)
+    else set({ version: restored.version, dirty: false, lastSyncedAt: Date.now() })
   } finally {
     restoring = false
   }
 }
 
-/** The person's answer when the team already has data and so does this device. */
+/** The person's answer: this device's own data goes into the team ('merge'), or is removed from the device ('replace'). */
 export async function resolveChoice(choice: 'merge' | 'replace'): Promise<void> {
   const pending = get().pendingChoice
   if (!pending) return
-  applyToDevice(choice === 'merge' ? mergeData(exportAll(), pending.data, mergeRules()) : pending.data)
-  set({ pendingChoice: null, version: pending.version, dirty: choice === 'merge' })
-  if (choice === 'merge') await pushNow()
+  set({ pendingChoice: null, undecided: false })
+  if (!pending.data) {
+    forgetBase()
+    if (choice === 'replace') clearDevice()
+    set({ version: pending.version, photoBase: {}, dirty: choice === 'merge' })
+    if (choice === 'merge') await pushNow()
+    return
+  }
+  if (choice === 'replace') {
+    adopt(pending.teamId, pending.data, pending.version)
+    return
+  }
+  // No common past: this device's data was never the team's, so the merge keeps everything of both.
+  applyToDevice(mergeData(exportAll(), pending.data, mergeRules()))
+  setBase(pending.teamId, pending.data)
+  set({ version: pending.version, photoBase: fingerprints(pending.data.photos), dirty: true })
+  await pushNow()
 }
 
-async function loadTeams(preferred: string | null, carryLocal: boolean): Promise<void> {
+async function loadTeams(preferred: string | null, justCreated = false): Promise<void> {
   const teams = await api.listMyTeams()
   set({ teams })
   const known = get().activeTeamId
-  const target = teams.find((t) => t.id === preferred) ?? teams.find((t) => t.id === known) ?? teams[0]
-  if (!target) {
+  const stillIn = teams.find((t) => t.id === known)
+  if (known !== null && !stillIn) {
     // The team this device had open is gone (a manager removed this member, say): its unsaved changes can never
-    // be saved, so drop them with its data instead of blocking sign-out forever.
-    if (known !== null) {
-      clearDevice()
-      set({ activeTeamId: null, version: 0, dirty: false, pendingChoice: null, links: [], sync: 'idle' })
-    } else set({ activeTeamId: null })
-    return
+    // be saved, so drop them with its data instead of blocking sign-out forever. Data that never became the
+    // team's (the question is still open) is the device's own and stays.
+    if (!get().undecided) clearDevice()
+    set({ activeTeamId: null, version: 0, dirty: false, pendingChoice: null, undecided: false, links: [], sync: 'idle' })
   }
-  // Same team as last time on this device: just catch up. A different team: open it fresh.
-  if (target.id === known && !carryLocal) await pull()
-  else await openTeam(target.id, carryLocal)
+  let target = teams.find((t) => t.id === preferred) ?? stillIn ?? teams[0]
+  if (!target) return
+  if (stillIn && target.id !== known && get().dirty) {
+    // Signed in again (through a link to another team, say) with changes from before: they are saved to their own
+    // team first, and if that fails the device stays there rather than losing them.
+    await flush()
+    if (get().dirty) target = stillIn
+  }
+  // Same team as last time on this device: just catch up. A different team, or an open question: open it.
+  if (target.id === get().activeTeamId && !get().undecided) await pull()
+  else await openTeam(target.id, justCreated)
 }
 
 // ---- public actions for the pages ----
 
-export async function signIn(user: api.AccountUser, options: { preferTeamId?: string } = {}): Promise<void> {
-  const firstOnDevice = get().activeTeamId === null
+/** `newTeam`: the person registered together with a team of their own, so there is nobody else in it yet. */
+export async function signIn(user: api.AccountUser, options: { preferTeamId?: string; newTeam?: boolean } = {}): Promise<void> {
   set({ user, status: 'signedIn' })
-  await loadTeams(options.preferTeamId ?? null, firstOnDevice)
+  try {
+    await loadTeams(options.preferTeamId ?? null, options.newTeam)
+  } catch (e) {
+    // Signed in, but the team did not arrive: keep trying in the background, like at app start.
+    if (isUnreachable(e)) retryLater(0)
+    throw e
+  }
 }
 
 export async function switchTeam(teamId: string): Promise<void> {
   if (teamId === get().activeTeamId) return
-  if (get().dirty) await pushNow()
-  if (get().dirty) throw new api.ApiError(0, 'השינויים האחרונים עוד לא נשמרו בשרת. בדקו את החיבור ונסו שוב.')
-  await openTeam(teamId, false)
+  await saveBeforeLeaving()
+  await openTeam(teamId)
 }
 
 export async function createAndOpenTeam(name: string): Promise<void> {
-  if (get().dirty) await pushNow()
+  await saveBeforeLeaving()
   const team = await api.createTeam(name)
   set({ teams: [...get().teams, { id: team.id, name: team.name, slug: team.slug, role: team.myRole }] })
-  await openTeam(team.id, false)
+  await openTeam(team.id, true)
 }
 
 /** Records which player in the active team is the signed-in person (waits for a manager unless they are one). */
@@ -439,6 +604,7 @@ export function mergeRulesOf(s: AccountState): MergeRules {
       return access.canEditSkill ? l : { ...l, skill: r.skill }
     },
     canEditPhoto: (id) => playerAccess(s, id).canEdit,
+    canRemovePlayer: (id) => playerAccess(s, id).canRemove,
   }
 }
 
@@ -450,28 +616,33 @@ export const usePlayerAccess = (playerId: string): PlayerAccess => {
 }
 
 export async function joinWithLink(token: string): Promise<api.MyTeam> {
-  if (get().dirty) await pushNow()
+  await saveBeforeLeaving()
   const team = await api.acceptInvitation(token)
   set({ teams: await api.listMyTeams() })
-  await openTeam(team.id, false)
+  await openTeam(team.id)
   return team
 }
 
-/** After joining a team some other way (a session link): reload the team list and open that team. */
-export async function openJoinedTeam(teamId: string): Promise<void> {
+/**
+ * After joining a team some other way (a session link): reload the team list and open that team. Returns false when
+ * the device stayed on its current team, because that team's last changes could not be saved yet.
+ */
+export async function openJoinedTeam(teamId: string): Promise<boolean> {
   set({ teams: await api.listMyTeams() })
-  if (get().activeTeamId === teamId) return
-  if (get().dirty) await pushNow()
-  await openTeam(teamId, false)
+  if (get().activeTeamId === teamId) return true
+  await flush()
+  if (get().dirty) return false
+  await openTeam(teamId)
+  return true
 }
 
 /** Saves what is left, signs out, and clears the team's data from this device (it is kept on the server). */
 export async function signOutAndClear(): Promise<boolean> {
-  if (get().dirty) await pushNow()
+  await flush()
   if (get().dirty) return false
   await api.signOut()
   clearDevice()
-  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
+  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
   return true
 }
 
@@ -483,7 +654,7 @@ export function updateUser(user: api.AccountUser): void {
 /** After the account was deleted on the server: nothing to save any more, just clear this device. */
 export function forgetDeletedAccount(): void {
   clearDevice()
-  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, links: [] })
+  set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
 }
 
 let started = false
@@ -493,20 +664,22 @@ export async function startSync(): Promise<void> {
   if (started) return
   started = true
 
-  const markDirty = () => {
+  const markDirty = (clockOnly: boolean) => {
     if (applying) return
+    changes++
     const { status, activeTeamId } = get()
     // While the server is still waking up, a signed-in device keeps recording; it is saved once connected.
     if ((status === 'unknown' || status === 'unavailable') && activeTeamId !== null) {
-      set({ dirty: true })
+      if (!get().dirty) set({ dirty: true })
       return
     }
     if (status !== 'signedIn' || !canWrite()) return
-    set({ dirty: true })
-    schedulePush()
+    if (!get().dirty) set({ dirty: true })
+    if (clockOnly) scheduleQuietPush()
+    else schedulePush()
   }
-  useData.subscribe(markDirty)
-  usePhotos.subscribe(markDirty)
+  useData.subscribe((now, before) => markDirty(onlyClockMoved(now, before)))
+  usePhotos.subscribe(() => markDirty(false))
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -550,7 +723,7 @@ async function connect(attempt = 0): Promise<void> {
     return
   }
   try {
-    await loadTeams(null, false)
+    await loadTeams(null)
   } catch {
     set({ sync: 'offline' })
     retryLater(attempt)
@@ -558,6 +731,7 @@ async function connect(attempt = 0): Promise<void> {
 }
 
 function retryLater(attempt: number): void {
+  window.clearTimeout(retryTimer)
   retryTimer = window.setTimeout(() => void connect(attempt + 1), Math.min(5000 * 2 ** attempt, 30_000))
 }
 

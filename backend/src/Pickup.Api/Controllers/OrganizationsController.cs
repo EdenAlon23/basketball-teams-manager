@@ -70,7 +70,7 @@ public sealed class OrganizationsController(IOrganizationService organizations) 
 
     /// <summary>Team name and role of an invite link, so the join page can say what it is before sign-in.</summary>
     [AllowAnonymous]
-    [EnableRateLimiting(ApiServiceCollectionExtensions.AuthRateLimitPolicy)]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.LinkRateLimitPolicy)]
     [HttpGet("invitations/preview")]
     public Task<InvitationPreviewDto> Preview([FromQuery] string token, CancellationToken ct) => organizations.PreviewInvitationAsync(token, ct);
 

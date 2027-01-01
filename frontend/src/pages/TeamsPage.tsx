@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal'
 import { Empty, PageHeader } from '../components/PageHeader'
 import { TeamDot } from '../components/TeamBadge'
 import { standings } from '../domain/stats'
-import { TEAM_COLORS, type Team, type TeamColor } from '../models'
+import { MAX_TEAM_PLAYERS, TEAM_COLORS, type Team, type TeamColor } from '../models'
 import { usePlayerMap } from '../store/selectors'
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
@@ -53,7 +53,7 @@ export function TeamsPage() {
                 <ul className="mb-3 flex flex-wrap gap-2">
                   {t.playerIds.map((pid) => (
                     <li key={pid} className="flex items-center gap-1 rounded-full bg-panel-2 py-0.5 pe-3 ps-0.5 text-sm">
-                      <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} size="sm" />
+                      <Avatar playerId={pid} name={map.get(pid)?.name ?? '?'} size="sm" color={t.color} />
                       {map.get(pid)?.name ?? 'לשעבר'}
                     </li>
                   ))}
@@ -122,6 +122,7 @@ export function TeamEditor({
             onClick={() => {
               if (!name.trim()) return setError('צריך שם לקבוצה')
               if (ids.length === 0) return setError('בחרו לפחות שחקן אחד')
+              if (ids.length > MAX_TEAM_PLAYERS) return setError(`בקבוצה אחת יש מקום ל-${MAX_TEAM_PLAYERS} שחקנים`)
               onSave(name.trim().slice(0, 40), color, ids)
             }}
           >
@@ -159,12 +160,7 @@ export function TeamEditor({
               const on = ids.includes(p.id)
               return (
                 <li key={p.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
-                    className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 ${on ? 'border-ball bg-ball/15' : 'border-line opacity-60'}`}
-                  >
+                  <button type="button" aria-pressed={on} onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])} className="pick">
                     <Avatar playerId={p.id} name={p.name} size="sm" />
                     <span className="text-sm">{p.name}</span>
                   </button>

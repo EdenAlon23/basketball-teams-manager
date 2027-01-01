@@ -898,6 +898,9 @@ namespace Pickup.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<Guid?>("SavedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("SizeBytes")
                         .HasColumnType("integer");
 
@@ -908,6 +911,8 @@ namespace Pickup.Data.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SavedByUserId");
 
                     b.HasIndex("OrganizationId", "TakenAt");
 
@@ -1326,6 +1331,11 @@ namespace Pickup.Data.Migrations
                         .HasForeignKey("OrganizationId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Pickup.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("SavedByUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("Pickup.Core.Entities.Club", b =>
