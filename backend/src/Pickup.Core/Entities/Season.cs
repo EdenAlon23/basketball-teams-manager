@@ -13,6 +13,12 @@ public sealed class Season
     public DateTimeOffset? ClosedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>
+    /// The season the app's own leagues live in, made by the server for them. Only the server sets it: app leagues
+    /// never enter a season an admin made through the seasons API (its teams, schedule and standings stay the admin's).
+    /// </summary>
+    public bool AppManaged { get; set; }
+
     public ICollection<SeasonTeam> Teams { get; set; } = [];
     public ICollection<Competition> Competitions { get; set; } = [];
     public ICollection<SeasonAward> Awards { get; set; } = [];

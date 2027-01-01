@@ -413,6 +413,24 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task AnAdminsSeasonKeepsItsTeamsWhenTheAppMakesALeague()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(2);
+        var admins = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons", new CreateSeasonRequest("חורף", new DateOnly(2027, 1, 1), null), Json);
+        Assert.Equal(HttpStatusCode.Created, admins.StatusCode);
+        var adminSeason = (await admins.Content.ReadFromJsonAsync<SeasonDto>(Json))!;
+        var open = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{adminSeason.Id}/status", new ChangeSeasonStatusRequest(SeasonStatus.Active), Json);
+        Assert.Equal(HttpStatusCode.OK, open.StatusCode);
+
+        var manager = await JoinAsync(owner, team, OrgRole.LeagueManager);
+        await CreateAsync(manager, team, League("league", ["t1", "t2"]));
+
+        // The app's league went into a season of its own, and the admin's season got none of the app's teams.
+        Assert.Empty((await owner.GetFromJsonAsync<List<SeasonTeamDto>>($"/api/v1/organizations/{team.Id}/seasons/{adminSeason.Id}/teams", Json))!);
+        Assert.Equal(2, (await owner.GetFromJsonAsync<List<SeasonDto>>($"/api/v1/organizations/{team.Id}/seasons", Json))!.Count);
+    }
+
+    [Fact]
     public async Task ATeamKeepsABoundedNumberOfOpenCompetitions()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(2);
