@@ -271,6 +271,7 @@ internal sealed class AppLeagueService(
         return await ChangeAsync(organizationId, leagueId, async competition =>
         {
             var fixture = RequireFixture(competition, fixtureId);
+            EnsureNotDecidedByAdmin(fixture);
             if (fixture.GameRef == gameRef)
             {
                 return ToDto(competition);
@@ -304,12 +305,7 @@ internal sealed class AppLeagueService(
                 throw new InvalidStateException("Start the game before recording its result.");
             }
 
-            // A forfeit is an admin's ruling and a bye has no game: neither gets a played score through the app.
-            if (fixture.Status is FixtureStatus.Forfeit or FixtureStatus.Bye)
-            {
-                throw new InvalidStateException("This game was decided without being played; only an admin changes it.");
-            }
-
+            EnsureNotDecidedByAdmin(fixture);
             await EnsureRecorderAsync(organizationId, fixture, userId, ct);
             ApplyResult(competition, fixture, request.HomeScore, request.AwayScore, userId);
             await unitOfWork.SaveChangesAsync(ct);
@@ -406,6 +402,7 @@ internal sealed class AppLeagueService(
                 return ToDto(competition);
             }
 
+            EnsureNotDecidedByAdmin(fixture);
             await EnsureRecorderAsync(organizationId, fixture, userId, ct);
             EnsureNothingDependsOn(competition, fixture);
             foreach (var e in await competitions.ListEventsAsync(fixture.Id, ct))
@@ -618,6 +615,18 @@ internal sealed class AppLeagueService(
 
     private async Task<Competition> RequireAsync(Guid organizationId, string leagueId, CancellationToken ct) =>
         await competitions.GetAppCompetitionAsync(organizationId, leagueId, ct) ?? throw new NotFoundException(nameof(Competition), leagueId);
+
+    /// <summary>
+    /// A forfeit is an admin's ruling and a bye has no game: the app's routes never start, score or clear either,
+    /// so only an admin changes them, through the season screens.
+    /// </summary>
+    private static void EnsureNotDecidedByAdmin(Fixture fixture)
+    {
+        if (fixture.Status is FixtureStatus.Forfeit or FixtureStatus.Bye)
+        {
+            throw new InvalidStateException("This game was decided without being played; only an admin changes it.");
+        }
+    }
 
     private static Fixture RequireFixture(Competition c, string fixtureId) =>
         AllFixtures(c).FirstOrDefault(f => f.AppRef == fixtureId) ?? throw new NotFoundException(nameof(Fixture), fixtureId);
