@@ -319,6 +319,7 @@ internal sealed class AppLeagueService(
         return await ChangeAsync(organizationId, leagueId, async competition =>
         {
             var fixture = RequireFixture(competition, fixtureId);
+            EnsureNotDecidedByAdmin(fixture);
             if (fixture.GameRef is null)
             {
                 throw new InvalidStateException("Start the game first.");
