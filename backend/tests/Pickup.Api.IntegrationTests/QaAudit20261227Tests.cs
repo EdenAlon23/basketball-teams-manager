@@ -126,7 +126,9 @@ public sealed class QaAudit20261227Tests(PickupApiFactory factory) : IClassFixtu
     public async Task OneMemberCannotFillTheTeamWithPhotos()
     {
         var (owner, team) = await SignUpTeamAsync(NewClient());
-        await PutAsync(owner, team, 0, "{}");
+        // All saved players: a photo of a player that was never saved would give way to the next one.
+        var players = string.Join(",", Enumerable.Range(0, TeamPlayerPhoto.MaxPerTeam).Select(i => $$"""{"id":"p{{i}}"}"""));
+        await PutAsync(owner, team, 0, $$"""{"players":[{{players}}]}""");
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();

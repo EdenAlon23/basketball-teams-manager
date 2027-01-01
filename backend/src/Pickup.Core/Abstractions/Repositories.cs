@@ -122,13 +122,19 @@ public interface IWorkspaceRepository
     /// <summary>Every player photo of the team (tracked, so a save can change them).</summary>
     Task<IReadOnlyList<TeamPlayerPhoto>> ListPhotosAsync(Guid organizationId, CancellationToken ct);
 
-    Task<int> CountPhotosAsync(Guid organizationId, CancellationToken ct);
-
     Task<TeamPlayerPhoto?> GetPhotoAsync(Guid organizationId, string playerRef, CancellationToken ct);
 
     void AddPhoto(TeamPlayerPhoto photo);
 
     void RemovePhoto(TeamPlayerPhoto photo);
+
+    /// <summary>How many photos the team has and their total length, counted by the database.</summary>
+    Task<(int Count, long Length)> PhotoUsageAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>The player ids that have a photo.</summary>
+    Task<IReadOnlyList<string>> ListPhotoRefsAsync(Guid organizationId, CancellationToken ct);
+
+    Task DeletePhotosAsync(Guid organizationId, IReadOnlyCollection<string> playerRefs, CancellationToken ct);
 }
 
 public sealed record UserRsvpView(string TeamName, string NightRef, string DisplayName, Entities.RsvpStatus Status, DateTimeOffset RespondedAt);
