@@ -124,6 +124,11 @@ public interface ICompetitionRepository
 
     void RemoveEvent(GameEvent gameEvent);
 
+    void AddResultChange(FixtureResultChange change);
+
+    /// <summary>A competition's result history, newest first, with each change's user loaded.</summary>
+    Task<IReadOnlyList<FixtureResultChange>> ListResultChangesAsync(Guid competitionId, int limit, CancellationToken ct);
+
     /// <summary>The fixture's game state, tracked, or null before the recorder's first save.</summary>
     Task<FixtureGameState?> GetGameStateAsync(Guid fixtureId, CancellationToken ct);
 

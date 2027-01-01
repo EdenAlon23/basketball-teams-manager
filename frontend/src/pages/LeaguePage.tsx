@@ -1,5 +1,5 @@
 import { ClockRulesFields, minutesLabel } from '../components/ClockRulesFields'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Bracket } from '../components/Bracket'
 import { ConfirmButton } from '../components/ConfirmButton'
@@ -26,6 +26,8 @@ import { PLAYOFF_SIZES, type Game, type Id, type League, type LeagueFixture, typ
 import { usePermissions } from '../store/useAccount'
 import { useData } from '../store/useData'
 import * as leagues from '../store/leagueSync'
+import type { ResultChangeDto } from '../services/leagueApi'
+import { changeTime, describeResultChange } from '../utils/resultHistory'
 import { ADVANCE_LABEL, describeCompetition, KIND_LABEL, PLAYOFF_LABEL } from '../utils/competitionLabels'
 import { TeamPicker } from './LeaguesPage'
 
@@ -38,6 +40,9 @@ export function LeaguePage() {
   const navigate = useNavigate()
   const [editing, setEditing] = useState(false)
   const perms = usePermissions()
+  // Re-render when the team's leagues move to the server (the history lives there).
+  const syncMode = leagues.useLeagueSync((s) => s.mode)
+  const onServer = syncMode === 'server' && leagues.currentMode() === 'server'
   const gameMap = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
   const teamMap = useMemo(() => new Map(teams.map((t) => [t.id, t])), [teams])
 
@@ -169,10 +174,90 @@ export function LeaguePage() {
             )}
           </section>
         )}
+
+        {perms.manageLeagues && onServer && (
+          <ResultHistory key={league.id} leagueId={league.id} teamMap={teamMap} results={resultsKey(league, gameMap)} />
+        )}
       </div>
 
       {editing && <EditTeams league={league} onClose={() => setEditing(false)} />}
     </>
+  )
+}
+
+/** Which games have which result: the history is loaded again when this changes while it is open. */
+function resultsKey(league: League, gameMap: Map<Id, Game>): string {
+  return league.fixtures
+    .map((f) => {
+      const g = f.gameId ? gameMap.get(f.gameId) : undefined
+      return `${f.id}:${f.gameId ?? ''}:${g?.status ?? ''}:${g?.endedAt ?? ''}`
+    })
+    .join('|')
+}
+
+/**
+ * Who finished, corrected, reopened or deleted which game, newest first. Loaded each time it is opened, and again
+ * while it is open whenever the league's games change (a finish sent from this phone, or one from another phone).
+ */
+function ResultHistory({ leagueId, teamMap, results }: { leagueId: Id; teamMap: Map<Id, Team>; results: string }) {
+  const [open, setOpen] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [answer, setAnswer] = useState<{ key: string; changes?: ResultChangeDto[]; error?: string } | null>(null)
+  const name = (id: Id) => teamMap.get(id)?.name ?? 'קבוצה שנמחקה'
+  const wanted = `${leagueId}|${results}|${attempt}`
+
+  useEffect(() => {
+    if (!open) return
+    let current = true
+    leagues
+      .loadResultHistory(leagueId)
+      .then((list) => current && setAnswer({ key: wanted, changes: list ?? [] }))
+      .catch((e: unknown) => current && setAnswer({ key: wanted, error: e instanceof Error && e.message ? e.message : 'לא הצלחנו לטעון את ההיסטוריה. נסו שוב.' }))
+    return () => {
+      current = false
+    }
+  }, [open, leagueId, wanted])
+
+  // The last list stays on screen while a newer one loads.
+  const loading = open && answer?.key !== wanted
+  const changes = answer?.changes ?? null
+  const error = answer?.key === wanted ? (answer.error ?? null) : null
+
+  const onToggle = (e: SyntheticEvent<HTMLDetailsElement>) => setOpen(e.currentTarget.open)
+  const load = () => setAttempt((n) => n + 1)
+
+  return (
+    <details className="card p-4" onToggle={onToggle}>
+      <summary className="flex min-h-11 cursor-pointer items-center text-lg font-bold">היסטוריית תוצאות</summary>
+      <p className="mt-1 text-sm text-muted">כל סיום, תיקון, פתיחה מחדש ומחיקה של משחק, ומי עשה אותם. רק מנהלי ליגה רואים את זה.</p>
+      <div className="mt-3" aria-live="polite">
+        {loading && <p className="text-muted">טוען…</p>}
+        {error && (
+          <p className="text-bad">
+            {error}{' '}
+            <button type="button" className="btn btn-ghost" onClick={load}>
+              ניסיון נוסף
+            </button>
+          </p>
+        )}
+        {changes && changes.length === 0 && <p className="text-muted">עוד לא נרשמו תוצאות.</p>}
+        {changes && changes.length > 0 && (
+          <ol className="grid gap-2">
+            {changes.map((c) => (
+              <li key={c.id} className="rounded-xl border border-line p-3">
+                <p className="font-semibold">
+                  {name(c.homeTeamId)} נגד {name(c.awayTeamId)}
+                </p>
+                <p>{describeResultChange(c)}</p>
+                <p className="text-sm text-muted">
+                  {c.byName ?? 'המערכת'} · <time dateTime={new Date(c.at).toISOString()}>{changeTime(c.at)}</time>
+                </p>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </details>
   )
 }
 
