@@ -425,7 +425,7 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
-    public async Task AMemberCannotReplaceAnAdminsForfeitOnceTheNextRoundStarted()
+    public async Task AMemberCannotReplaceOrClearAnAdminsForfeit()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(4);
         var player = await JoinAsync(owner, team, OrgRole.Player);
@@ -441,6 +441,14 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
         league = (await owner.GetFromJsonAsync<AppLeagueDto>($"{Url(team)}/{league.Id}", Json))!;
         var awarded = league.Fixtures.Single(f => f.Round == 1 && f.Status == "final");
         var other = league.Fixtures.Single(f => f.Round == 1 && f.Id != awarded.Id);
+
+        // A member can't clear it by unlinking its game or start it over, even before anything depends on it;
+        // reopening leaves it as it is.
+        var fixtureUrl = $"{Url(team)}/{league.Id}/fixtures/{awarded.Id}";
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.DeleteAsync($"{fixtureUrl}/game")).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await player.PostAsJsonAsync($"{fixtureUrl}/start", new StartAppFixtureRequest("g-again"), Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await player.DeleteAsync($"{fixtureUrl}/result")).StatusCode);
+
         league = await PlayAsync(owner, team, league, other.Id, 12, 10);
         await StartAsync(owner, team, league, league.Fixtures.Single(f => f.Round == 2).Id);
 
