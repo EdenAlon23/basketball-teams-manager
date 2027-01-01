@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
+import { MAX_ELAPSED_SEC, MAX_GAME_EVENTS } from '../models'
 import type {
   AppData,
   Game,
@@ -36,7 +37,7 @@ import {
 import { durationFor } from '../domain/clock'
 import { isTied } from '../domain/stats'
 import { newId } from '../utils/id'
-import { substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
+import { playersPerSide, substitute as substituteOnCourt, type LineupDraft } from '../domain/lineup'
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFormat: '5v5',
@@ -52,7 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** Storage that never throws into React: a full disk or private mode just reports through an event. */
 export const STORAGE_ERROR_EVENT = 'hoops:storage-error'
-const safeStorage: StateStorage = {
+export const safeStorage: StateStorage = {
   getItem: (k) => {
     try {
       return localStorage.getItem(k)
@@ -161,6 +162,12 @@ const initial: Data = { version: 1, players: [], teams: [], nights: [], games: [
 
 const toFixtures = (drafts: FixtureDraft[]): LeagueFixture[] => drafts.map((d) => ({ ...d, id: newId(), gameId: null }))
 
+/** Until the lineup is confirmed each side starts with its first players: only as many as really play at once. */
+const firstOnCourt = (home: Team, away: Team, format: GameFormat): Id[] => {
+  const n = playersPerSide(format)
+  return [...home.playerIds.slice(0, n), ...away.playerIds.slice(0, n)]
+}
+
 const syncLeagues = (leagues: League[], games: Game[]): League[] => leagues.map((l) => syncKnockout(l, games, newId))
 
 const mapGame = (games: Game[], id: Id, fn: (g: Game) => Game): Game[] => games.map((g) => (g.id === id ? fn(g) : g))
@@ -256,7 +263,7 @@ export const useData = create<Data & Actions>()(
           targetScore: night ? night.targetScore : s.settings.defaultTargetScore,
           elapsedSec: 0,
           secondsPlayed: {},
-          onCourt: [...home.playerIds, ...away.playerIds],
+          onCourt: firstOnCourt(home, away, format),
           events: [],
           status: 'ready',
           startedAt: null,
@@ -333,7 +340,7 @@ export const useData = create<Data & Actions>()(
           targetScore: league.targetScore,
           elapsedSec: 0,
           secondsPlayed: {},
-          onCourt: [...home.playerIds, ...away.playerIds],
+          onCourt: firstOnCourt(home, away, league.format),
           events: [],
           status: 'ready',
           startedAt: null,
@@ -351,23 +358,24 @@ export const useData = create<Data & Actions>()(
       tick: (gameId, seconds) =>
         set((s) => ({
           games: mapGame(s.games, gameId, (g) => {
-            if (g.status === 'final') return g
+            // A game with no time limit left running overnight must not grow past what can be saved.
+            if (g.status === 'final' || g.elapsedSec >= MAX_ELAPSED_SEC) return g
             const secondsPlayed = { ...g.secondsPlayed }
             for (const pid of g.onCourt) secondsPlayed[pid] = (secondsPlayed[pid] ?? 0) + seconds
             return {
               ...g,
-              elapsedSec: g.elapsedSec + seconds,
+              elapsedSec: Math.min(MAX_ELAPSED_SEC, g.elapsedSec + seconds),
               secondsPlayed,
               status: 'live',
               startedAt: g.startedAt ?? Date.now(),
             }
           }),
         })),
-      setElapsed: (gameId, seconds) => set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, elapsedSec: Math.max(0, seconds) })) })),
+      setElapsed: (gameId, seconds) => set((s) => ({ games: mapGame(s.games, gameId, (g) => ({ ...g, elapsedSec: Math.min(MAX_ELAPSED_SEC, Math.max(0, seconds)) })) })),
       addEvent: (gameId, side, playerId, kind) =>
         set((s) => ({
           games: mapGame(s.games, gameId, (g) =>
-            g.status === 'final'
+            g.status === 'final' || g.events.length >= MAX_GAME_EVENTS
               ? g
               : {
                   ...g,

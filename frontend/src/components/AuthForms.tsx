@@ -101,7 +101,7 @@ export function AuthForms({
               : await api.registerWithInvite(inviteToken ?? '', displayName.trim(), name.trim(), password, toConsent(consent))
       setPassword('')
       setConfirm('')
-      await signIn(user, preferTeamId ? { preferTeamId } : {})
+      await signIn(user, { newTeam: mode === 'newTeam', ...(preferTeamId ? { preferTeamId } : {}) })
       onDone?.(mode)
     } catch (err) {
       setError(err instanceof api.ApiError ? friendlyError(err.status, err.message) : 'משהו השתבש. נסו שוב.')

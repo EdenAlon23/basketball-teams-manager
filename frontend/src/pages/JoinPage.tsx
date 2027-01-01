@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
+import { LinkStatus } from '../components/LinkStatus'
 import { PageHeader } from '../components/PageHeader'
 import { WhoAmI } from '../components/WhoAmI'
 import * as api from '../services/api'
 import { useToast } from '../components/Toast'
+import { useRemote } from '../hooks/useRemote'
 import { joinWithLink, linkMyPlayer, useAccount } from '../store/useAccount'
 import { useData } from '../store/useData'
 import { friendlyError } from '../utils/accountValidation'
@@ -15,10 +17,15 @@ import { friendlyError } from '../utils/accountValidation'
  */
 export function JoinPage() {
   const { token = '' } = useParams()
+  // Another link opened in the same tab starts over: the last link's team must not stay on screen under the new one.
+  return <Join key={token} token={token} />
+}
+
+function Join({ token }: { token: string }) {
   const navigate = useNavigate()
   const user = useAccount((s) => s.user)
   const status = useAccount((s) => s.status)
-  const [preview, setPreview] = useState<api.InvitationPreview | null>(null)
+  const { data: preview, ...load } = useRemote(token, () => api.previewInvitation(token))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   // Someone who signed up through Google or Apple comes back here already in the team.
@@ -42,15 +49,9 @@ export function JoinPage() {
       .catch(() => undefined)
   }, [joined, navigate, toast])
 
-  useEffect(() => {
-    api
-      .previewInvitation(token)
-      .then(setPreview)
-      .catch((e: unknown) => setError(e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'הקישור לא תקף'))
-  }, [token])
-
   const join = async () => {
     setBusy(true)
+    setError(null)
     try {
       await joinWithLink(token)
       setJoined(true)
@@ -73,8 +74,8 @@ export function JoinPage() {
         </Link>
       </>
     )
-  if (error && !preview) return <PageHeader title="הקישור לא עובד" subtitle={error} />
-  if (!preview || status === 'unknown') return <p className="text-muted">טוען הזמנה...</p>
+  if (!preview) return <LinkStatus {...load} onRetry={load.retry} loading="טוען הזמנה..." badLink="הקישור לא תקף או שפג תוקפו. אפשר לבקש ממנהל הקבוצה קישור חדש." />
+  if (status === 'unknown') return <p className="text-muted">טוען הזמנה...</p>
 
   return (
     <>

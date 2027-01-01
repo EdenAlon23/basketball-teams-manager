@@ -4,12 +4,14 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 using Pickup.Core.Dtos;
 using Pickup.Core.Entities;
 using Pickup.Core.Enums;
+using Pickup.Data.Persistence;
 
 namespace Pickup.Api.IntegrationTests;
 
@@ -179,6 +181,49 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
     }
 
     [Fact]
+    public async Task ATeamsPhotosStayWithinTheirLimitAndPhotosOfNoSavedPlayerGiveWayFirst()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var players = string.Join(",", Enumerable.Range(0, 130).Select(i => $$"""{"id":"p{{i}}"}"""));
+        await PutAsync(owner, team, 0, $$"""{"players":[{{players}}]}""");
+        var big = "data:image/jpeg;base64," + new string('A', TeamPlayerPhoto.MaxLength - 23);
+        var fit = (int)(TeamPlayerPhoto.MaxTotalLength / TeamPlayerPhoto.MaxLength);
+
+        // Photos sent for players that were never saved fill the room...
+        for (var i = 0; i < fit; i++)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"ghost{i}", big)).StatusCode);
+        }
+
+        // ...and give way to the photos of the team's real players.
+        for (var i = 0; i < fit; i++)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"p{i}", big)).StatusCode);
+        }
+
+        var photos = (await LoadAsync(owner, team)).GetProperty("photos");
+        Assert.DoesNotContain(photos.EnumerateObject(), p => p.Name.StartsWith("ghost", StringComparison.Ordinal));
+        Assert.Equal(fit, photos.EnumerateObject().Count());
+
+        // Once the real players' photos fill it, one more is refused, while replacing one still works.
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, $"p{fit}", big)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SetPhotoAsync(owner, team, "ghost", "data:image/jpeg;base64,small")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, "p0", "data:image/jpeg;base64,small")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await SetPhotoAsync(owner, team, $"p{fit}", "data:image/jpeg;base64,small")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ASaveFromAnOlderAppCannotCarryMorePhotosThanATeamKeeps()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        var photos = string.Join(",", Enumerable.Range(0, TeamPlayerPhoto.MaxPerTeam + 1).Select(i => $$"""
+            "p{{i}}":"data:image/jpeg;base64,x"
+            """));
+        var response = await owner.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(0, TeamDocs.Complete("{\"photos\":{" + photos + "}}")), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task OnlyAPlayersOwnerChangesTheirPhoto()
     {
         var (owner, team) = await SignUpTeamAsync(NewClient());
@@ -240,6 +285,122 @@ public sealed class WorkspaceHistoryTests(PickupApiFactory factory) : IClassFixt
         node.Remove("photos");
         var response = await client.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(baseVersion, JsonElement.Parse(node.ToJsonString())), Json);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task EverySaveMirrorsPlayersAndSavedTeamsAsRows()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """
+            {"players":[{"id":"p1","name":"רוי","position":"PG"},{"id":"p2","name":"דני","position":"C"}],
+             "teams":[{"id":"t1","name":"שלישיסל","color":"orange","saved":true,"playerIds":["p1","p2"]},{"id":"t2","name":"ערב","saved":false}]}
+            """);
+        var players = (await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!;
+        Assert.Equal(["דני", "רוי"], players.Select(p => p.FullName));
+        var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
+        Assert.Equal("שלישיסל", Assert.Single(clubs).Name);
+
+        // A rename follows; a player who left disappears (the row is kept only while league history refers to it).
+        var ids = players.ToDictionary(p => p.FullName, p => p.Id);
+        await PutAsync(owner, team, 1, """{"players":[{"id":"p1","name":"רועי","position":"PG"}],"teams":[]}""");
+        players = (await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!;
+        var roy = Assert.Single(players);
+        Assert.Equal(("רועי", ids["רוי"]), (roy.FullName, roy.Id));
+        Assert.Empty((await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!);
+    }
+
+    [Fact]
+    public async Task ASavedTeamCanComeBackUnderANameAnotherTeamJustGaveUp()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"teams":[{"id":"t1","name":"הכתומים","saved":true}]}""");
+        // t1 leaves and a new saved team takes its name...
+        await PutAsync(owner, team, 1, """{"teams":[{"id":"t2","name":"הכתומים","saved":true}]}""");
+        // ...then t1 comes back (as a restored copy would bring it) while t2 leaves, in one save.
+        await PutAsync(owner, team, 2, """{"teams":[{"id":"t1","name":"הכתומים","saved":true}]}""");
+        // Two saved teams swap names in one save.
+        await PutAsync(owner, team, 3, """{"teams":[{"id":"t1","name":"א","saved":true},{"id":"t2","name":"ב","saved":true}]}""");
+        await PutAsync(owner, team, 4, """{"teams":[{"id":"t1","name":"ב","saved":true},{"id":"t2","name":"א","saved":true}]}""");
+
+        var clubs = (await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!;
+        Assert.Equal(["א", "ב"], clubs.Select(c => c.Name).Order());
+    }
+
+    [Fact]
+    public async Task TheAppsSavedTeamsAndPlayersAreChangedOnlyThroughTheApp()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """
+            {"players":[{"id":"p1","name":"רוי","position":"PG"}],"teams":[{"id":"t1","name":"הכתומים","color":"orange","saved":true,"playerIds":["p1"]}]}
+            """);
+        var club = Assert.Single((await owner.GetFromJsonAsync<List<ClubDto>>($"/api/v1/organizations/{team.Id}/clubs", Json))!);
+        var player = Assert.Single((await owner.GetFromJsonAsync<List<PlayerDto>>($"/api/v1/organizations/{team.Id}/players", Json))!);
+
+        // Any member may rename a saved team in the app, so the admin-only API must not edit it or put it in a season.
+        var rename = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/clubs/{club.Id}", new UpsertClubRequest("אחר", "blue"), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rename.StatusCode);
+        var edit = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/players/{player.Id}",
+            new UpsertPlayerRequest("אחר", null, Position.C, null), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, edit.StatusCode);
+        var season = await (await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons",
+            new CreateSeasonRequest("Winter 2027", new DateOnly(2027, 1, 1), null), Json)).Content.ReadFromJsonAsync<SeasonDto>(Json);
+        var add = await owner.PostAsJsonAsync($"/api/v1/organizations/{team.Id}/seasons/{season!.Id}/teams", new AddSeasonTeamRequest(club.Id), Json);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, add.StatusCode);
+    }
+
+    [Fact]
+    public async Task RecordsThatLeaveTheDocumentAreDeletedWhenNoHistoryNeedsThem()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        // Each save replaces every id: without clean-up every save would leave rows behind for good.
+        for (var version = 0; version < 5; version++)
+        {
+            await PutAsync(owner, team, version,
+                $$"""{"players":[{"id":"p{{version}}","name":"רוי","position":"PG"}],"teams":[{"id":"t{{version}}","name":"הכתומים","saved":true}]}""");
+        }
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+        Assert.Equal(["p4"], await db.Players.Where(p => p.OrganizationId == team.Id).Select(p => p.AppRef).ToListAsync());
+        Assert.Equal(["t4"], await db.Clubs.Where(c => c.OrganizationId == team.Id).Select(c => c.AppRef).ToListAsync());
+    }
+
+    [Fact]
+    public async Task AMemberCannotBringBackARemovedPlayerUnderItsOldId()
+    {
+        var (owner, team) = await SignUpTeamAsync(NewClient());
+        await PutAsync(owner, team, 0, """{"players":[{"id":"p1","name":"אבי"},{"id":"p2","name":"רוי"}]}""");
+        var (a, aId) = await JoinAsync(owner, team, OrgRole.Player, "אבי");
+        var (b, _) = await JoinAsync(owner, team, OrgRole.Player, "בני");
+        (await a.PutAsJsonAsync($"/api/v1/organizations/{team.Id}/me/player", new SetMyPlayerRequest("p1"), Json)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/v1/organizations/{team.Id}/player-links/{aId}/approve", null)).EnsureSuccessStatusCode();
+
+        // A manager removes both cards; p2's row stays, as league history that refers to it would keep it.
+        var v = (await owner.GetFromJsonAsync<WorkspaceDto>(Url(team), Json))!.Version;
+        await PutAsync(owner, team, v, """{"players":[]}""");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            db.Players.Add(new Player { Id = Guid.CreateVersion7(), OrganizationId = team.Id, AppRef = "p2", FullName = "רוי", RemovedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        // Another member sends them back under their old ids with other details: refused, and nothing changes.
+        foreach (var forged in new[] { """{"players":[{"id":"p1","name":"מזויף"}]}""", """{"players":[{"id":"p2","name":"מזויף"}]}""" })
+        {
+            var save = await b.PutAsJsonAsync(Url(team), new SaveWorkspaceRequest(v + 1, TeamDocs.Complete(forged)), Json);
+            Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PickupDbContext>();
+            Assert.Equal("רוי", (await db.Players.SingleAsync(p => p.OrganizationId == team.Id && p.AppRef == "p2")).FullName);
+        }
+
+        // A new player under a new id is fine, and a team manager may restore the old one.
+        await PutAsync(b, team, v + 1, """{"players":[{"id":"p3","name":"חדש"}]}""");
+        await PutAsync(owner, team, v + 2, """{"players":[{"id":"p3","name":"חדש"},{"id":"p2","name":"רוי"}]}""");
     }
 
     private static string Url(MyOrganizationDto team) => $"/api/v1/organizations/{team.Id}/workspace";

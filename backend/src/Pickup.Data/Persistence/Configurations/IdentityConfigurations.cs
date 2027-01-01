@@ -192,6 +192,7 @@ internal sealed class TeamWorkspaceSnapshotConfiguration : IEntityTypeConfigurat
         b.Property(s => s.SavedByName).HasMaxLength(200).IsRequired();
         b.HasIndex(s => new { s.OrganizationId, s.TakenAt });
         b.HasOne<Organization>().WithMany().HasForeignKey(s => s.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<User>().WithMany().HasForeignKey(s => s.SavedByUserId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 

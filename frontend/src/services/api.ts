@@ -363,7 +363,9 @@ export async function previewInvitation(token: string): Promise<InvitationPrevie
 
 export const acceptInvitation = (token: string) => request<MyTeam>('/organizations/invitations/accept', { method: 'POST', ...json({ token }) })
 
-export const getWorkspace = (teamId: string) => request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`)
+/** `since`: the version this device has. When it is still the latest, the answer carries the version without the data. */
+export const getWorkspace = (teamId: string, since = 0) =>
+  request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace${since > 0 ? `?since=${since}` : ''}`)
 
 export const saveWorkspace = (teamId: string, baseVersion: number, data: unknown) =>
   request<Workspace>(`/organizations/${encodeURIComponent(teamId)}/workspace`, { method: 'PUT', ...json({ baseVersion, data }) })

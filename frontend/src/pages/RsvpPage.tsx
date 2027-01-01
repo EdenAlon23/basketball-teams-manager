@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { MapLinks } from '../components/MapLinks'
 import { Link, useParams } from 'react-router'
 import { AuthForms } from '../components/AuthForms'
+import { LinkStatus } from '../components/LinkStatus'
 import { PageHeader } from '../components/PageHeader'
 import { useToast } from '../components/Toast'
 import { WhoAmI } from '../components/WhoAmI'
+import { useRemote } from '../hooks/useRemote'
 import * as api from '../services/api'
 import { openJoinedTeam, useAccount } from '../store/useAccount'
 import { friendlyError } from '../utils/accountValidation'
@@ -22,27 +24,24 @@ const ANSWER_STYLE: Record<api.RsvpStatus, string> = {
  */
 export function RsvpPage() {
   const { token = '' } = useParams()
+  // Another link opened in the same tab starts over: the last session must not stay on screen under the new one.
+  return <Rsvp key={token} token={token} />
+}
+
+function Rsvp({ token }: { token: string }) {
   const user = useAccount((s) => s.user)
   const status = useAccount((s) => s.status)
   const teams = useAccount((s) => s.teams)
-  const [preview, setPreview] = useState<api.RsvpPreview | null>(null)
+  // Fetched again once the session is known and whenever the person signs in: the answer and membership depend on who asks.
+  const {
+    data: preview,
+    setData: setPreview,
+    ...load
+  } = useRemote(status === 'unknown' ? null : `${token}:${status === 'signedIn' ? (user?.id ?? '') : ''}`, () => api.previewRsvp(token))
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<api.RsvpStatus | null>(null)
   const [askWho, setAskWho] = useState(false)
   const toast = useToast((s) => s.show)
-
-  // Fetch again once the session is known and whenever the person signs in: the answer and membership depend on who asks.
-  useEffect(() => {
-    if (status === 'unknown') return
-    let live = true
-    api
-      .previewRsvp(token)
-      .then((p) => live && setPreview(p))
-      .catch((e: unknown) => live && setError(e instanceof api.ApiError ? friendlyError(e.status, e.message) : 'הקישור לא תקף'))
-    return () => {
-      live = false
-    }
-  }, [token, status, user?.id])
 
   const answer = async (choice: api.RsvpStatus) => {
     setBusy(choice)
@@ -52,7 +51,12 @@ export function RsvpPage() {
       setPreview(next)
       toast(choice === 'Going' ? 'נתראה במגרש!' : choice === 'Maybe' ? 'נרשם: אולי' : 'נרשם: לא מגיע/ה')
       if (next.organizationId) {
-        await openJoinedTeam(next.organizationId)
+        // The answer is saved by now: a team that can't open yet must not read as "your answer failed".
+        const opened = await openJoinedTeam(next.organizationId).catch(() => false)
+        if (!opened) {
+          toast('התשובה נשמרה. הקבוצה תיפתח כשהחיבור יחזור.')
+          return
+        }
         const team = useAccount.getState().teams.find((t) => t.id === next.organizationId)
         // Someone new to the team says which player they are, so the organizer can add them to the session.
         if (team && !team.playerRef) setAskWho(true)
@@ -64,8 +68,7 @@ export function RsvpPage() {
     }
   }
 
-  if (error && !preview) return <PageHeader title="הקישור לא עובד" subtitle={`${error}. אפשר לבקש מהמארגן קישור חדש.`} />
-  if (!preview) return <p className="text-muted">טוען...</p>
+  if (!preview) return <LinkStatus {...load} onRetry={load.retry} loading="טוען..." badLink="הקישור לא תקף או שפג תוקפו. אפשר לבקש מהמארגן קישור חדש." />
 
   const where = [dateLabel(preview.date), preview.location].filter(Boolean).join(' · ')
   const counts = `${preview.going} מגיעים${preview.maybe ? ` · ${preview.maybe} אולי` : ''}`

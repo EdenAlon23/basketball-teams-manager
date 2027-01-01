@@ -27,13 +27,24 @@ export function useWakeLock(active: boolean): void {
   useEffect(() => {
     if (!active || !('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | null = null
-    navigator.wakeLock
-      .request('screen')
-      .then((l) => {
-        lock = l
-      })
-      .catch(() => undefined)
+    let done = false
+    const acquire = (): void => {
+      if (document.visibilityState !== 'visible') return
+      navigator.wakeLock
+        .request('screen')
+        .then((l) => {
+          // The clock stopped before the answer came: nobody would release this one.
+          if (done) void l.release()
+          else lock = l
+        })
+        .catch(() => undefined)
+    }
+    // The browser drops the lock whenever the page is hidden (a call, another app) and does not give it back.
+    document.addEventListener('visibilitychange', acquire)
+    acquire()
     return () => {
+      done = true
+      document.removeEventListener('visibilitychange', acquire)
       void lock?.release()
     }
   }, [active])
