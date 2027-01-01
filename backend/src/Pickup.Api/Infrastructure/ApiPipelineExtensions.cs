@@ -40,7 +40,7 @@ internal static class ApiPipelineExtensions
         {
             Predicate = _ => false,
             ResponseWriter = WriteHealthResponse,
-        });
+        }).DisableRateLimiting(); // The app asks this before every session refresh; it touches no data.
         app.MapHealthChecks($"{HealthPath}/ready", new HealthCheckOptions
         {
             Predicate = check => check.Tags.Contains("ready"),

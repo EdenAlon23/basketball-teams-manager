@@ -1,4 +1,5 @@
 import { PRIVACY_POLICY_VERSION, type ConsentDraft, type PrivacyConsent } from '../models/privacy'
+import { localDate } from './format'
 
 /** The first thing missing from the consent fields, in Hebrew, or null when they can be sent. */
 export function consentError(draft: ConsentDraft): string | null {
@@ -26,5 +27,5 @@ export function needsPolicyAcceptance(user: { privacyPolicyVersion?: string | nu
 /** A file name for the "my data" download, e.g. pickup-my-data-dani-2026-12-22.json. */
 export function exportFileName(username: string | null, now: Date): string {
   const safe = (username ?? 'account').replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 32) || 'account'
-  return `pickup-my-data-${safe}-${now.toISOString().slice(0, 10)}.json`
+  return `pickup-my-data-${safe}-${localDate(now)}.json`
 }

@@ -43,6 +43,9 @@ export function HomePage() {
     void refreshLinks()
   }, [])
   const finals = games.filter((g) => g.status === 'final').length
+  // The pitch is for a first visit. Someone who already plays here wants tonight's session, not the headline again.
+  const returning = finals > 0
+  const live = games.find((g) => g.status === 'live' && g.nightId !== null && g.nightId === open?.id)
 
   return (
     <>
@@ -55,7 +58,7 @@ export function HomePage() {
         </section>
       )}
       {/* hero: the court is the picture */}
-      <section className="relative -mx-4 mb-8 overflow-hidden px-4 pt-6 pb-10 md:mx-0 md:rounded-brand md:border md:border-line md:px-10">
+      <section className="relative -mx-4 -mt-6 mb-6 overflow-hidden px-4 pt-6 pb-8 md:mx-0 md:mt-0 md:rounded-brand md:border md:border-line md:px-10">
         <div className="hardwood absolute inset-0 opacity-90" />
         <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/40 to-transparent" />
         <svg viewBox="0 0 600 300" className="absolute inset-x-0 bottom-0 mx-auto w-full max-w-4xl opacity-50" aria-hidden="true">
@@ -67,16 +70,31 @@ export function HomePage() {
         </svg>
         <div className="relative grid items-center gap-6 md:grid-cols-[1.3fr_1fr]">
           <div>
-            <h1 className="text-5xl leading-[1.05] font-black md:text-6xl">
-              כל משחק כדורסל,
-              <br />
-              <span className="text-ball">עם סטטיסטיקות של NBA.</span>
-            </h1>
-            <p className="mt-3 max-w-md text-lg text-ink/85">חלוקת קבוצות הוגנת, שעון משחק, ניקוד לכל שחקן, MVP וסיכום לשיתוף בקבוצה.</p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              {open ? (
+            {returning ? (
+              <>
+                <h1 className="text-4xl leading-tight font-black md:text-5xl">{open ? open.title : 'מתי משחקים?'}</h1>
+                <p className="mt-1 text-lg text-ink/90">
+                  {open ? `${dateLabel(open.date)} · ${open.attendeeIds.length} שחקנים` : 'פותחים מפגש, שולחים קישור לאישור הגעה, ומחלקים קבוצות.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <h1 className="text-4xl leading-[1.05] font-black sm:text-5xl md:text-6xl">
+                  כל משחק כדורסל,
+                  <br />
+                  <span className="text-led">עם סטטיסטיקות של NBA.</span>
+                </h1>
+                <p className="mt-3 max-w-md text-lg text-ink/90">חלוקת קבוצות הוגנת, שעון משחק, ניקוד לכל שחקן, MVP וסיכום לשיתוף בקבוצה.</p>
+              </>
+            )}
+            <div className="mt-5 flex flex-wrap gap-3">
+              {live ? (
+                <Link to={`/game/${live.id}`} className="btn btn-primary text-lg">
+                  <Icon name="play" size={18} /> חזרה למשחק הפתוח
+                </Link>
+              ) : open ? (
                 <Link to={`/nights/${open.id}`} className="btn btn-primary text-lg">
-                  <Icon name="play" size={18} /> המשך ל{open.title}
+                  <Icon name="play" size={18} /> המשך המפגש
                 </Link>
               ) : (
                 <Link to="/nights/new" className="btn btn-primary text-lg">
@@ -88,7 +106,7 @@ export function HomePage() {
               </Link>
             </div>
           </div>
-          <div className="relative hidden h-64 md:block" aria-hidden="true">
+          <div className={`relative hidden md:block ${returning ? 'h-48' : 'h-64'}`} aria-hidden="true">
             <div className="absolute start-1/2 bottom-4 h-4 w-28 -translate-x-1/2 rounded-full bg-black/50 blur-md" />
             <div className="animate-bounce-ball absolute start-1/2 bottom-6 -translate-x-1/2">
               <Ball size={150} />
@@ -97,7 +115,9 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="stagger mb-8 grid grid-cols-3 gap-3">
+      {!returning && <FirstSteps players={players.length} sessionId={nights[0]?.id} />}
+
+      <section className="stagger mb-6 grid grid-cols-3 gap-3">
         {[
           ['שחקנים', players.length, '/players'],
           ['מפגשים', nights.length, '/nights'],
@@ -163,21 +183,50 @@ export function HomePage() {
           )}
         </section>
       </div>
-
-      {players.length === 0 && (
-        <section className="card mt-6 p-6 text-center">
-          <p className="text-lg font-bold">מתחילים מאפס?</p>
-          <p className="mb-4 text-muted">אפשר להוסיף שחקנים, או לטעון נתוני דוגמה כדי לראות איך הכל נראה.</p>
-          <div className="flex flex-wrap justify-center gap-2">
-            <Link to="/players" className="btn btn-primary">
-              הוספת שחקנים
-            </Link>
-            <Link to="/admin" className="btn">
-              נתוני דוגמה בעמוד הניהול
-            </Link>
-          </div>
-        </section>
-      )}
     </>
+  )
+}
+
+/** From an empty app to a first game in three taps; gone once a game has finished. */
+function FirstSteps({ players, sessionId }: { players: number; sessionId: string | undefined }) {
+  const steps = [
+    { label: 'מוסיפים שחקנים', hint: players ? `${players} במאגר` : 'שם, עמדה ורמה. תמונה לא חובה.', done: players >= 2, to: '/players' },
+    { label: 'פותחים מפגש', hint: 'סוג משחק, מקום, ומי הגיע.', done: !!sessionId, to: '/nights/new' },
+    { label: 'מחלקים קבוצות ומשחקים', hint: 'שאפל הוגן, ואז רושמים סלים.', done: false, to: sessionId ? `/nights/${sessionId}` : '/nights/new' },
+  ]
+  const next = steps.findIndex((s) => !s.done)
+  return (
+    <section className="card mb-6 p-5" aria-labelledby="first-steps">
+      <h2 id="first-steps" className="mb-3 text-xl font-bold">
+        שלושה צעדים למשחק הראשון
+      </h2>
+      <ol className="grid gap-2 md:grid-cols-3">
+        {steps.map((s, i) => (
+          <li key={s.label}>
+            <Link
+              to={s.to}
+              className={`flex h-full items-center gap-3 rounded-xl border p-3 transition hover:border-ball ${i === next ? 'border-ball bg-ball/10' : 'border-line'}`}
+            >
+              <span className={`grid size-9 shrink-0 place-items-center rounded-full font-black ${s.done ? 'bg-good text-bg' : 'bg-panel-2 text-ball'}`}>
+                {s.done ? '✓' : i + 1}
+              </span>
+              <span>
+                <b className="block">
+                  {s.label}
+                  {s.done && <span className="sr-only"> (בוצע)</span>}
+                </b>
+                <span className="text-sm text-muted">{s.hint}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-3 text-sm text-muted">
+        רוצים קודם לראות איך זה נראה?{' '}
+        <Link to="/admin" className="font-semibold text-ball underline underline-offset-2">
+          טעינת נתוני דוגמה
+        </Link>
+      </p>
+    </section>
   )
 }

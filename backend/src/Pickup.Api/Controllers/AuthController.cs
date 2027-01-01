@@ -54,6 +54,7 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
 
     /// <summary>Creates a player profile from an invite link's code, joins that team, and signs in.</summary>
     [HttpPost("invite/register")]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.LinkRateLimitPolicy)]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -67,6 +68,7 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
 
     /// <summary>Creates a player profile from a session's "are you coming" link, joins that team, and signs in.</summary>
     [HttpPost("rsvp/register")]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.LinkRateLimitPolicy)]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
@@ -92,6 +94,7 @@ public sealed class AuthController(IAuthService authService, IConfiguration conf
 
     /// <summary>Rotates the refresh cookie and returns a new access token.</summary>
     [HttpPost("refresh")]
+    [EnableRateLimiting(ApiServiceCollectionExtensions.LinkRateLimitPolicy)]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<AuthResponse>> Refresh(CancellationToken ct)
