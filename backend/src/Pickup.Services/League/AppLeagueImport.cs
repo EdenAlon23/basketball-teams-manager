@@ -112,6 +112,65 @@ internal sealed partial class AppLeagueService
         return new LeagueImportResult(moved.Count == 0 ? null : Without(document, moved, movedGames), problems);
     }
 
+    public async Task<JsonElement?> WithoutLeaguesOnlyManagersAddAsync(Guid organizationId, JsonElement document, JsonElement? stored, CancellationToken ct)
+    {
+        if (!document.TryGetProperty("leagues", out var sent) || sent.ValueKind != JsonValueKind.Array || sent.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        // Read as raw JSON, not as a league: a league that the import could not read (a number written another way,
+        // say) is dropped here too, instead of slipping past as "not a league".
+        var before = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (stored is { } s && s.TryGetProperty("leagues", out var old) && old.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in old.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+                {
+                    before.TryAdd(id.GetString()!, item);
+                }
+            }
+        }
+
+        var known = (await competitions.ListAppCompetitionsAsync(organizationId, ct)).Select(c => c.AppRef).ToHashSet(StringComparer.Ordinal);
+        var keep = new JsonArray();
+        var dropped = false;
+        foreach (var item in sent.EnumerateArray())
+        {
+            var id = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var allowed = id is { Length: > 0 } &&
+                          ((before.TryGetValue(id, out var was) && JsonElement.DeepEquals(was, item)) ||
+                           known.Contains(id) ||
+                           (id.Length <= Player.MaxAppRefLength && await competitions.GetAppCompetitionAsync(organizationId, id, ct) is not null));
+            if (allowed)
+            {
+                keep.Add(JsonNode.Parse(item.GetRawText()));
+            }
+            else
+            {
+                dropped = true;
+            }
+        }
+
+        if (!dropped)
+        {
+            return null;
+        }
+
+        var node = JsonNode.Parse(document.GetRawText())!.AsObject();
+        if (keep.Count == 0)
+        {
+            node.Remove("leagues");
+        }
+        else
+        {
+            node["leagues"] = keep;
+        }
+
+        return JsonElement.Parse(node.ToJsonString());
+    }
+
     private sealed class ImportContext(Guid organizationId, Dictionary<string, (DocGame Game, JsonElement Raw)> games)
     {
         public Guid OrganizationId { get; } = organizationId;

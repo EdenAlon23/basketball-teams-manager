@@ -61,6 +61,15 @@ public interface IAppLeagueService
     /// </summary>
     /// <returns>The data without the moved leagues (null when nothing moved), and why any league could not move.</returns>
     Task<LeagueImportResult> ImportFromTeamDataAsync(Guid organizationId, System.Text.Json.JsonElement document, bool mayCreate, CancellationToken ct);
+
+    /// <summary>
+    /// The data a member who may not make leagues saves: without any league they added or changed that the server
+    /// does not have (null when there is none). A league already on the server stays, for the move to take out with
+    /// its games, and so does one the stored data already held as it is. Run before the data is saved, so no
+    /// league of theirs is ever stored for a later move (the one at startup may make leagues) to pick up.
+    /// </summary>
+    Task<System.Text.Json.JsonElement?> WithoutLeaguesOnlyManagersAddAsync(
+        Guid organizationId, System.Text.Json.JsonElement document, System.Text.Json.JsonElement? stored, CancellationToken ct);
 }
 
 internal sealed partial class AppLeagueService(
@@ -677,7 +686,7 @@ internal sealed partial class AppLeagueService(
     }
 
     /// <summary>A closed season is history: its competitions no longer change.</summary>
-    private static void EnsureSeasonOpen(Competition competition)
+    internal static void EnsureSeasonOpen(Competition competition)
     {
         if (competition.Season?.Status == SeasonStatus.Closed)
         {
@@ -695,10 +704,14 @@ internal sealed partial class AppLeagueService(
     private static Fixture RequireFixture(Competition c, string fixtureId) =>
         AllFixtures(c).FirstOrDefault(f => f.AppRef == fixtureId) ?? throw new NotFoundException(nameof(Fixture), fixtureId);
 
-    /// <summary>The season app competitions live in. Closing a season and starting the next comes with season close.</summary>
+    /// <summary>
+    /// The season app competitions live in: one the server made for them (AppManaged), never a season an admin made,
+    /// so app leagues cannot add teams to an admin's season or its standings. Closing a season and starting the next
+    /// comes with season close.
+    /// </summary>
     private async Task<Season> CurrentSeasonAsync(Guid organizationId, CancellationToken ct)
     {
-        if (await seasons.GetCurrentAsync(organizationId, ct) is { } season)
+        if (await seasons.GetCurrentAppSeasonAsync(organizationId, ct) is { } season)
         {
             return season;
         }
@@ -712,6 +725,7 @@ internal sealed partial class AppLeagueService(
             StartsOn = DateOnly.FromDateTime(now.UtcDateTime),
             Status = SeasonStatus.Active,
             CreatedAt = now,
+            AppManaged = true,
         };
         seasons.Add(season);
         return season;

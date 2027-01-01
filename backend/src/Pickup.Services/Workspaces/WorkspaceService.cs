@@ -115,6 +115,17 @@ internal sealed class WorkspaceService(
             ApplyPhotos(organizationId, photos, sentPhotos);
         }
 
+        // Only a league manager adds leagues. Anyone else's new or changed league never reaches the stored data,
+        // where a later move (at startup it may make leagues) would turn it into a competition.
+        if (caller.Role < AppLeagueService.ManageRole)
+        {
+            using var storedDoc = workspace is null ? null : JsonDocument.Parse(workspace.Data);
+            if (await leagues.WithoutLeaguesOnlyManagersAddAsync(organizationId, document, storedDoc?.RootElement, ct) is { } allowed)
+            {
+                document = allowed;
+            }
+        }
+
         var stored = document.GetRawText();
         var storedSize = Encoding.UTF8.GetByteCount(stored);
         var saverName = await NameOfAsync(userId, ct);
