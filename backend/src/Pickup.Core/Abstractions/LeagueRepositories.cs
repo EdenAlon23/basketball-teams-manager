@@ -22,9 +22,25 @@ public interface IPeopleRepository
 
     Task<bool> IsClubManagerAsync(Guid clubId, Guid userId, CancellationToken ct);
 
+    /// <summary>Players that mirror the team's data document (tracked, removed ones included).</summary>
+    Task<IReadOnlyList<Player>> ListMirroredPlayersAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>Every club of the organization, removed ones included (tracked): mirrored names must not clash.</summary>
+    Task<IReadOnlyList<Club>> ListAllClubsTrackedAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>Of <paramref name="clubIds"/>, the clubs a season team still refers to.</summary>
+    Task<IReadOnlyList<Guid>> ReferencedClubIdsAsync(IReadOnlyCollection<Guid> clubIds, CancellationToken ct);
+
+    /// <summary>Of <paramref name="playerIds"/>, the players a roster, game event, minutes line or award still refers to.</summary>
+    Task<IReadOnlyList<Guid>> ReferencedPlayerIdsAsync(IReadOnlyCollection<Guid> playerIds, CancellationToken ct);
+
     void Add(Player player);
 
     void Add(Club club);
+
+    void Remove(Player player);
+
+    void Remove(Club club);
 }
 
 public interface ISeasonRepository
