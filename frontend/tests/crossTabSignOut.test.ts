@@ -6,6 +6,7 @@ import { buildDemoData } from '../src/services/demo'
 
 const ACCOUNT_KEY = 'pickup:account'
 const DATA_KEY = 'hoops-night:data'
+const PHOTOS_KEY = 'hoops-night:photos'
 const SIGNED_OUT_KEY = 'pickup:signed-out'
 const user = { id: 'u', email: 'u@x', fullName: 'u' }
 
@@ -151,6 +152,44 @@ describe('signing out in another tab', () => {
     expect(reload).not.toHaveBeenCalled()
     await account.signIn(user as never)
     expect(memory.get(ACCOUNT_KEY)).toContain('"activeTeamId":"t"')
+  })
+})
+
+describe('signing out from a tab that stopped writing, after another tab switched teams', () => {
+  const SYNC_BASE_KEY = 'pickup:sync-base'
+  const switchElsewhereWhileOffline = async () => {
+    network = 'down'
+    editUnsaved('ממתין לחיבור')
+    for (const key of [DATA_KEY, PHOTOS_KEY, SYNC_BASE_KEY]) memory.set(key, 'private to team B')
+    inOtherTab(ACCOUNT_KEY, teamRecord('B'))
+    await vi.advanceTimersByTimeAsync(6000)
+    network = 'up'
+  }
+
+  it('leaves nothing of any team on the device', async () => {
+    await switchElsewhereWhileOffline()
+    expect(await account.signOutAndClear()).toBe(true)
+    expect(saved[0]).toContain('ממתין לחיבור')
+    for (const key of [DATA_KEY, PHOTOS_KEY, SYNC_BASE_KEY]) expect(memory.get(key) ?? '').not.toContain('private')
+    expect(memory.get(ACCOUNT_KEY)).toContain('"activeTeamId":null')
+    const left = [...memory.values()].join()
+    for (const p of buildDemoData().players) expect(left).not.toContain(p.name)
+  })
+
+  it('and the tab then works as a new one: no reload under whoever signs in, and its team is kept', async () => {
+    await switchElsewhereWhileOffline()
+    await account.signOutAndClear()
+    await account.signIn(user as never)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reload).not.toHaveBeenCalled()
+    expect(memory.get(ACCOUNT_KEY)).toContain('"activeTeamId":"t"')
+    expect(memory.get(DATA_KEY)).toContain(buildDemoData().players[0]!.name)
+  })
+
+  it('the same when the account is deleted', async () => {
+    await switchElsewhereWhileOffline()
+    account.forgetDeletedAccount()
+    for (const key of [DATA_KEY, PHOTOS_KEY, SYNC_BASE_KEY]) expect(memory.get(key) ?? '').not.toContain('private')
   })
 })
 

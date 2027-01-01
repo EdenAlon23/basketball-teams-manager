@@ -6,6 +6,8 @@ import type { StateStorage } from 'zustand/middleware'
 export const ACCOUNT_KEY = 'pickup:account'
 export const DATA_KEY = 'hoops-night:data'
 export const PHOTOS_KEY = 'hoops-night:photos'
+/** What the team's data looked like when last agreed with the server. */
+export const SYNC_BASE_KEY = 'pickup:sync-base'
 /** Changes on every sign-out, so the other tabs can tell it from opening another team. */
 export const SIGNED_OUT_KEY = 'pickup:signed-out'
 
@@ -45,16 +47,31 @@ const lastSignOut = (): string | null => read(SIGNED_OUT_KEY)
 /** The last sign-out this tab knows of. */
 let signOutSeen = lastSignOut()
 
-/** Tells the other tabs that the person signed out of this browser. */
-export function announceSignOut(): void {
-  // Not through safeStorage: its check before every write would take this for someone else's sign-out.
+/**
+ * The person signed out of this browser: the other tabs are told, and whatever team the device holds is erased. Also
+ * from a tab that had stopped writing, so not through safeStorage. The device then belongs to nobody, and this tab
+ * may write to it again.
+ */
+export function releaseDevice(): void {
   try {
+    // First, so that no other tab writes its copy back after the erasing.
     localStorage.setItem(SIGNED_OUT_KEY, `${Date.now()}-${Math.random()}`)
   } catch {
     /* a full or blocked disk: the account record without a team still tells it */
   }
+  try {
+    for (const key of [DATA_KEY, PHOTOS_KEY, SYNC_BASE_KEY]) localStorage.removeItem(key)
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ state: { activeTeamId: null }, version: 0 }))
+  } catch {
+    /* blocked: nothing was ever kept */
+  }
   signOutSeen = lastSignOut()
+  mine = null
+  frozen = false
 }
+
+/** Whether another tab took the device over. */
+export const lostStorage = (): boolean => frozen
 
 /** From here on this tab writes nothing to the device. */
 export function stopWriting(): void {

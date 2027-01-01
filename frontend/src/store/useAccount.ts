@@ -5,7 +5,19 @@ import { syncBaseOf, type SyncBase } from '../domain/syncBase'
 import type { AppData, Game, Id } from '../models'
 import * as api from '../services/api'
 import { parseAppData } from '../services/backup'
-import { ACCOUNT_KEY, announceSignOut, checkOwnership, DATA_KEY, onStorageLost, PHOTOS_KEY, safeStorage, SIGNED_OUT_KEY, stopWriting } from './deviceStorage'
+import {
+  ACCOUNT_KEY,
+  checkOwnership,
+  DATA_KEY,
+  lostStorage,
+  onStorageLost,
+  PHOTOS_KEY,
+  releaseDevice,
+  safeStorage,
+  SIGNED_OUT_KEY,
+  stopWriting,
+  SYNC_BASE_KEY,
+} from './deviceStorage'
 import { DEFAULT_SETTINGS, exportAll, useData, usePhotos } from './useData'
 
 // Sync model: the app stays local-first (every tap is saved on the phone at once, offline included), and the
@@ -89,7 +101,7 @@ const get = useAccount.getState
  */
 export const useSyncBase = create<{ teamId: string | null; data: SyncBase | null }>()(
   persist((): { teamId: string | null; data: SyncBase | null } => ({ teamId: null, data: null }), {
-    name: 'pickup:sync-base',
+    name: SYNC_BASE_KEY,
     storage: createJSONStorage(() => safeStorage),
   }),
 )
@@ -705,7 +717,7 @@ export async function signOutAndClear(): Promise<boolean> {
   await flush()
   if (get().dirty) return false
   await api.signOut()
-  announceSignOut()
+  releaseDevice()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
   return true
@@ -718,7 +730,7 @@ export function updateUser(user: api.AccountUser): void {
 
 /** After the account was deleted on the server: nothing to save any more, just clear this device. */
 export function forgetDeletedAccount(): void {
-  announceSignOut()
+  releaseDevice()
   clearDevice()
   set({ user: null, status: 'anonymous', teams: [], activeTeamId: null, version: 0, dirty: false, lastSyncedAt: null, pendingChoice: null, undecided: false, links: [] })
 }
@@ -735,7 +747,8 @@ const SIGN_OUT_SAVE_MS = 3000
 async function startOver(): Promise<void> {
   checkOwnership()
   await flush().catch(() => undefined)
-  if (get().signedOutElsewhere) return
+  // Signed out meanwhile: elsewhere, or in this tab, which then has the device to itself again.
+  if (get().signedOutElsewhere || !lostStorage()) return
   if (get().dirty && get().user) setTimeout(() => void startOver(), LEAVE_RETRY_MS)
   else window.location.reload()
 }
