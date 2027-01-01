@@ -104,7 +104,10 @@ public interface IWorkspaceRepository
 
     void Add(TeamWorkspace workspace);
 
-    /// <summary>The team's earlier copies, newest first.</summary>
+    /// <summary>
+    /// The team's earlier copies, newest first, without their documents (<see cref="TeamWorkspaceSnapshot.Data"/> is
+    /// empty): listing them must not read up to <see cref="TeamWorkspaceSnapshot.Keep"/> whole documents.
+    /// </summary>
     Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct);
 
     Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct);
@@ -121,6 +124,14 @@ public interface IWorkspaceRepository
     void AddPhoto(TeamPlayerPhoto photo);
 
     void RemovePhoto(TeamPlayerPhoto photo);
+
+    /// <summary>How many photos the team has and their total length, counted by the database.</summary>
+    Task<(int Count, long Length)> PhotoUsageAsync(Guid organizationId, CancellationToken ct);
+
+    /// <summary>The player ids that have a photo.</summary>
+    Task<IReadOnlyList<string>> ListPhotoRefsAsync(Guid organizationId, CancellationToken ct);
+
+    Task DeletePhotosAsync(Guid organizationId, IReadOnlyCollection<string> playerRefs, CancellationToken ct);
 }
 
 public sealed record UserRsvpView(string TeamName, string NightRef, string DisplayName, Entities.RsvpStatus Status, DateTimeOffset RespondedAt);

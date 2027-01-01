@@ -34,7 +34,21 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
     public void Add(TeamWorkspace workspace) => db.TeamWorkspaces.Add(workspace);
 
     public async Task<IReadOnlyList<TeamWorkspaceSnapshot>> ListSnapshotsAsync(Guid organizationId, CancellationToken ct) =>
-        await db.TeamWorkspaceSnapshots.Where(s => s.OrganizationId == organizationId).OrderByDescending(s => s.TakenAt).ToListAsync(ct);
+        await db.TeamWorkspaceSnapshots.AsNoTracking()
+            .Where(s => s.OrganizationId == organizationId)
+            .OrderByDescending(s => s.TakenAt)
+            .Select(s => new TeamWorkspaceSnapshot
+            {
+                Id = s.Id,
+                OrganizationId = s.OrganizationId,
+                Version = s.Version,
+                Data = string.Empty,
+                SizeBytes = s.SizeBytes,
+                SavedAt = s.SavedAt,
+                SavedByName = s.SavedByName,
+                TakenAt = s.TakenAt,
+            })
+            .ToListAsync(ct);
 
     public Task<TeamWorkspaceSnapshot?> GetSnapshotAsync(Guid organizationId, Guid snapshotId, CancellationToken ct) =>
         db.TeamWorkspaceSnapshots.FirstOrDefaultAsync(s => s.OrganizationId == organizationId && s.Id == snapshotId, ct);
@@ -52,6 +66,21 @@ internal sealed class WorkspaceRepository(PickupDbContext db) : IWorkspaceReposi
     public void AddPhoto(TeamPlayerPhoto photo) => db.TeamPlayerPhotos.Add(photo);
 
     public void RemovePhoto(TeamPlayerPhoto photo) => db.TeamPlayerPhotos.Remove(photo);
+
+    public async Task<(int Count, long Length)> PhotoUsageAsync(Guid organizationId, CancellationToken ct)
+    {
+        var usage = await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId)
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Length = g.Sum(p => (long)p.DataUrl.Length) })
+            .FirstOrDefaultAsync(ct);
+        return usage is null ? (0, 0) : (usage.Count, usage.Length);
+    }
+
+    public async Task<IReadOnlyList<string>> ListPhotoRefsAsync(Guid organizationId, CancellationToken ct) =>
+        await db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId).Select(p => p.PlayerRef).ToListAsync(ct);
+
+    public Task DeletePhotosAsync(Guid organizationId, IReadOnlyCollection<string> playerRefs, CancellationToken ct) =>
+        db.TeamPlayerPhotos.Where(p => p.OrganizationId == organizationId && playerRefs.Contains(p.PlayerRef)).ExecuteDeleteAsync(ct);
 }
 
 internal sealed class GameRecorderRepository(PickupDbContext db) : IGameRecorderRepository
