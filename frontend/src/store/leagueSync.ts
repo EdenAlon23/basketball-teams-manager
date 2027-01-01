@@ -166,7 +166,11 @@ export const hasPending = (game: Game, base: GameBase | undefined): boolean => p
  * in another state, or it was finished again since this phone loaded it (reopened and corrected on another phone).
  * Older servers send no finish time; then a finished game is loaded once.
  */
-export function needsServerCopy(fixture: Pick<leagueApi.AppFixtureDto, 'status' | 'finishedAt'>, local: Game | undefined, knownFinish: number | null | undefined): boolean {
+export function needsServerCopy(
+  fixture: Pick<leagueApi.AppFixtureDto, 'status' | 'finishedAt'>,
+  local: Game | undefined,
+  knownFinish: number | null | undefined,
+): boolean {
   if (!local || fixture.status === 'live' || local.status !== fixture.status) return true
   return fixture.status === 'final' && knownFinish !== (fixture.finishedAt ?? null)
 }
@@ -278,6 +282,7 @@ function setMode(teamId: string, mode: LeagueMode): void {
 export function resetLeagueSync(): void {
   generation++
   clearTimeout(pushTimer)
+  liveReadAt.clear()
   sync.setState({ teamId: null, mode: 'doc', bases: {}, finals: {} })
 }
 
@@ -326,11 +331,31 @@ function applyOne(dto: leagueApi.AppLeagueDto, teamId: string, gen: number): voi
   applyServer(leagues.some((l) => l.id === league.id) ? leagues.map((l) => (l.id === league.id ? league : l)) : [...leagues, league], new Map())
 }
 
+// One refresh at a time: a call while one runs asks it for one more pass instead of starting a second in parallel.
+let refreshing: Promise<void> | null = null
+let refreshAgain = false
+
 /**
  * Works out where the open team's leagues live and brings the device up to date. The server becomes the place for
  * them once the team's data holds no league the server does not know (a new team, or one whose leagues it moved).
  */
-export async function refreshLeagues(): Promise<void> {
+export function refreshLeagues(): Promise<void> {
+  if (refreshing) {
+    refreshAgain = true
+    return refreshing
+  }
+  refreshing = (async () => {
+    do {
+      refreshAgain = false
+      await refreshOnce()
+    } while (refreshAgain)
+  })().finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+async function refreshOnce(): Promise<void> {
   const s = session()
   if (!s) return
   const { teamId } = s
@@ -357,7 +382,7 @@ export async function refreshLeagues(): Promise<void> {
   // This phone changed a league since the list was read: the list is older than the screen, so read it again.
   // The games it loaded are dropped too, so they are not marked as loaded: the next read fetches them again.
   if (localChanges !== changes) {
-    void refreshLeagues()
+    refreshAgain = true
     return
   }
   if (Object.keys(finals).length > 0) sync.setState((st) => ({ finals: { ...st.finals, ...finals } }))
@@ -365,31 +390,58 @@ export async function refreshLeagues(): Promise<void> {
 }
 
 /**
- * The server's copy of every league game this phone should refresh: games in play, and games it lacks or has in
- * another state. finals: the finish time of each final game read, for the caller to record once it puts the games
- * on the device (recording it earlier would make a dropped read look loaded).
+ * How many games one refresh reads at most, however many fixtures are in play: the refresh runs every 30 seconds
+ * on every member's phone, and the API allows each address a bounded number of requests a minute.
  */
-async function loadGames(
-  teamId: string,
-  dtos: leagueApi.AppLeagueDto[],
-): Promise<{ games: Map<Id, Game>; finals: Record<Id, number | null> }> {
+export const MAX_GAME_READS_PER_REFRESH = 4
+/** A game in play this phone read less than this long ago waits for a later refresh. */
+export const LIVE_READ_GAP_MS = 60_000
+/** When this phone last read each game in play (it resets with the page, which is fine: it only spaces reads). */
+const liveReadAt = new Map<Id, number>()
+
+/**
+ * The server's copy of the league games this phone should refresh: games it lacks or has in another state first,
+ * then games in play, the longest unread first, at most MAX_GAME_READS_PER_REFRESH of them. A "too many
+ * requests" answer ends the reading until the next refresh. finals: the finish time of each final game read, for
+ * the caller to record once it puts the games on the device (recording it earlier would make a dropped read look
+ * loaded).
+ */
+async function loadGames(teamId: string, dtos: leagueApi.AppLeagueDto[]): Promise<{ games: Map<Id, Game>; finals: Record<Id, number | null> }> {
   const { games } = useData.getState()
   const { bases, finals = {} } = sync.getState()
-  const out = new Map<Id, Game>()
-  const loaded: Record<Id, number | null> = {}
+  const now = Date.now()
+  const changed: { league: leagueApi.AppLeagueDto; f: leagueApi.AppFixtureDto }[] = []
+  const live: { league: leagueApi.AppLeagueDto; f: leagueApi.AppFixtureDto; readAt: number }[] = []
   for (const league of dtos) {
     for (const f of league.fixtures) {
       if (!f.gameId || f.status === 'scheduled') continue
       const local = games.find((g) => g.id === f.gameId)
       if (local && hasPending(local, bases[local.id])) continue
       if (!needsServerCopy(f, local, finals[f.gameId])) continue
-      try {
-        const game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, f.id))
-        if (game) out.set(game.id, game)
-        if (f.status === 'final') loaded[f.gameId] = f.finishedAt ?? null
-      } catch {
-        /* this one stays as it is; the next refresh tries again */
+      // A game in play that this phone has: read it again only now and then. One it lacks, or whose state or
+      // result changed, is read first.
+      if (local && f.status === 'live' && local.status === 'live') {
+        const readAt = liveReadAt.get(f.gameId) ?? 0
+        if (now - readAt >= LIVE_READ_GAP_MS) live.push({ league, f, readAt })
+      } else {
+        changed.push({ league, f })
       }
+    }
+  }
+  live.sort((a, b) => a.readAt - b.readAt)
+  const out = new Map<Id, Game>()
+  const loaded: Record<Id, number | null> = {}
+  for (const { league, f } of [...changed, ...live].slice(0, MAX_GAME_READS_PER_REFRESH)) {
+    const gameId = f.gameId as Id
+    if (f.status === 'live') liveReadAt.set(gameId, now)
+    try {
+      const game = leagueApi.toGame(await leagueApi.getGame(teamId, league.id, f.id))
+      if (game) out.set(game.id, game)
+      if (f.status === 'final') loaded[gameId] = f.finishedAt ?? null
+    } catch (e) {
+      // Over the API's limit: stop here, so this phone does not spend more of it; the next refresh goes on.
+      if (e instanceof ApiError && e.status === 429) break
+      /* this one stays as it is; the next refresh tries again */
     }
   }
   return { games: out, finals: loaded }
