@@ -93,6 +93,9 @@ internal sealed class OrganizationRepository(PickupDbContext db) : IOrganization
 
     public Task<bool> SlugExistsAsync(string slug, CancellationToken ct) => db.Organizations.AnyAsync(o => o.Slug == slug, ct);
 
+    public Task<Organization?> GetBySlugAsync(string slug, CancellationToken ct) =>
+        db.Organizations.AsNoTracking().FirstOrDefaultAsync(o => o.Slug == slug, ct);
+
     public async Task<IReadOnlyList<MembershipView>> ListForUserAsync(Guid userId, CancellationToken ct) =>
         await db.Memberships.AsNoTracking()
             .Where(m => m.UserId == userId)

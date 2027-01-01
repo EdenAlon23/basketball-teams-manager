@@ -69,6 +69,8 @@ public interface IOrganizationRepository
 
     Task<bool> SlugExistsAsync(string slug, CancellationToken ct);
 
+    Task<Organization?> GetBySlugAsync(string slug, CancellationToken ct);
+
     Task<IReadOnlyList<MembershipView>> ListForUserAsync(Guid userId, CancellationToken ct);
 
     Task<Membership?> GetMembershipAsync(Guid organizationId, Guid userId, CancellationToken ct);

@@ -119,6 +119,13 @@ public sealed record AppLeagueDto(
     int? ShotClockSec,
     AppLeagueStandingsDto Standings);
 
+/// <summary>
+/// A team's public page: its competitions as everyone sees them, and the names of the teams in them. No player,
+/// member or game data beyond the scores.
+/// </summary>
+/// <param name="TeamNames">Team id (as in the leagues) to its name.</param>
+public sealed record PublicOrganizationDto(string Name, string Slug, IReadOnlyDictionary<string, string> TeamNames, IReadOnlyList<AppLeagueDto> Leagues);
+
 /// <summary>One line of a competition's result history.</summary>
 /// <param name="Kind">"finished", "corrected", "reopened" or "cleared".</param>
 /// <param name="FixtureId">The fixture's app id (it may no longer exist, e.g. a rebuilt knockout game).</param>

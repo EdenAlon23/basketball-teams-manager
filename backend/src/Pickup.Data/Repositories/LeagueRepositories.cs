@@ -139,6 +139,9 @@ internal sealed class CompetitionRepository(PickupDbContext db) : ICompetitionRe
     public async Task<IReadOnlyList<Competition>> ListAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
         await AppGraph().Where(OpenAppCompetitionOf(organizationId)).OrderBy(c => c.CreatedAt).ToListAsync(ct);
 
+    public async Task<IReadOnlyList<Competition>> ListAppCompetitionsReadOnlyAsync(Guid organizationId, CancellationToken ct) =>
+        await AppGraph().AsNoTracking().AsSplitQuery().Where(OpenAppCompetitionOf(organizationId)).OrderBy(c => c.CreatedAt).ToListAsync(ct);
+
     public Task<int> CountAppCompetitionsAsync(Guid organizationId, CancellationToken ct) =>
         db.Competitions.Where(OpenAppCompetitionOf(organizationId)).CountAsync(ct);
 

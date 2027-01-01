@@ -172,6 +172,48 @@ public sealed class AppLeagueTests(PickupApiFactory factory) : IClassFixture<Pic
     }
 
     [Fact]
+    public async Task ATeamCanShowItsCompetitionsOnAPublicPage()
+    {
+        var (owner, team) = await TeamWithSavedTeamsAsync(3);
+        var player = await JoinAsync(owner, team, OrgRole.Player);
+        var league = await CreateAsync(owner, team, League("league", ["t1", "t2", "t3"]));
+        await PlayAsync(owner, team, league, league.Fixtures[0].Id, 21, 15);
+        var anonymous = NewClient();
+        var slug = $"team-{Guid.NewGuid():N}"[..20];
+        string Page(string s) => $"/api/v1/public/organizations/{s}";
+
+        // Off by default: the page doesn't exist, under the team's address or any other.
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(Page(team.Slug))).StatusCode);
+
+        // Only admins turn it on and choose its address.
+        var asPlayer = await player.PutAsJsonAsync($"/api/v1/organizations/{team.Id}", new UpdateOrganizationRequest(team.Name, true, slug), Json);
+        Assert.Equal(HttpStatusCode.Forbidden, asPlayer.StatusCode);
+        var bad = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}", new UpdateOrganizationRequest(team.Name, true, "Not A Slug!"), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        var on = await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}", new UpdateOrganizationRequest(team.Name, true, slug), Json);
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+
+        // Anyone sees the table and the scores, with the teams' names; the old address is gone.
+        var response = await anonymous.GetAsync(Page(slug.ToUpperInvariant()));
+        // Shared in a group chat it is opened by many at once: browsers and the edge keep it for a minute.
+        Assert.Equal(TimeSpan.FromSeconds(60), response.Headers.CacheControl?.MaxAge);
+        var page = (await response.Content.ReadFromJsonAsync<PublicOrganizationDto>(Json))!;
+        Assert.Equal((team.Name, slug), (page.Name, page.Slug));
+        var shown = Assert.Single(page.Leagues);
+        Assert.Equal(league.Id, shown.Id);
+        Assert.Equal("final", shown.Fixtures[0].Status);
+        Assert.Equal(["קבוצה 1", "קבוצה 2", "קבוצה 3"], shown.TeamIds.Select(id => page.TeamNames[id]));
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(Page(team.Slug))).StatusCode);
+
+        // Another team can't take the address; turning the page off hides it again.
+        var (other, otherTeam) = await SignUpTeamAsync();
+        var taken = await other.PutAsJsonAsync($"/api/v1/organizations/{otherTeam.Id}", new UpdateOrganizationRequest(otherTeam.Name, true, slug), Json);
+        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+        await owner.PutAsJsonAsync($"/api/v1/organizations/{team.Id}", new UpdateOrganizationRequest(team.Name, false), Json);
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync(Page(slug))).StatusCode);
+    }
+
+    [Fact]
     public async Task TeamsCanChangeBeforeTheFirstGameAndTheScheduleFollows()
     {
         var (owner, team) = await TeamWithSavedTeamsAsync(4);
